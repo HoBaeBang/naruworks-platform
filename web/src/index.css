@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+/* 시맨틱 디자인 토큰 (Stitch 톤 확정 후 02-DESIGN.md와 동기화) */
+:root {
+  --naru-bg: #ffffff;
+  --naru-surface: #f7f8fa;
+  --naru-border: #e5e7eb;
+  --naru-text: #111827;
+  --naru-text-muted: #6b7280;
+  --naru-accent: #4f46e5;
+  --naru-accent-fg: #ffffff;
+}
+
+:root[data-theme="dark"] {
+  --naru-bg: #0f1115;
+  --naru-surface: #161920;
+  --naru-border: #262b36;
+  --naru-text: #f3f4f6;
+  --naru-text-muted: #9ca3af;
+  --naru-accent: #818cf8;
+  --naru-accent-fg: #0f1115;
+}
+
+body {
+  background-color: var(--naru-bg);
+  color: var(--naru-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Inter", sans-serif;
+  margin: 0;
+  -webkit-font-smoothing: antialiased;
+}

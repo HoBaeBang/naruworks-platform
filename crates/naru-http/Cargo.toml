@@ -6,7 +6,9 @@ version.workspace = true
 [dependencies]
 axum.workspace = true
 axum-extra.workspace = true
+bytes.workspace = true
 chrono.workspace = true
+futures-util.workspace = true
 naru-adapters = { path = "../naru-adapters" }
 naru-core = { path = "../naru-core" }
 serde.workspace = true

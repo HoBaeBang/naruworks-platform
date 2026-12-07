@@ -2,14 +2,18 @@ use std::path::{Component, Path, PathBuf};
 
 use async_trait::async_trait;
 use bytes::Bytes;
+use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use tokio::fs;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
-use naru_core::application::ports::ObjectStore;
+use naru_core::application::ports::{InputByteStream, ObjectStore, OutputByteStream};
+use naru_core::domain::drive::StoredObjectMeta;
 use naru_core::domain::error::DomainError;
 
-/// 로컬 디스크 기반 ObjectStore 구현체 (임시 파일 기록 후 원자적 rename).
+/// 로컬 디스크 기반 스트리밍 ObjectStore 구현체 (임시 파일 기록 후 원자적 rename).
 #[derive(Debug, Clone)]
 pub struct LocalObjectStore {
     root: PathBuf,
@@ -40,6 +44,88 @@ impl LocalObjectStore {
             }
         }
         Ok(self.root.join(rel))
+    }
+
+    fn upload_dir(&self, upload_id: Uuid) -> PathBuf {
+        self.root.join(".uploads").join(upload_id.to_string())
+    }
+
+    async fn stream_to_target<'a>(
+        &self,
+        target: &Path,
+        mut stream: InputByteStream<'a>,
+        max_bytes: u64,
+    ) -> Result<(u64, String), DomainError> {
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .await
+                .map_err(|e| DomainError::Internal(format!("저장소 폴더 생성 실패: {e}")))?;
+        }
+
+        let tmp_dir = self.root.join(".tmp");
+        fs::create_dir_all(&tmp_dir)
+            .await
+            .map_err(|e| DomainError::Internal(format!("임시 폴더 생성 실패: {e}")))?;
+        let tmp_path = tmp_dir.join(format!("{}.part", Uuid::new_v4()));
+
+        let mut file = fs::File::create(&tmp_path)
+            .await
+            .map_err(|e| DomainError::Internal(format!("임시 파일 생성 실패: {e}")))?;
+
+        let mut hasher = Sha256::new();
+        let mut total: u64 = 0;
+
+        while let Some(chunk_res) = stream.next().await {
+            let chunk = match chunk_res {
+                Ok(c) => c,
+                Err(err) => {
+                    drop(file);
+                    let _ = fs::remove_file(&tmp_path).await;
+                    return Err(err);
+                }
+            };
+            if chunk.is_empty() {
+                continue;
+            }
+            total = total.saturating_add(chunk.len() as u64);
+            if total > max_bytes {
+                drop(file);
+                let _ = fs::remove_file(&tmp_path).await;
+                return Err(DomainError::PayloadTooLarge {
+                    code: "FILE_TOO_LARGE",
+                    message: "파일 크기가 최대 한도(1 GiB)를 초과했습니다.".to_string(),
+                });
+            }
+            hasher.update(&chunk);
+            if let Err(e) = file.write_all(&chunk).await {
+                drop(file);
+                let _ = fs::remove_file(&tmp_path).await;
+                return Err(DomainError::Internal(format!("임시 파일 쓰기 실패: {e}")));
+            }
+        }
+
+        if total == 0 {
+            drop(file);
+            let _ = fs::remove_file(&tmp_path).await;
+            return Err(DomainError::Unprocessable {
+                code: "EMPTY_FILE",
+                message: "0바이트 파일은 올릴 수 없습니다.".to_string(),
+            });
+        }
+
+        if let Err(e) = file.flush().await {
+            drop(file);
+            let _ = fs::remove_file(&tmp_path).await;
+            return Err(DomainError::Internal(format!("파일 flush 실패: {e}")));
+        }
+        drop(file);
+
+        if let Err(e) = fs::rename(&tmp_path, target).await {
+            let _ = fs::remove_file(&tmp_path).await;
+            return Err(DomainError::Internal(format!("객체 확정 실패: {e}")));
+        }
+
+        Ok((total, hex::encode(hasher.finalize())))
     }
 }
 
@@ -93,11 +179,175 @@ impl ObjectStore for LocalObjectStore {
             Err(e) => Err(DomainError::Internal(format!("객체 삭제 실패: {e}"))),
         }
     }
+
+    async fn put_stream<'a>(
+        &self,
+        key: &str,
+        stream: InputByteStream<'a>,
+        max_bytes: u64,
+    ) -> Result<StoredObjectMeta, DomainError> {
+        let target = self.resolve_safe_path(key)?;
+        let (size_bytes, sha256) = self.stream_to_target(&target, stream, max_bytes).await?;
+        Ok(StoredObjectMeta {
+            object_key: key.to_string(),
+            size_bytes,
+            sha256,
+        })
+    }
+
+    async fn get_stream(&self, key: &str) -> Result<OutputByteStream, DomainError> {
+        let target = self.resolve_safe_path(key)?;
+        let file = match fs::File::open(&target).await {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(DomainError::NotFound {
+                    code: "OBJECT_NOT_FOUND",
+                    message: "요청한 파일을 찾을 수 없습니다.".to_string(),
+                });
+            }
+            Err(e) => return Err(DomainError::Internal(format!("객체 열기 실패: {e}"))),
+        };
+        let stream = ReaderStream::with_capacity(file, 64 * 1024)
+            .map(|res| res.map_err(|e| DomainError::Internal(format!("파일 스트림 오류: {e}"))));
+        Ok(Box::pin(stream))
+    }
+
+    async fn put_part<'a>(
+        &self,
+        upload_id: Uuid,
+        part_number: i32,
+        stream: InputByteStream<'a>,
+        max_part_bytes: u64,
+    ) -> Result<StoredObjectMeta, DomainError> {
+        let part_key = format!(".uploads/{upload_id}/part-{part_number:05}");
+        let target = self
+            .upload_dir(upload_id)
+            .join(format!("part-{part_number:05}"));
+        let (size_bytes, sha256) = self
+            .stream_to_target(&target, stream, max_part_bytes)
+            .await?;
+        Ok(StoredObjectMeta {
+            object_key: part_key,
+            size_bytes,
+            sha256,
+        })
+    }
+
+    async fn assemble_parts(
+        &self,
+        upload_id: Uuid,
+        part_numbers: &[i32],
+        dest_key: &str,
+        max_total_bytes: u64,
+    ) -> Result<StoredObjectMeta, DomainError> {
+        let dest_path = self.resolve_safe_path(dest_key)?;
+        if let Some(parent) = dest_path.parent() {
+            fs::create_dir_all(parent)
+                .await
+                .map_err(|e| DomainError::Internal(format!("저장소 폴더 생성 실패: {e}")))?;
+        }
+
+        let tmp_dir = self.root.join(".tmp");
+        fs::create_dir_all(&tmp_dir)
+            .await
+            .map_err(|e| DomainError::Internal(format!("임시 폴더 생성 실패: {e}")))?;
+        let tmp_path = tmp_dir.join(format!("{}.assembled", Uuid::new_v4()));
+
+        let mut out_file = fs::File::create(&tmp_path)
+            .await
+            .map_err(|e| DomainError::Internal(format!("조립 임시 파일 생성 실패: {e}")))?;
+
+        let mut hasher = Sha256::new();
+        let mut total: u64 = 0;
+        let mut buf = vec![0u8; 64 * 1024];
+
+        for &part_num in part_numbers {
+            let part_path = self
+                .upload_dir(upload_id)
+                .join(format!("part-{part_num:05}"));
+            let mut part_file = match fs::File::open(&part_path).await {
+                Ok(f) => f,
+                Err(_) => {
+                    drop(out_file);
+                    let _ = fs::remove_file(&tmp_path).await;
+                    return Err(DomainError::Unprocessable {
+                        code: "MISSING_UPLOAD_PART",
+                        message: "누락된 업로드 파트가 있어 완료할 수 없습니다.".to_string(),
+                    });
+                }
+            };
+
+            loop {
+                let n = part_file
+                    .read(&mut buf)
+                    .await
+                    .map_err(|e| DomainError::Internal(format!("파트 읽기 실패: {e}")))?;
+                if n == 0 {
+                    break;
+                }
+                total = total.saturating_add(n as u64);
+                if total > max_total_bytes {
+                    drop(out_file);
+                    let _ = fs::remove_file(&tmp_path).await;
+                    let _ = self.cleanup_upload_parts(upload_id).await;
+                    return Err(DomainError::PayloadTooLarge {
+                        code: "FILE_TOO_LARGE",
+                        message: "파일 크기가 최대 한도(1 GiB)를 초과했습니다.".to_string(),
+                    });
+                }
+                hasher.update(&buf[..n]);
+                out_file
+                    .write_all(&buf[..n])
+                    .await
+                    .map_err(|e| DomainError::Internal(format!("조립 파일 쓰기 실패: {e}")))?;
+            }
+        }
+
+        if total == 0 {
+            drop(out_file);
+            let _ = fs::remove_file(&tmp_path).await;
+            return Err(DomainError::Unprocessable {
+                code: "EMPTY_FILE",
+                message: "0바이트 파일은 올릴 수 없습니다.".to_string(),
+            });
+        }
+
+        out_file
+            .flush()
+            .await
+            .map_err(|e| DomainError::Internal(format!("조립 파일 flush 실패: {e}")))?;
+        drop(out_file);
+
+        if let Err(e) = fs::rename(&tmp_path, &dest_path).await {
+            let _ = fs::remove_file(&tmp_path).await;
+            return Err(DomainError::Internal(format!("조립 객체 확정 실패: {e}")));
+        }
+
+        let _ = self.cleanup_upload_parts(upload_id).await;
+
+        Ok(StoredObjectMeta {
+            object_key: dest_key.to_string(),
+            size_bytes: total,
+            sha256: hex::encode(hasher.finalize()),
+        })
+    }
+
+    async fn cleanup_upload_parts(&self, upload_id: Uuid) -> Result<(), DomainError> {
+        let dir = self.upload_dir(upload_id);
+        match fs::remove_dir_all(&dir).await {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(DomainError::Internal(format!(
+                "파트 디렉토리 정리 실패: {e}"
+            ))),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::stream;
 
     #[tokio::test]
     async fn put_get_delete_and_reject_traversal() {
@@ -117,6 +367,38 @@ mod tests {
 
         store.delete_if_exists("files/sample.txt").await.unwrap();
         assert!(store.get_bytes("files/sample.txt").await.is_err());
+
+        let _ = fs::remove_dir_all(&base).await;
+    }
+
+    #[tokio::test]
+    async fn put_stream_enforces_limits_and_cleans_tmp_files() {
+        let base = std::env::temp_dir().join(format!("naru-stream-test-{}", Uuid::new_v4()));
+        let store = LocalObjectStore::new(&base);
+
+        // 0바이트 거부
+        let empty_stream: InputByteStream<'_> = Box::pin(stream::empty());
+        assert!(matches!(
+            store.put_stream("objects/empty", empty_stream, 1024).await,
+            Err(DomainError::Unprocessable {
+                code: "EMPTY_FILE",
+                ..
+            })
+        ));
+
+        // 한도 초과 거부
+        let big_stream: InputByteStream<'_> = Box::pin(stream::iter(vec![
+            Ok(Bytes::from(vec![b'a'; 600])),
+            Ok(Bytes::from(vec![b'b'; 600])),
+        ]));
+        assert!(matches!(
+            store.put_stream("objects/big", big_stream, 1024).await,
+            Err(DomainError::PayloadTooLarge { .. })
+        ));
+
+        // 임시 파일이 남지 않았는지 확인
+        let mut entries = fs::read_dir(base.join(".tmp")).await.unwrap();
+        assert!(entries.next_entry().await.unwrap().is_none());
 
         let _ = fs::remove_dir_all(&base).await;
     }

@@ -9,6 +9,7 @@ base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
+futures-util.workspace = true
 hmac.workspace = true
 rand.workspace = true
 serde.workspace = true

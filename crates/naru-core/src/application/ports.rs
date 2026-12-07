@@ -1,6 +1,9 @@
+use std::pin::Pin;
+
 use async_trait::async_trait;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
+use futures_util::Stream;
 use uuid::Uuid;
 
 use crate::domain::auth::{
@@ -8,7 +11,15 @@ use crate::domain::auth::{
     Theme,
 };
 use crate::domain::catalog::{Category, ServiceItem};
+use crate::domain::drive::{
+    DriveItemPage, DriveItemSummary, FileDownloadDescriptor, StoredObjectMeta, TrashPage,
+    UploadSessionRecord,
+};
 use crate::domain::error::DomainError;
+
+pub type InputByteStream<'a> = Pin<Box<dyn Stream<Item = Result<Bytes, DomainError>> + Send + 'a>>;
+pub type OutputByteStream =
+    Pin<Box<dyn Stream<Item = Result<Bytes, DomainError>> + Send + 'static>>;
 
 /// 시스템 시각 주입 포트 (단위 테스트에서 시간 경계 결정적 검증용).
 pub trait Clock: Send + Sync {
@@ -30,6 +41,38 @@ pub trait ObjectStore: Send + Sync {
     async fn put_bytes(&self, key: &str, data: Bytes) -> Result<String, DomainError>;
     async fn get_bytes(&self, key: &str) -> Result<Bytes, DomainError>;
     async fn delete_if_exists(&self, key: &str) -> Result<(), DomainError>;
+
+    /// 단일 스트림을 임시 경로에 기록하며 `1..=max_bytes` 경계를 강제하고 원자적으로 확정한다.
+    async fn put_stream<'a>(
+        &self,
+        key: &str,
+        stream: InputByteStream<'a>,
+        max_bytes: u64,
+    ) -> Result<StoredObjectMeta, DomainError>;
+
+    /// 확정 객체를 청크 스트림으로 열어 다운로드에 제공한다.
+    async fn get_stream(&self, key: &str) -> Result<OutputByteStream, DomainError>;
+
+    /// 분할 업로드 파트 1개를 저장한다.
+    async fn put_part<'a>(
+        &self,
+        upload_id: Uuid,
+        part_number: i32,
+        stream: InputByteStream<'a>,
+        max_part_bytes: u64,
+    ) -> Result<StoredObjectMeta, DomainError>;
+
+    /// 분할 업로드 파트들을 순서대로 합쳐 최종 객체로 확정하고 임시 파트들을 정리한다.
+    async fn assemble_parts(
+        &self,
+        upload_id: Uuid,
+        part_numbers: &[i32],
+        dest_key: &str,
+        max_total_bytes: u64,
+    ) -> Result<StoredObjectMeta, DomainError>;
+
+    /// 분할 업로드 임시 파트 디렉토리를 정리한다.
+    async fn cleanup_upload_parts(&self, upload_id: Uuid) -> Result<(), DomainError>;
 }
 
 /// Google OIDC RP 어댑터 포트.
@@ -167,4 +210,145 @@ pub trait AccountRepository: Send + Sync {
 pub trait CatalogRepository: Send + Sync {
     async fn list_categories(&self) -> Result<Vec<Category>, DomainError>;
     async fn list_visible_services(&self) -> Result<Vec<ServiceItem>, DomainError>;
+}
+
+#[derive(Debug, Clone)]
+pub struct UpdateFolderCommand {
+    pub name: Option<String>,
+    pub parent_id: Option<Option<Uuid>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewFileRecord {
+    pub owner_id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub desired_name: String,
+    pub mime_type: String,
+    pub object_key: String,
+    pub size_bytes: i64,
+    pub sha256: String,
+    pub is_litpage_doc: bool,
+}
+
+/// 나루 드라이브·휴지통·분할 업로드 세션 영속 포트.
+#[async_trait]
+pub trait DriveRepository: Send + Sync {
+    async fn verify_active_folder(
+        &self,
+        owner_id: Uuid,
+        folder_id: Uuid,
+    ) -> Result<(), DomainError>;
+
+    async fn list_items(
+        &self,
+        owner_id: Uuid,
+        parent_id: Option<Uuid>,
+        cursor: Option<&str>,
+        limit: i64,
+    ) -> Result<DriveItemPage, DomainError>;
+
+    async fn create_folder(
+        &self,
+        owner_id: Uuid,
+        parent_id: Option<Uuid>,
+        name: &str,
+        auto_rename_on_conflict: bool,
+        now: DateTime<Utc>,
+    ) -> Result<DriveItemSummary, DomainError>;
+
+    /// 폴더 업로드용: 동일 이름이 이미 존재하면 그 폴더를 반환하고, 없으면 생성한다.
+    async fn ensure_child_folder(
+        &self,
+        owner_id: Uuid,
+        parent_id: Uuid,
+        name: &str,
+        now: DateTime<Utc>,
+    ) -> Result<DriveItemSummary, DomainError>;
+
+    async fn update_folder(
+        &self,
+        owner_id: Uuid,
+        folder_id: Uuid,
+        cmd: UpdateFolderCommand,
+        now: DateTime<Utc>,
+    ) -> Result<DriveItemSummary, DomainError>;
+
+    /// 파일 메타데이터 + 첫 리비전 + 썸네일 비동기 잡을 원자적으로 확정한다(이름 충돌 시 자동 넘버링).
+    async fn create_file_with_auto_rename(
+        &self,
+        record: NewFileRecord,
+        now: DateTime<Utc>,
+    ) -> Result<DriveItemSummary, DomainError>;
+
+    /// 다운로드 권한(소유자 또는 다운로드 허용 공유, 휴지통·탈퇴 보관 제외)을 검증하고 파일 정보를 반환한다.
+    async fn get_download_descriptor(
+        &self,
+        requester_id: Uuid,
+        file_id: Uuid,
+    ) -> Result<FileDownloadDescriptor, DomainError>;
+
+    async fn trash_item(
+        &self,
+        owner_id: Uuid,
+        item_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError>;
+
+    async fn list_trash(
+        &self,
+        owner_id: Uuid,
+        cursor: Option<&str>,
+        limit: i64,
+        now: DateTime<Utc>,
+    ) -> Result<TrashPage, DomainError>;
+
+    async fn restore_item(
+        &self,
+        owner_id: Uuid,
+        item_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<DriveItemSummary, DomainError>;
+
+    async fn create_upload_session(
+        &self,
+        owner_id: Uuid,
+        parent_id: Option<Uuid>,
+        desired_name: &str,
+        mime_type: &str,
+        expected_size_bytes: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> Result<UploadSessionRecord, DomainError>;
+
+    async fn get_upload_session(
+        &self,
+        owner_id: Uuid,
+        upload_id: Uuid,
+    ) -> Result<UploadSessionRecord, DomainError>;
+
+    async fn upsert_upload_part(
+        &self,
+        upload_id: Uuid,
+        part_number: i32,
+        size_bytes: i64,
+        sha256: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError>;
+
+    async fn list_upload_part_numbers(
+        &self,
+        upload_id: Uuid,
+    ) -> Result<Vec<(i32, i64)>, DomainError>;
+
+    async fn mark_upload_session_completed(
+        &self,
+        upload_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError>;
+
+    async fn abort_upload_session(
+        &self,
+        owner_id: Uuid,
+        upload_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError>;
 }

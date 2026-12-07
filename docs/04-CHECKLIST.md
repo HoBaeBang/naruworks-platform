@@ -10,8 +10,8 @@
 - [ ] `CO-02` Cloudflare 플랜 요청 본문 한도 확인 (분할 업로드 예외 필요 여부 확정)
 - [ ] `Q-091`(감사 기록 보관 기간), `Q-092`(전체 저장 용량 경보 임계치·알림 채널) 확정
 - [ ] 이용약관·개인정보처리방침 한·영 초안 및 오픈소스 라이선스 고지 문구 준비
-- [ ] Rust 5-크레이트 워크스페이스(`naru-core`, `naru-adapters`, `naru-http`, `naru-api`, `naru-worker`) 빌드·테스트 통과
-- [ ] PostgreSQL 빈 DB `sqlx migrate run` 및 초기 시드(카테고리: 문서·저장소 / 서비스: Litpage·나루 드라이브) 검증
+- [x] Rust 5-크레이트 워크스페이스(`naru-core`, `naru-adapters`, `naru-http`, `naru-api`, `naru-worker`) 빌드·테스트 통과
+- [x] PostgreSQL 빈 DB `sqlx migrate run` 및 초기 시드(카테고리: 문서·저장소 / 서비스: Litpage·나루 드라이브) 검증
 - [ ] GitHub Actions CI 게이트(`fmt`, `clippy`, `test`, `sqlx migrate`, 프런트 `lint`/`build`, Docker 빌드) 통과
 
 ---

@@ -1,0 +1,13 @@
+[package]
+name = "naru-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "naru-adapters"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+bytes.workspace = true
+hex.workspace = true
+naru-core = { path = "../naru-core" }
+sha2.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true

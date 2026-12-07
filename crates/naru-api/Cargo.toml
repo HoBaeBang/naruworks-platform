@@ -1,0 +1,13 @@
+[package]
+name = "naru-api"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+axum.workspace = true
+dotenvy.workspace = true
+naru-adapters = { path = "../naru-adapters" }
+naru-http = { path = "../naru-http" }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

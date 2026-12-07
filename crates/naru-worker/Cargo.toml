@@ -1,0 +1,11 @@
+[package]
+name = "naru-worker"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+dotenvy.workspace = true
+naru-adapters = { path = "../naru-adapters" }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

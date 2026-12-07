@@ -1,0 +1,20 @@
+[package]
+name = "naru-http"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+axum.workspace = true
+naru-adapters = { path = "../naru-adapters" }
+naru-core = { path = "../naru-core" }
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+utoipa.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

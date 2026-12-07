@@ -7,6 +7,7 @@ version.workspace = true
 axum.workspace = true
 dotenvy.workspace = true
 naru-adapters = { path = "../naru-adapters" }
+naru-core = { path = "../naru-core" }
 naru-http = { path = "../naru-http" }
 tokio.workspace = true
 tracing.workspace = true

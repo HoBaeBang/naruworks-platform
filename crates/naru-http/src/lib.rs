@@ -1,30 +1,64 @@
+pub mod cookies;
 pub mod error;
+pub mod extractors;
 pub mod openapi;
 pub mod routes;
 
+use std::sync::Arc;
+
 use axum::http::HeaderName;
-use axum::routing::get;
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use sqlx::PgPool;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::trace::TraceLayer;
 use utoipa::OpenApi;
 
+use naru_core::application::account_service::AccountService;
+use naru_core::application::auth_service::AuthService;
+use naru_core::application::catalog_service::CatalogService;
+
 use crate::openapi::ApiDoc;
+use crate::routes::account::{get_profile, update_profile, withdraw_account};
+use crate::routes::auth::{
+    complete_google_login, get_session, logout_current_device, refresh_session, start_google_login,
+};
+use crate::routes::catalog::{get_legal_document, list_categories, list_services};
 use crate::routes::health::{livez, readyz};
 
 #[derive(Clone, Default)]
 pub struct AppState {
     pub db_pool: Option<PgPool>,
+    pub auth_service: Option<Arc<AuthService>>,
+    pub account_service: Option<Arc<AccountService>>,
+    pub catalog_service: Option<Arc<CatalogService>>,
+    pub cookie_secure: bool,
 }
 
 pub fn build_router(state: AppState) -> Router {
     let x_request_id = HeaderName::from_static("x-request-id");
 
     Router::new()
+        // Health
         .route("/livez", get(livez))
         .route("/readyz", get(readyz))
         .route("/api/v1/openapi.json", get(openapi_json))
+        // Auth
+        .route("/api/v1/auth/google/start", get(start_google_login))
+        .route("/api/v1/auth/google/callback", get(complete_google_login))
+        .route("/api/v1/auth/session", get(get_session))
+        .route("/api/v1/auth/session/refresh", post(refresh_session))
+        .route("/api/v1/auth/logout", post(logout_current_device))
+        // Account
+        .route(
+            "/api/v1/account/profile",
+            get(get_profile).patch(update_profile),
+        )
+        .route("/api/v1/account", delete(withdraw_account))
+        // Catalog & Legal
+        .route("/api/v1/catalog/categories", get(list_categories))
+        .route("/api/v1/catalog/services", get(list_services))
+        .route("/api/v1/legal/{document}", get(get_legal_document))
         .with_state(state)
         .layer(PropagateRequestIdLayer::new(x_request_id.clone()))
         .layer(SetRequestIdLayer::new(x_request_id, MakeRequestUuid))
@@ -43,7 +77,7 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn livez_and_openapi_respond_ok_with_request_id() {
+    async fn livez_and_openapi_and_legal_respond_ok_with_request_id() {
         let app = build_router(AppState::default());
 
         let resp = app
@@ -70,6 +104,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ready_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let legal_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/legal/terms?lang=en")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(legal_resp.status(), StatusCode::OK);
 
         let spec_resp = app
             .oneshot(

@@ -1,8 +1,18 @@
+use std::sync::Arc;
+
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
 use naru_adapters::config::AppConfig;
+use naru_adapters::identity::google::{HttpGoogleOidcClient, InMemoryOAuthTxStore};
+use naru_adapters::persistence::account_repo::PgAccountRepository;
+use naru_adapters::persistence::auth_repo::PgAuthRepository;
+use naru_adapters::persistence::catalog_repo::PgCatalogRepository;
 use naru_adapters::persistence::{create_pg_pool, run_migrations};
+use naru_core::application::account_service::AccountService;
+use naru_core::application::auth_service::AuthService;
+use naru_core::application::catalog_service::CatalogService;
+use naru_core::application::ports::SystemClock;
 use naru_http::{AppState, build_router};
 
 #[tokio::main]
@@ -22,8 +32,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pool = create_pg_pool(&config.database_url).await?;
     run_migrations(&pool).await?;
 
+    let clock = Arc::new(SystemClock);
+    let auth_repo = Arc::new(PgAuthRepository::new(pool.clone()));
+    let account_repo = Arc::new(PgAccountRepository::new(pool.clone()));
+    let catalog_repo = Arc::new(PgCatalogRepository::new(pool.clone()));
+    let google_oidc = Arc::new(HttpGoogleOidcClient::new(
+        config.google_client_id.clone(),
+        config.google_client_secret.clone(),
+        config.google_redirect_uri(),
+    ));
+    let tx_store = Arc::new(InMemoryOAuthTxStore::new());
+
+    let auth_service = Arc::new(AuthService::new(
+        auth_repo,
+        google_oidc,
+        tx_store,
+        clock.clone(),
+        config.csrf_secret.clone(),
+        config.admin_emails.clone(),
+    ));
+    let account_service = Arc::new(AccountService::new(account_repo, clock));
+    let catalog_service = Arc::new(CatalogService::new(catalog_repo));
+
     let app = build_router(AppState {
         db_pool: Some(pool),
+        auth_service: Some(auth_service),
+        account_service: Some(account_service),
+        catalog_service: Some(catalog_service),
+        cookie_secure: config.cookie_secure,
     });
 
     let listener = TcpListener::bind(config.bind_addr).await?;

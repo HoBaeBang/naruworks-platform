@@ -1,0 +1,137 @@
+use axum::extract::FromRequestParts;
+use axum::http::HeaderMap;
+use axum::http::request::Parts;
+use axum_extra::extract::CookieJar;
+
+use naru_core::domain::auth::ActiveSessionContext;
+use naru_core::domain::error::DomainError;
+
+use crate::AppState;
+use crate::cookies::{CSRF_HEADER_NAME, SESSION_COOKIE_NAME};
+use crate::error::ApiError;
+
+pub fn extract_request_id(headers: &HeaderMap) -> String {
+    headers
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// 유효한 나루 세션을 검증하는 Extractor (활동 시각 갱신 포함).
+pub struct AuthenticatedSession {
+    pub context: ActiveSessionContext,
+    pub raw_token: String,
+    pub request_id: String,
+}
+
+impl FromRequestParts<AppState> for AuthenticatedSession {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let request_id = extract_request_id(&parts.headers);
+        let auth_service = state.auth_service.as_ref().ok_or_else(|| {
+            ApiError::from_domain(
+                DomainError::Internal("AuthService가 초기화되지 않았습니다.".to_string()),
+                &request_id,
+            )
+        })?;
+
+        let jar = CookieJar::from_headers(&parts.headers);
+        let raw_token = jar
+            .get(SESSION_COOKIE_NAME)
+            .map(|c| c.value().to_string())
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| {
+                ApiError::from_domain(
+                    DomainError::Unauthorized {
+                        code: "AUTH_REQUIRED",
+                        message: "로그인이 필요합니다.".to_string(),
+                    },
+                    &request_id,
+                )
+            })?;
+
+        let context = auth_service
+            .authenticate_session(&raw_token, true)
+            .await
+            .map_err(|e| ApiError::from_domain(e, &request_id))?;
+
+        Ok(Self {
+            context,
+            raw_token,
+            request_id,
+        })
+    }
+}
+
+/// 유효한 세션 + X-CSRF-Token 헤더를 함께 검증하는 Extractor (모든 인증 변경 요청용).
+pub struct CsrfVerifiedSession {
+    pub context: ActiveSessionContext,
+    pub raw_token: String,
+    pub request_id: String,
+}
+
+impl FromRequestParts<AppState> for CsrfVerifiedSession {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let request_id = extract_request_id(&parts.headers);
+        let auth_service = state.auth_service.as_ref().ok_or_else(|| {
+            ApiError::from_domain(
+                DomainError::Internal("AuthService가 초기화되지 않았습니다.".to_string()),
+                &request_id,
+            )
+        })?;
+
+        let jar = CookieJar::from_headers(&parts.headers);
+        let raw_token = jar
+            .get(SESSION_COOKIE_NAME)
+            .map(|c| c.value().to_string())
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| {
+                ApiError::from_domain(
+                    DomainError::Unauthorized {
+                        code: "AUTH_REQUIRED",
+                        message: "로그인이 필요합니다.".to_string(),
+                    },
+                    &request_id,
+                )
+            })?;
+
+        // 세션 갱신 경로는 유휴 시계를 연장하지 않도록 별도 판별
+        let is_refresh_path = parts.uri.path().ends_with("/auth/session/refresh");
+        let context = auth_service
+            .authenticate_session(&raw_token, !is_refresh_path)
+            .await
+            .map_err(|e| ApiError::from_domain(e, &request_id))?;
+
+        let provided_csrf = parts
+            .headers
+            .get(CSRF_HEADER_NAME)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+
+        if !auth_service.verify_csrf(&raw_token, provided_csrf) {
+            return Err(ApiError::from_domain(
+                DomainError::Forbidden {
+                    code: "CSRF_REJECTED",
+                    message: "유효하지 않은 CSRF 토큰입니다.".to_string(),
+                },
+                &request_id,
+            ));
+        }
+
+        Ok(Self {
+            context,
+            raw_token,
+            request_id,
+        })
+    }
+}

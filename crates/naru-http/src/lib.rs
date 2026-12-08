@@ -16,12 +16,19 @@ use tower_http::trace::TraceLayer;
 use utoipa::OpenApi;
 
 use naru_core::application::account_service::AccountService;
+use naru_core::application::admin_service::AdminService;
 use naru_core::application::auth_service::AuthService;
 use naru_core::application::catalog_service::CatalogService;
 use naru_core::application::drive_service::DriveService;
+use naru_core::application::sharing_service::SharingService;
 
 use crate::openapi::ApiDoc;
 use crate::routes::account::{get_profile, update_profile, withdraw_account};
+use crate::routes::admin::{
+    assign_service_category, create_admin_category, delete_admin_category, list_admin_audit_logs,
+    list_admin_categories, list_admin_members, list_admin_open_sources, list_service_assignments,
+    set_member_suspension, set_open_source_visibility, update_admin_category,
+};
 use crate::routes::auth::{
     complete_google_login, get_session, logout_current_device, refresh_session, start_google_login,
 };
@@ -32,6 +39,12 @@ use crate::routes::drive::{
     upload_session_part,
 };
 use crate::routes::health::{livez, readyz};
+use crate::routes::sharing::{
+    delete_file_public_link, delete_file_share, download_public_link, get_edit_content,
+    get_file_public_link, get_public_link_metadata, list_file_revisions, list_file_shares,
+    list_shared_with_me, lookup_share_recipient, save_file_revision, upsert_file_public_link,
+    upsert_file_share, view_member_file, view_public_link,
+};
 use crate::routes::trash::{list_trash, restore_trash_item, trash_item};
 
 #[derive(Clone, Default)]
@@ -41,6 +54,8 @@ pub struct AppState {
     pub account_service: Option<Arc<AccountService>>,
     pub catalog_service: Option<Arc<CatalogService>>,
     pub drive_service: Option<Arc<DriveService>>,
+    pub sharing_service: Option<Arc<SharingService>>,
+    pub admin_service: Option<Arc<AdminService>>,
     pub cookie_secure: bool,
 }
 
@@ -103,6 +118,69 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/drive/trash/{itemId}/restore",
             post(restore_trash_item),
         )
+        // Sharing & PublicLinks
+        .route("/api/v1/drive/shared-with-me", get(list_shared_with_me))
+        .route(
+            "/api/v1/drive/files/{fileId}/share-recipient-lookup",
+            post(lookup_share_recipient),
+        )
+        .route("/api/v1/drive/files/{fileId}/shares", get(list_file_shares))
+        .route(
+            "/api/v1/drive/files/{fileId}/shares/{memberId}",
+            put(upsert_file_share).delete(delete_file_share),
+        )
+        .route(
+            "/api/v1/drive/files/{fileId}/edit-content",
+            get(get_edit_content),
+        )
+        .route(
+            "/api/v1/drive/files/{fileId}/revisions",
+            get(list_file_revisions).post(save_file_revision),
+        )
+        .route("/api/v1/drive/files/{fileId}/view", get(view_member_file))
+        .route(
+            "/api/v1/drive/files/{fileId}/link",
+            get(get_file_public_link)
+                .put(upsert_file_public_link)
+                .delete(delete_file_public_link),
+        )
+        .route(
+            "/api/v1/public/links/{linkKey}",
+            get(get_public_link_metadata),
+        )
+        .route("/api/v1/public/links/{linkKey}/view", get(view_public_link))
+        .route(
+            "/api/v1/public/links/{linkKey}/download",
+            get(download_public_link),
+        )
+        // Admin
+        .route("/api/v1/admin/members", get(list_admin_members))
+        .route(
+            "/api/v1/admin/members/{memberId}/suspension",
+            put(set_member_suspension),
+        )
+        .route("/api/v1/admin/open-sources", get(list_admin_open_sources))
+        .route(
+            "/api/v1/admin/open-sources/{serviceId}/visibility",
+            put(set_open_source_visibility),
+        )
+        .route(
+            "/api/v1/admin/categories",
+            get(list_admin_categories).post(create_admin_category),
+        )
+        .route(
+            "/api/v1/admin/categories/{categoryId}",
+            patch(update_admin_category).delete(delete_admin_category),
+        )
+        .route(
+            "/api/v1/admin/service-assignments",
+            get(list_service_assignments),
+        )
+        .route(
+            "/api/v1/admin/services/{serviceId}/category",
+            put(assign_service_category),
+        )
+        .route("/api/v1/admin/audit-logs", get(list_admin_audit_logs))
         .merge(streaming_upload_routes)
         .with_state(state)
         .layer(PropagateRequestIdLayer::new(x_request_id.clone()))

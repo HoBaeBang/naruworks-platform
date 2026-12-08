@@ -135,3 +135,63 @@ impl FromRequestParts<AppState> for CsrfVerifiedSession {
         })
     }
 }
+
+/// 관리자 전용 조회 요청 Extractor (비관리자는 403 ADMIN_REQUIRED 차단).
+pub struct AdminSession {
+    pub context: ActiveSessionContext,
+    pub request_id: String,
+}
+
+impl FromRequestParts<AppState> for AdminSession {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let session = AuthenticatedSession::from_request_parts(parts, state).await?;
+        if !session.context.is_admin {
+            return Err(ApiError::from_domain(
+                DomainError::Forbidden {
+                    code: "ADMIN_REQUIRED",
+                    message: "관리자 권한이 필요합니다.".to_string(),
+                },
+                &session.request_id,
+            ));
+        }
+        Ok(Self {
+            context: session.context,
+            request_id: session.request_id,
+        })
+    }
+}
+
+/// 관리자 전용 변경 요청 Extractor (세션 + CSRF + 관리자 권한 검증).
+pub struct AdminCsrfVerifiedSession {
+    pub context: ActiveSessionContext,
+    pub request_id: String,
+}
+
+impl FromRequestParts<AppState> for AdminCsrfVerifiedSession {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let session = CsrfVerifiedSession::from_request_parts(parts, state).await?;
+        if !session.context.is_admin {
+            return Err(ApiError::from_domain(
+                DomainError::Forbidden {
+                    code: "ADMIN_REQUIRED",
+                    message: "관리자 권한이 필요합니다.".to_string(),
+                },
+                &session.request_id,
+            ));
+        }
+        Ok(Self {
+            context: session.context,
+            request_id: session.request_id,
+        })
+    }
+}

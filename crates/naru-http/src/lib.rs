@@ -6,8 +6,9 @@ pub mod routes;
 
 use std::sync::Arc;
 
+use axum::extract::DefaultBodyLimit;
 use axum::http::HeaderName;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use sqlx::PgPool;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
@@ -17,6 +18,7 @@ use utoipa::OpenApi;
 use naru_core::application::account_service::AccountService;
 use naru_core::application::auth_service::AuthService;
 use naru_core::application::catalog_service::CatalogService;
+use naru_core::application::drive_service::DriveService;
 
 use crate::openapi::ApiDoc;
 use crate::routes::account::{get_profile, update_profile, withdraw_account};
@@ -24,7 +26,13 @@ use crate::routes::auth::{
     complete_google_login, get_session, logout_current_device, refresh_session, start_google_login,
 };
 use crate::routes::catalog::{get_legal_document, list_categories, list_services};
+use crate::routes::drive::{
+    abort_upload_session, complete_upload_session, create_folder, create_upload_session,
+    download_file, list_drive_items, update_folder, upload_file, upload_folder,
+    upload_session_part,
+};
 use crate::routes::health::{livez, readyz};
+use crate::routes::trash::{list_trash, restore_trash_item, trash_item};
 
 #[derive(Clone, Default)]
 pub struct AppState {
@@ -32,11 +40,23 @@ pub struct AppState {
     pub auth_service: Option<Arc<AuthService>>,
     pub account_service: Option<Arc<AccountService>>,
     pub catalog_service: Option<Arc<CatalogService>>,
+    pub drive_service: Option<Arc<DriveService>>,
     pub cookie_secure: bool,
 }
 
 pub fn build_router(state: AppState) -> Router {
     let x_request_id = HeaderName::from_static("x-request-id");
+
+    // 1 GiB 스트리밍 업로드는 LocalObjectStore가 바이트 경계를 직접 강제하므로
+    // Axum 기본 2 MiB 바디 제한을 업로드 스트리밍 경로에서만 해제한다.
+    let streaming_upload_routes = Router::new()
+        .route("/api/v1/drive/uploads/file", post(upload_file))
+        .route("/api/v1/drive/uploads/folder", post(upload_folder))
+        .route(
+            "/api/v1/drive/uploads/sessions/{uploadId}/parts/{partNumber}",
+            put(upload_session_part),
+        )
+        .layer(DefaultBodyLimit::disable());
 
     Router::new()
         // Health
@@ -59,6 +79,31 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/catalog/categories", get(list_categories))
         .route("/api/v1/catalog/services", get(list_services))
         .route("/api/v1/legal/{document}", get(get_legal_document))
+        // Drive
+        .route("/api/v1/drive/items", get(list_drive_items))
+        .route("/api/v1/drive/folders", post(create_folder))
+        .route("/api/v1/drive/folders/{folderId}", patch(update_folder))
+        .route(
+            "/api/v1/drive/uploads/sessions",
+            post(create_upload_session),
+        )
+        .route(
+            "/api/v1/drive/uploads/sessions/{uploadId}/complete",
+            post(complete_upload_session),
+        )
+        .route(
+            "/api/v1/drive/uploads/sessions/{uploadId}",
+            delete(abort_upload_session),
+        )
+        .route("/api/v1/drive/files/{fileId}/download", get(download_file))
+        // Trash
+        .route("/api/v1/drive/items/{itemId}", delete(trash_item))
+        .route("/api/v1/drive/trash", get(list_trash))
+        .route(
+            "/api/v1/drive/trash/{itemId}/restore",
+            post(restore_trash_item),
+        )
+        .merge(streaming_upload_routes)
         .with_state(state)
         .layer(PropagateRequestIdLayer::new(x_request_id.clone()))
         .layer(SetRequestIdLayer::new(x_request_id, MakeRequestUuid))

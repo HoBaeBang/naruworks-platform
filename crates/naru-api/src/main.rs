@@ -8,10 +8,13 @@ use naru_adapters::identity::google::{HttpGoogleOidcClient, InMemoryOAuthTxStore
 use naru_adapters::persistence::account_repo::PgAccountRepository;
 use naru_adapters::persistence::auth_repo::PgAuthRepository;
 use naru_adapters::persistence::catalog_repo::PgCatalogRepository;
+use naru_adapters::persistence::drive_repo::PgDriveRepository;
 use naru_adapters::persistence::{create_pg_pool, run_migrations};
+use naru_adapters::storage::local::LocalObjectStore;
 use naru_core::application::account_service::AccountService;
 use naru_core::application::auth_service::AuthService;
 use naru_core::application::catalog_service::CatalogService;
+use naru_core::application::drive_service::DriveService;
 use naru_core::application::ports::SystemClock;
 use naru_http::{AppState, build_router};
 
@@ -36,6 +39,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let auth_repo = Arc::new(PgAuthRepository::new(pool.clone()));
     let account_repo = Arc::new(PgAccountRepository::new(pool.clone()));
     let catalog_repo = Arc::new(PgCatalogRepository::new(pool.clone()));
+    let drive_repo = Arc::new(PgDriveRepository::new(pool.clone()));
+    let object_store = Arc::new(LocalObjectStore::new(config.storage_root.clone()));
     let google_oidc = Arc::new(HttpGoogleOidcClient::new(
         config.google_client_id.clone(),
         config.google_client_secret.clone(),
@@ -51,14 +56,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.csrf_secret.clone(),
         config.admin_emails.clone(),
     ));
-    let account_service = Arc::new(AccountService::new(account_repo, clock));
+    let account_service = Arc::new(AccountService::new(account_repo, clock.clone()));
     let catalog_service = Arc::new(CatalogService::new(catalog_repo));
+    let drive_service = Arc::new(DriveService::new(drive_repo, object_store, clock));
 
     let app = build_router(AppState {
         db_pool: Some(pool),
         auth_service: Some(auth_service),
         account_service: Some(account_service),
         catalog_service: Some(catalog_service),
+        drive_service: Some(drive_service),
         cookie_secure: config.cookie_secure,
     });
 

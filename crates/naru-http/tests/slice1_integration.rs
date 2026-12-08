@@ -208,6 +208,7 @@ async fn slice1_end_to_end_postgres_flows() {
         auth_service: Some(auth_service),
         account_service: Some(account_service),
         catalog_service: Some(catalog_service),
+        drive_service: None,
         cookie_secure: false,
     });
 

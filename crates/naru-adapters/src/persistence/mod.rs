@@ -1,7 +1,9 @@
 pub mod account_repo;
+pub mod admin_repo;
 pub mod auth_repo;
 pub mod catalog_repo;
 pub mod drive_repo;
+pub mod sharing_repo;
 
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;

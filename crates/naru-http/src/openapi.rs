@@ -5,6 +5,17 @@ use crate::routes::account::{
     __path_get_profile, __path_update_profile, __path_withdraw_account, ProfileResponse,
     UpdateProfileRequest,
 };
+use crate::routes::admin::{
+    __path_assign_service_category, __path_create_admin_category, __path_delete_admin_category,
+    __path_list_admin_audit_logs, __path_list_admin_categories, __path_list_admin_members,
+    __path_list_admin_open_sources, __path_list_service_assignments, __path_set_member_suspension,
+    __path_set_open_source_visibility, __path_update_admin_category, AdminAuditLogDto,
+    AdminAuditLogListResponse, AdminCategoryDto, AdminCategoryListResponse, AdminMemberDto,
+    AdminMemberListResponse, AdminOpenSourceDto, AdminOpenSourceListResponse,
+    AdminServiceAssignmentDto, AdminServiceAssignmentListResponse, AssignServiceCategoryRequest,
+    CreateCategoryRequest, SetOpenSourceVisibilityRequest, SetSuspensionRequest,
+    UpdateCategoryRequest,
+};
 use crate::routes::auth::{
     __path_complete_google_login, __path_get_session, __path_logout_current_device,
     __path_refresh_session, __path_start_google_login, SessionResponse,
@@ -22,6 +33,17 @@ use crate::routes::drive::{
     UploadPartResponse, UploadSessionResponse,
 };
 use crate::routes::health::{__path_livez, __path_readyz, HealthResponse};
+use crate::routes::sharing::{
+    __path_delete_file_public_link, __path_delete_file_share, __path_download_public_link,
+    __path_get_edit_content, __path_get_file_public_link, __path_get_public_link_metadata,
+    __path_list_file_revisions, __path_list_file_shares, __path_list_shared_with_me,
+    __path_lookup_share_recipient, __path_save_file_revision, __path_upsert_file_public_link,
+    __path_upsert_file_share, __path_view_member_file, __path_view_public_link,
+    EditContentResponse, FileRevisionDto, FileRevisionListResponse, LookupRecipientRequest,
+    MemberShareDto, MemberShareListResponse, PublicLinkConfigDto, PublicLinkMetadataResponse,
+    SaveRevisionRequest, SaveRevisionResponse, ScreenViewResponse, ShareRecipientDto,
+    SharedWithMeItemDto, SharedWithMeListResponse, UpsertPublicLinkRequest, UpsertShareRequest,
+};
 use crate::routes::trash::{
     __path_list_trash, __path_restore_trash_item, __path_trash_item, TrashItemDto,
     TrashListResponse,
@@ -60,7 +82,33 @@ use crate::routes::trash::{
         download_file,
         trash_item,
         list_trash,
-        restore_trash_item
+        restore_trash_item,
+        lookup_share_recipient,
+        list_file_shares,
+        upsert_file_share,
+        delete_file_share,
+        list_shared_with_me,
+        get_edit_content,
+        list_file_revisions,
+        save_file_revision,
+        view_member_file,
+        get_file_public_link,
+        upsert_file_public_link,
+        delete_file_public_link,
+        get_public_link_metadata,
+        view_public_link,
+        download_public_link,
+        list_admin_members,
+        set_member_suspension,
+        list_admin_open_sources,
+        set_open_source_visibility,
+        list_admin_categories,
+        create_admin_category,
+        update_admin_category,
+        delete_admin_category,
+        list_service_assignments,
+        assign_service_category,
+        list_admin_audit_logs
     ),
     components(schemas(
         HealthResponse,
@@ -84,7 +132,38 @@ use crate::routes::trash::{
         UploadSessionResponse,
         UploadPartResponse,
         TrashItemDto,
-        TrashListResponse
+        TrashListResponse,
+        LookupRecipientRequest,
+        ShareRecipientDto,
+        MemberShareDto,
+        MemberShareListResponse,
+        UpsertShareRequest,
+        SharedWithMeItemDto,
+        SharedWithMeListResponse,
+        EditContentResponse,
+        FileRevisionDto,
+        FileRevisionListResponse,
+        SaveRevisionRequest,
+        SaveRevisionResponse,
+        ScreenViewResponse,
+        PublicLinkConfigDto,
+        UpsertPublicLinkRequest,
+        PublicLinkMetadataResponse,
+        AdminMemberDto,
+        AdminMemberListResponse,
+        SetSuspensionRequest,
+        AdminOpenSourceDto,
+        AdminOpenSourceListResponse,
+        SetOpenSourceVisibilityRequest,
+        AdminCategoryDto,
+        AdminCategoryListResponse,
+        CreateCategoryRequest,
+        UpdateCategoryRequest,
+        AdminServiceAssignmentDto,
+        AdminServiceAssignmentListResponse,
+        AssignServiceCategoryRequest,
+        AdminAuditLogDto,
+        AdminAuditLogListResponse
     )),
     tags(
         (name = "Health", description = "운영 헬스체크 프로브"),
@@ -93,7 +172,10 @@ use crate::routes::trash::{
         (name = "Catalog", description = "카테고리 및 이용 가능한 서비스 목록"),
         (name = "Legal", description = "이용약관·개인정보처리방침·오픈소스 라이선스"),
         (name = "Drive", description = "나루 드라이브 폴더·1 GiB 스트리밍 업로드·분할 업로드 예외·다운로드"),
-        (name = "Trash", description = "단건 휴지통 이동·30일 보관 조회·복원")
+        (name = "Trash", description = "단건 휴지통 이동·30일 보관 조회·복원"),
+        (name = "Sharing", description = "회원 공유·공유받은 파일·동시 편집 충돌 사본·버전 이력·화면용 보기"),
+        (name = "PublicLinks", description = "비회원 공개 링크 설정 및 원본 보호 열람/다운로드"),
+        (name = "Admin", description = "관리자 회원 20명 목록·정지·오픈소스 노출·카테고리/서비스 배정·감사 기록")
     )
 )]
 pub struct ApiDoc;

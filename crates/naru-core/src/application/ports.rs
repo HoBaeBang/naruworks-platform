@@ -6,6 +6,10 @@ use chrono::{DateTime, Utc};
 use futures_util::Stream;
 use uuid::Uuid;
 
+use crate::domain::admin::{
+    AdminAuditLogRecord, AdminCategorySummary, AdminMemberPage, AdminMemberSummary,
+    AdminOpenSourceSummary, AdminServiceAssignment,
+};
 use crate::domain::auth::{
     ActiveSessionContext, GoogleOidcIdentity, Language, Member, MemberSettings, SessionRecord,
     Theme,
@@ -16,6 +20,11 @@ use crate::domain::drive::{
     UploadSessionRecord,
 };
 use crate::domain::error::DomainError;
+use crate::domain::sharing::{
+    EditableFileMeta, FileRevisionSummary, MemberFileShareRecord, PublicLinkAccessInfo,
+    RasterSource, SaveRevisionOutcome, ScreenPreview, ShareRecipientInfo, ShareRole,
+    SharedWithMePage,
+};
 
 pub type InputByteStream<'a> = Pin<Box<dyn Stream<Item = Result<Bytes, DomainError>> + Send + 'a>>;
 pub type OutputByteStream =
@@ -40,6 +49,12 @@ impl Clock for SystemClock {
 pub trait ObjectStore: Send + Sync {
     async fn put_bytes(&self, key: &str, data: Bytes) -> Result<String, DomainError>;
     async fn get_bytes(&self, key: &str) -> Result<Bytes, DomainError>;
+    async fn read_prefix(&self, key: &str, limit: usize) -> Result<Bytes, DomainError>;
+    async fn render_preview(
+        &self,
+        key: &str,
+        source: RasterSource,
+    ) -> Result<ScreenPreview, DomainError>;
     async fn delete_if_exists(&self, key: &str) -> Result<(), DomainError>;
 
     /// 단일 스트림을 임시 경로에 기록하며 `1..=max_bytes` 경계를 강제하고 원자적으로 확정한다.
@@ -351,4 +366,174 @@ pub trait DriveRepository: Send + Sync {
         upload_id: Uuid,
         now: DateTime<Utc>,
     ) -> Result<(), DomainError>;
+}
+
+#[derive(Debug, Clone)]
+pub struct SaveRevisionCommand {
+    pub requester_id: Uuid,
+    pub file_id: Uuid,
+    pub expected_revision_id: Uuid,
+    pub object_key: String,
+    pub size_bytes: i64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct RawPublicLinkRow {
+    pub file_id: Uuid,
+    pub enabled: bool,
+    pub download_allowed: bool,
+    pub link_key_sealed: Option<Vec<u8>>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// 회원 공유 · 공유받은 파일 · 동시 편집 충돌 사본 · 비회원 공개 링크 영속 포트.
+#[async_trait]
+pub trait SharingRepository: Send + Sync {
+    async fn lookup_share_recipient(
+        &self,
+        owner_id: Uuid,
+        file_id: Uuid,
+        normalized_email: &str,
+    ) -> Result<ShareRecipientInfo, DomainError>;
+
+    async fn list_file_shares(
+        &self,
+        owner_id: Uuid,
+        file_id: Uuid,
+    ) -> Result<Vec<MemberFileShareRecord>, DomainError>;
+
+    async fn upsert_file_share(
+        &self,
+        owner_id: Uuid,
+        file_id: Uuid,
+        grantee_member_id: Uuid,
+        role: ShareRole,
+        download_allowed: bool,
+        now: DateTime<Utc>,
+    ) -> Result<MemberFileShareRecord, DomainError>;
+
+    async fn delete_file_share(
+        &self,
+        owner_id: Uuid,
+        file_id: Uuid,
+        grantee_member_id: Uuid,
+    ) -> Result<(), DomainError>;
+
+    async fn list_shared_with_me(
+        &self,
+        member_id: Uuid,
+        cursor: Option<&str>,
+        limit: i64,
+        now: DateTime<Utc>,
+    ) -> Result<SharedWithMePage, DomainError>;
+
+    async fn get_editable_file_meta(
+        &self,
+        requester_id: Uuid,
+        file_id: Uuid,
+    ) -> Result<EditableFileMeta, DomainError>;
+
+    async fn list_file_revisions(
+        &self,
+        requester_id: Uuid,
+        file_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<FileRevisionSummary>, DomainError>;
+
+    async fn save_revision_or_conflict_copy(
+        &self,
+        cmd: SaveRevisionCommand,
+        now: DateTime<Utc>,
+    ) -> Result<SaveRevisionOutcome, DomainError>;
+
+    async fn get_member_view_descriptor(
+        &self,
+        requester_id: Uuid,
+        file_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<PublicLinkAccessInfo, DomainError>;
+
+    async fn get_public_link_row(
+        &self,
+        owner_id: Uuid,
+        file_id: Uuid,
+    ) -> Result<Option<RawPublicLinkRow>, DomainError>;
+
+    #[allow(clippy::too_many_arguments)]
+    async fn upsert_public_link(
+        &self,
+        owner_id: Uuid,
+        file_id: Uuid,
+        enabled: bool,
+        download_allowed: bool,
+        new_digest: &[u8; 32],
+        new_sealed: &[u8],
+        now: DateTime<Utc>,
+    ) -> Result<RawPublicLinkRow, DomainError>;
+
+    async fn delete_public_link(&self, owner_id: Uuid, file_id: Uuid) -> Result<(), DomainError>;
+
+    async fn resolve_public_link(
+        &self,
+        link_key_digest: &[u8; 32],
+        now: DateTime<Utc>,
+    ) -> Result<PublicLinkAccessInfo, DomainError>;
+}
+
+/// 관리자(회원 20명 고정 페이지·정지/해제·오픈소스 노출·카테고리/서비스 배정·감사 로그) 영속 포트.
+#[async_trait]
+pub trait AdminRepository: Send + Sync {
+    async fn list_members(&self, page: i64, page_size: i64)
+    -> Result<AdminMemberPage, DomainError>;
+
+    async fn set_member_suspension(
+        &self,
+        actor_id: Uuid,
+        target_member_id: Uuid,
+        suspended: bool,
+        request_id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<AdminMemberSummary, DomainError>;
+
+    async fn list_open_sources(&self) -> Result<Vec<AdminOpenSourceSummary>, DomainError>;
+
+    async fn set_open_source_visibility(
+        &self,
+        actor_id: Uuid,
+        service_id: Uuid,
+        visible: bool,
+        request_id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<AdminOpenSourceSummary, DomainError>;
+
+    async fn list_categories(&self) -> Result<Vec<AdminCategorySummary>, DomainError>;
+
+    async fn create_category(
+        &self,
+        name: &str,
+        sort_order: Option<i32>,
+        now: DateTime<Utc>,
+    ) -> Result<AdminCategorySummary, DomainError>;
+
+    async fn update_category(
+        &self,
+        category_id: Uuid,
+        name: Option<&str>,
+        sort_order: Option<i32>,
+        now: DateTime<Utc>,
+    ) -> Result<AdminCategorySummary, DomainError>;
+
+    async fn delete_category(&self, category_id: Uuid) -> Result<(), DomainError>;
+
+    async fn list_service_assignments(&self) -> Result<Vec<AdminServiceAssignment>, DomainError>;
+
+    async fn assign_service_category(
+        &self,
+        service_id: Uuid,
+        category_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<AdminServiceAssignment, DomainError>;
+
+    async fn list_audit_logs(&self, limit: i64) -> Result<Vec<AdminAuditLogRecord>, DomainError>;
 }

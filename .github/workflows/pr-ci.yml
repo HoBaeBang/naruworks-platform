@@ -47,6 +47,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Rust Clippy 검사
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: PDF 미리보기용 Poppler 준비
+        run: command -v pdftoppm || (sudo apt-get update && sudo apt-get install -y poppler-utils)
       - name: Rust 워크스페이스 테스트
         run: cargo test --workspace
 

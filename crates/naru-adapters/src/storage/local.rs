@@ -12,6 +12,7 @@ use uuid::Uuid;
 use naru_core::application::ports::{InputByteStream, ObjectStore, OutputByteStream};
 use naru_core::domain::drive::StoredObjectMeta;
 use naru_core::domain::error::DomainError;
+use naru_core::domain::sharing::{RasterSource, ScreenPreview};
 
 /// 로컬 디스크 기반 스트리밍 ObjectStore 구현체 (임시 파일 기록 후 원자적 rename).
 #[derive(Debug, Clone)]
@@ -44,6 +45,21 @@ impl LocalObjectStore {
             }
         }
         Ok(self.root.join(rel))
+    }
+
+    async fn open_object(&self, key: &str) -> Result<fs::File, DomainError> {
+        fs::File::open(self.resolve_safe_path(key)?)
+            .await
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    DomainError::NotFound {
+                        code: "OBJECT_NOT_FOUND",
+                        message: "요청한 파일을 찾을 수 없습니다.".into(),
+                    }
+                } else {
+                    DomainError::Internal(format!("객체 열기 실패: {e}"))
+                }
+            })
     }
 
     fn upload_dir(&self, upload_id: Uuid) -> PathBuf {
@@ -171,6 +187,25 @@ impl ObjectStore for LocalObjectStore {
         }
     }
 
+    async fn read_prefix(&self, key: &str, limit: usize) -> Result<Bytes, DomainError> {
+        let file = self.open_object(key).await?;
+        let mut buf = Vec::with_capacity(limit);
+        file.take(limit as u64)
+            .read_to_end(&mut buf)
+            .await
+            .map_err(|_| DomainError::Internal("미리보기 읽기 실패".into()))?;
+        Ok(buf.into())
+    }
+
+    async fn render_preview(
+        &self,
+        key: &str,
+        source: RasterSource,
+    ) -> Result<ScreenPreview, DomainError> {
+        let path = self.resolve_safe_path(key)?;
+        super::preview::render(path, source).await
+    }
+
     async fn delete_if_exists(&self, key: &str) -> Result<(), DomainError> {
         let target = self.resolve_safe_path(key)?;
         match fs::remove_file(&target).await {
@@ -196,17 +231,7 @@ impl ObjectStore for LocalObjectStore {
     }
 
     async fn get_stream(&self, key: &str) -> Result<OutputByteStream, DomainError> {
-        let target = self.resolve_safe_path(key)?;
-        let file = match fs::File::open(&target).await {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(DomainError::NotFound {
-                    code: "OBJECT_NOT_FOUND",
-                    message: "요청한 파일을 찾을 수 없습니다.".to_string(),
-                });
-            }
-            Err(e) => return Err(DomainError::Internal(format!("객체 열기 실패: {e}"))),
-        };
+        let file = self.open_object(key).await?;
         let stream = ReaderStream::with_capacity(file, 64 * 1024)
             .map(|res| res.map_err(|e| DomainError::Internal(format!("파일 스트림 오류: {e}"))));
         Ok(Box::pin(stream))
@@ -348,6 +373,23 @@ impl ObjectStore for LocalObjectStore {
 mod tests {
     use super::*;
     use futures_util::stream;
+
+    #[tokio::test]
+    async fn preview_reads_only_a_bounded_prefix() {
+        use naru_core::domain::sharing::MAX_SCREEN_TEXT_PREVIEW_BYTES;
+        let base = std::env::temp_dir().join(format!("naru-preview-{}", Uuid::new_v4()));
+        fs::create_dir_all(&base).await.unwrap();
+        let file = fs::File::create(base.join("large")).await.unwrap();
+        file.set_len(1 << 30).await.unwrap();
+        let store = LocalObjectStore::new(&base);
+        let prefix = store
+            .read_prefix("large", MAX_SCREEN_TEXT_PREVIEW_BYTES)
+            .await
+            .unwrap();
+        assert_eq!(prefix.len(), 256 * 1024);
+        assert!(store.read_prefix("../large", 8).await.is_err());
+        fs::remove_dir_all(base).await.unwrap();
+    }
 
     #[tokio::test]
     async fn put_get_delete_and_reject_traversal() {

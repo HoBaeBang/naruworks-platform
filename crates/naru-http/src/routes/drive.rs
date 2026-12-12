@@ -727,7 +727,7 @@ fn parse_uuid_field(raw: &str, field_name: &str, request_id: &str) -> Result<Uui
 }
 
 /// RFC 5987/6266 규격에 맞춰 UTF-8 한글·특수문자 파일명을 안전한 Content-Disposition 헤더로 인코딩한다.
-fn build_content_disposition(filename: &str) -> String {
+pub(crate) fn build_content_disposition(filename: &str) -> String {
     let ascii_fallback: String = filename
         .chars()
         .map(|c| {

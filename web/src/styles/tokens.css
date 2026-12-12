@@ -1,0 +1,41 @@
+/* docs/02-DESIGN.md 기준 */
+:root {
+  color-scheme: light;
+  --nw-bg-canvas: #FFFFFF;
+  --nw-bg-surface: #FFFFFF;
+  --nw-bg-sidebar: #F5F7FC;
+  --nw-bg-hover: #F1F5FA;
+  --nw-bg-selected: #EAF3FF;
+  --nw-bg-accent-soft: #DDEBFF;
+  --nw-border-subtle: #E6E8EC;
+  --nw-border-strong: #788496;
+  --nw-text-primary: #191C22;
+  --nw-text-secondary: #3C4351;
+  --nw-text-muted: #525D70;
+  --nw-accent-primary: #006ADD;
+  --nw-accent-hover: #0057B9;
+  --nw-text-on-accent: #FFFFFF;
+  --nw-accent-text: #0054B1;
+  --nw-focus-ring: #0054B1;
+  --nw-status-danger: #BB2828;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --nw-bg-canvas: #111824;
+  --nw-bg-surface: #1E293B;
+  --nw-bg-sidebar: #151E2D;
+  --nw-bg-hover: #253349;
+  --nw-bg-selected: #203B59;
+  --nw-bg-accent-soft: #1D3654;
+  --nw-border-subtle: #324153;
+  --nw-border-strong: #8294AA;
+  --nw-text-primary: #F4F7FC;
+  --nw-text-secondary: #D0D9E6;
+  --nw-text-muted: #B6C4D7;
+  --nw-accent-primary: #075FC5;
+  --nw-accent-hover: #006ADD;
+  --nw-text-on-accent: #FFFFFF;
+  --nw-accent-text: #99CBFF;
+  --nw-focus-ring: #99CBFF;
+  --nw-status-danger: #B72535;
+}

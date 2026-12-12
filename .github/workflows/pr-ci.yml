@@ -73,3 +73,7 @@ jobs:
         run: npm run typecheck
       - name: Production build 검사
         run: npm run build
+      - name: 브라우저 테스트용 Chromium 준비
+        run: npx playwright install --with-deps chromium --only-shell
+      - name: 로그인·홈 브라우저 회귀 검사
+        run: npm test

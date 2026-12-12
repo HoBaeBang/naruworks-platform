@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 1280 1024">
+<defs>
+<linearGradient id="rip" x1=".95" y1=".7" x2=".45" y2=".05"><stop stop-color="#85bafa" stop-opacity=".65"/><stop offset=".64" stop-color="#b6d8ff" stop-opacity=".36"/><stop offset="1" stop-color="#d8ebff" stop-opacity="0"/></linearGradient>
+<linearGradient id="milk" x2="1" y2=".5"><stop stop-color="#cbd5ff" stop-opacity=".25"/><stop offset=".5" stop-color="#ffffff" stop-opacity=".78"/><stop offset="1" stop-color="#fefaff" stop-opacity=".32"/></linearGradient>
+<linearGradient id="tide" x2=".85" y2=".5"><stop stop-color="#9ad8ff" stop-opacity=".35"/><stop offset=".6" stop-color="#b0c8ff" stop-opacity=".12"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+</defs>
+<path d="M1240 -80C920 134 1170 398 968 676S594 848 362 1100H1500V-80" fill="url(#rip)"/>
+<path d="M1410 -66C988 220 1234 442 934 777S674 916 556 1100H1400Z" fill="url(#rip)" stroke="#ffffff99"/>
+<path d="M-50 354C358 405 181 904 777 1040L-20 1100Z" fill="url(#tide)"/>
+<path d="M-30 522C310 560 224 970 702 1070H-20" fill="url(#tide)" stroke="#ffffffca"/>
+<path d="M-20 782C414 936 605 1086 934 828S1164 608 1360 494V1100H-20" fill="url(#milk)" stroke="#ffffffc6"/>
+</svg>

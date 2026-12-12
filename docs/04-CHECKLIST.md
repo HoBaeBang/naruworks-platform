@@ -8,7 +8,7 @@
 
 ## 화면별 준비 상태
 
-`develop`의 [329e9a6](https://github.com/HoBaeBang/naruworks-platform/commit/329e9a6556bdeba65374121e81e33b1c82eb39e1)에서 [실행 서버](../crates/naru-api/src/main.rs), [등록된 라우트](../crates/naru-http/src/lib.rs), [웹 진입 화면](../web/src/App.tsx)을 대조했다. 웹에는 언어·테마를 바꾸는 초기 안내 화면과 개발용 프록시가 있다. 아래 **연결 가능**은 서버에 필요한 API가 있다는 뜻이다. 제품 화면 구현과 브라우저 검증은 모두 남아 있다.
+`develop`의 [329e9a6](https://github.com/HoBaeBang/naruworks-platform/commit/329e9a6556bdeba65374121e81e33b1c82eb39e1)에서 [실행 서버](../crates/naru-api/src/main.rs), [등록된 라우트](../crates/naru-http/src/lib.rs), [웹 진입 화면](../web/src/App.tsx)을 대조했다. 웹에는 언어·테마를 바꾸는 초기 안내 화면과 개발용 프록시가 있다. 아래 **연결 가능**은 서버에 필요한 API가 있다는 뜻이다. 구현과 브라우저 검증의 완료 여부는 아래 슬라이스별 체크박스를 따른다.
 
 경로는 `/api/v1` 기준이다. `S-05S`는 `S-05`에 딸린 별도 보기다.
 
@@ -42,7 +42,7 @@
 
 ### 다음 웹 작업의 PR 구분
 
-아래 번호는 권장 작업 순서다. 각 행을 독립된 `feature/* → develop` PR로 검토한다. 현재 문서 PR에는 웹 구현을 포함하지 않는다. 첫 PR 이후 계정과 관리자 작업은 드라이브 완료를 기다리지 않아도 된다.
+아래 번호는 권장 작업 순서다. 각 행을 독립된 `feature/* → develop` PR로 검토한다. 첫 PR 이후 계정과 관리자 작업은 드라이브 완료를 기다리지 않아도 된다.
 
 | 순서 | 화면과 범위 | PR별 브라우저 검증 |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ S-10 콜백 전환, 썸네일 생성·조회, S-03·04의 Litpage 연동은 해�
 ---
 
 ## 0. 사전 결정 & 기반 준비 (Slice 0)
-- [ ] [J안과 01번 종이배](02-DESIGN.md)의 기준 화면·로고·화면별 연동 범위가 `develop`에 반영됐는지 확인
+- [x] [J안과 01번 종이배](02-DESIGN.md)의 기준 화면·로고·화면별 연동 범위를 [#112](https://github.com/HoBaeBang/naruworks-platform/pull/112)로 `develop`에 반영
 - [ ] `web/`에 종이배와 공통 토큰·컴포넌트를 구현하고 로그인·홈·드라이브를 J안과 대조한다. 모바일·다크·한·영 전환과 키보드 탐색도 확인
 - [ ] `CO-02` Cloudflare 플랜 요청 본문 한도 확인 (분할 업로드 예외 필요 여부 확정)
 - [ ] `Q-091`(감사 기록 보관 기간), `Q-092`(전체 저장 용량 경보 임계치·알림 채널) 확정
@@ -72,6 +72,9 @@ S-10 콜백 전환, 썸네일 생성·조회, S-03·04의 Litpage 연동은 해�
 ---
 
 ## 1. 인증·세션·공통 셸·프로필·탈퇴 (Slice 1)
+
+로그인·홈 회귀 검사는 `web/`에서 `npm ci` 후 `npx playwright install chromium --only-shell`, `npm test`로 실행한다. 브라우저의 API 응답을 대체하는 검사이므로 실제 Google·PostgreSQL 연동 확인과 구분한다. 푸터의 공개 문의 주소는 웹 빌드 설정 `VITE_SUPPORT_EMAIL`에서 읽는다.
+
 - [x] PKCE `S256` 단위 테스트와 모의 Google 인증·PostgreSQL 통합 테스트로 신규 가입, `returnTo` 복귀, 로그인 상태에서 인증 재시작 시 홈 이동 검증. 외부 주소로의 리다이렉트 차단 검증
 - [ ] 정지된 회원의 Google 콜백에서 S-10 안내 화면으로 연결하고 한·영 전환 및 로그인 화면 복귀 확인
 - [ ] 실제 Google OIDC 로그인으로 신규 가입 직후 승인 없이 사용 가능한지, 보호 URL·공유 링크로 복귀하는지, 로그인 상태에서 로그인 화면 접근 시 홈으로 이동하는지 확인

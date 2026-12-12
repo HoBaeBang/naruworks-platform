@@ -32,6 +32,9 @@ use naru_core::domain::auth::GoogleOidcIdentity;
 use naru_core::domain::error::DomainError;
 use naru_http::{AppState, build_router};
 
+#[path = "slice3/preview.rs"]
+mod preview;
+
 struct FixedClock(Mutex<DateTime<Utc>>);
 
 impl FixedClock {
@@ -480,6 +483,8 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
     assert_eq!(view_json["renderMode"], "text_preview");
     assert_eq!(view_json["downloadAllowed"], false);
     assert_eq!(view_json["previewText"], "# v1 initial");
+
+    preview::verify(&app, &sess_owner, &csrf_owner, &sess_guest, &guest_id).await;
 
     // 4. 편집 권한 부여 -> 동시 편집 충돌 사본 생성(DEC-124) + 최근 10개 버전 유지(DEC-123)
     let share_edit = app

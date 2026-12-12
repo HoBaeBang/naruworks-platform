@@ -185,7 +185,16 @@ pub fn build_router(state: AppState) -> Router {
         .with_state(state)
         .layer(PropagateRequestIdLayer::new(x_request_id.clone()))
         .layer(SetRequestIdLayer::new(x_request_id, MakeRequestUuid))
-        .layer(TraceLayer::new_for_http())
+        // 경로 변수와 쿼리가 들어 있는 실제 URI는 기록하지 않는다.
+        .layer(
+            TraceLayer::new_for_http().make_span_with(|req: &axum::extract::Request| {
+                let route = req
+                    .extensions()
+                    .get::<axum::extract::MatchedPath>()
+                    .map_or("unmatched", |path| path.as_str());
+                tracing::debug_span!("request", method = %req.method(), route)
+            }),
+        )
 }
 
 async fn openapi_json() -> Json<utoipa::openapi::OpenApi> {

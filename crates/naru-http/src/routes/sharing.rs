@@ -8,6 +8,7 @@ use axum::http::header::{
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -17,8 +18,8 @@ use naru_core::application::sharing_service::SharingService;
 use naru_core::domain::error::DomainError;
 use naru_core::domain::sharing::{
     EditableFileContent, FileRevisionSummary, MemberFileShareRecord, PublicLinkAccessInfo,
-    PublicLinkConfig, SaveRevisionOutcome, ScreenViewPayload, ShareRecipientInfo, ShareRole,
-    SharedWithMeItem,
+    PublicLinkConfig, SaveRevisionOutcome, ScreenPreview, ScreenViewPayload, ShareRecipientInfo,
+    ShareRole, SharedWithMeItem,
 };
 
 use crate::AppState;
@@ -237,6 +238,13 @@ pub struct SaveRevisionResponse {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct PreviewQuery {
+    /// PDF 쪽 번호(1부터 시작, 기본값 1)
+    pub page: Option<i32>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct ScreenViewResponse {
     pub file_id: Uuid,
     pub name: String,
@@ -245,23 +253,49 @@ pub struct ScreenViewResponse {
     pub render_mode: String,
     pub download_allowed: bool,
     pub preview_text: Option<String>,
+    /// 원본과 별도로 변환한 WebP 또는 PNG 데이터 URL
+    pub preview_data_url: Option<String>,
+    pub page: Option<i32>,
     pub truncated: bool,
     pub notice: Option<String>,
 }
 
 impl From<ScreenViewPayload> for ScreenViewResponse {
     fn from(p: ScreenViewPayload) -> Self {
-        Self {
+        let mut response = Self {
             file_id: p.file_id,
             name: p.name,
             mime_type: p.mime_type,
             size_bytes: p.size_bytes,
-            render_mode: p.render_mode.to_string(),
+            render_mode: "metadata_only".into(),
             download_allowed: p.download_allowed,
-            preview_text: p.preview_text,
-            truncated: p.truncated,
-            notice: p.notice,
+            preview_text: None,
+            preview_data_url: None,
+            page: None,
+            truncated: false,
+            notice: (!p.download_allowed)
+                .then(|| "화면 보기 전용 파일입니다. 원본 다운로드는 제한되어 있습니다.".into()),
+        };
+        match p.preview {
+            ScreenPreview::Text { text, truncated } => {
+                response.render_mode = "text_preview".into();
+                response.preview_text = Some(text);
+                response.truncated = truncated;
+            }
+            ScreenPreview::ImageWebp(webp) => {
+                response.render_mode = "image_preview".into();
+                response.preview_data_url =
+                    Some(format!("data:image/webp;base64,{}", STANDARD.encode(webp)));
+            }
+            ScreenPreview::PdfPng { page, png } => {
+                response.render_mode = "pdf_preview".into();
+                response.preview_data_url =
+                    Some(format!("data:image/png;base64,{}", STANDARD.encode(png)));
+                response.page = Some(page);
+            }
+            ScreenPreview::MetadataOnly => {}
         }
+        response
     }
 }
 
@@ -604,8 +638,11 @@ pub async fn save_file_revision(
     get,
     path = "/api/v1/drive/files/{fileId}/view",
     tag = "Sharing",
-    params(("fileId" = Uuid, Path, description = "화면용 보기 대상 파일 ID")),
+    params(("fileId" = Uuid, Path, description = "화면용 보기 대상 파일 ID"),
+        ("page" = Option<i32>, Query, description = "PDF 쪽 번호(1부터 시작, 기본값 1)")),
     responses(
+        (status = 400, description = "잘못된 쪽 번호"),
+        (status = 422, description = "변환할 수 없는 파일 또는 쪽"),
         (status = 200, description = "화면용 콘텐츠 반환 (다운로드 금지 시 원본 보호)", body = ScreenViewResponse),
         (status = 401, description = "로그인 필요", body = crate::error::ErrorBody),
         (status = 404, description = "파일 없음", body = crate::error::ErrorBody)
@@ -615,10 +652,11 @@ pub async fn view_member_file(
     State(state): State<AppState>,
     session: AuthenticatedSession,
     Path(file_id): Path<Uuid>,
+    Query(query): Query<PreviewQuery>,
 ) -> Result<Response, ApiError> {
     let service = require_sharing_service(&state, &session.request_id)?;
     let payload = service
-        .view_member_file(session.context.member.id, file_id)
+        .view_member_file(session.context.member.id, file_id, query.page)
         .await
         .map_err(|e| ApiError::from_domain(e, &session.request_id))?;
 
@@ -744,8 +782,11 @@ pub async fn get_public_link_metadata(
     get,
     path = "/api/v1/public/links/{linkKey}/view",
     tag = "PublicLinks",
-    params(("linkKey" = String, Path, description = "공개 링크 키")),
+    params(("linkKey" = String, Path, description = "공개 링크 키"),
+        ("page" = Option<i32>, Query, description = "PDF 쪽 번호(1부터 시작, 기본값 1)")),
     responses(
+        (status = 400, description = "잘못된 쪽 번호"),
+        (status = 422, description = "변환할 수 없는 파일 또는 쪽"),
         (status = 200, description = "비회원 링크 화면용 콘텐츠 반환 (원본 보호)", body = ScreenViewResponse),
         (status = 404, description = "열 수 없는 링크 (사유 무관 단일 응답)", body = crate::error::ErrorBody)
     )
@@ -754,11 +795,12 @@ pub async fn view_public_link(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(link_key): Path<String>,
+    Query(query): Query<PreviewQuery>,
 ) -> Result<Response, ApiError> {
     let request_id = extract_request_id(&headers);
     let service = require_sharing_service(&state, &request_id)?;
     let payload = service
-        .view_public_link(&link_key)
+        .view_public_link(&link_key, query.page)
         .await
         .map_err(|e| ApiError::from_domain(e, &request_id))?;
 

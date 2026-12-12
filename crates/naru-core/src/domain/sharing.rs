@@ -163,17 +163,43 @@ pub struct PublicLinkAccessInfo {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone)]
+/// 미리보기에는 원본 객체 키를 포함하지 않는다.
 pub struct ScreenViewPayload {
     pub file_id: Uuid,
     pub name: String,
     pub mime_type: String,
     pub size_bytes: i64,
-    pub render_mode: &'static str,
     pub download_allowed: bool,
-    pub preview_text: Option<String>,
-    pub truncated: bool,
-    pub notice: Option<String>,
+    pub preview: ScreenPreview,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum RasterSource {
+    Image,
+    Pdf { page: i32 },
+}
+
+pub enum ScreenPreview {
+    Text { text: String, truncated: bool },
+    ImageWebp(Vec<u8>),
+    PdfPng { page: i32, png: Vec<u8> },
+    MetadataOnly,
+}
+
+/// 한도에서 잘린 UTF-8 문자는 다음 바이트를 읽지 않고 제외한다.
+pub fn text_preview(prefix: &[u8], size_bytes: i64) -> ScreenPreview {
+    let truncated = size_bytes > prefix.len() as i64;
+    let mut text = String::from_utf8_lossy(prefix);
+    if truncated
+        && let Err(err) = std::str::from_utf8(prefix)
+        && err.error_len().is_none()
+    {
+        text = String::from_utf8_lossy(&prefix[..err.valid_up_to()]);
+    }
+    ScreenPreview::Text {
+        text: text.into_owned(),
+        truncated,
+    }
 }
 
 /// 동시 편집 충돌 사본 이름 생성 (DEC-124, 01-SPEC.md §4 #5 기본안).
@@ -198,69 +224,6 @@ pub fn resolve_conflict_copy_name(existing: &HashSet<String>, original_name: &st
             return candidate;
         }
         n += 1;
-    }
-}
-
-/// 화면용 콘텐츠 표현 생성(원본 보호용 — 원본 바이너리 첨부 대신 화면 표시용 안전한 표현 반환).
-pub fn build_screen_view_payload(
-    file_id: Uuid,
-    name: String,
-    mime_type: String,
-    size_bytes: i64,
-    download_allowed: bool,
-    raw_bytes: Option<&[u8]>,
-) -> ScreenViewPayload {
-    let lower_mime = mime_type.to_ascii_lowercase();
-    let is_text_like = lower_mime.starts_with("text/")
-        || lower_mime == "application/json"
-        || lower_mime == "application/xml";
-    if is_text_like && let Some(bytes) = raw_bytes {
-        let truncated = bytes.len() > MAX_SCREEN_TEXT_PREVIEW_BYTES;
-        let slice = if truncated {
-            &bytes[..MAX_SCREEN_TEXT_PREVIEW_BYTES]
-        } else {
-            bytes
-        };
-        let text = String::from_utf8_lossy(slice).into_owned();
-        return ScreenViewPayload {
-            file_id,
-            name,
-            mime_type,
-            size_bytes,
-            render_mode: "text_preview",
-            download_allowed,
-            preview_text: Some(text),
-            truncated,
-            notice: if download_allowed {
-                None
-            } else {
-                Some("화면 보기 전용 파일입니다. 원본 다운로드는 제한되어 있습니다.".to_string())
-            },
-        };
-    }
-
-    let render_mode = if lower_mime.starts_with("image/") {
-        "image_preview"
-    } else if lower_mime == "application/pdf" {
-        "pdf_preview"
-    } else {
-        "metadata_only"
-    };
-
-    ScreenViewPayload {
-        file_id,
-        name,
-        mime_type,
-        size_bytes,
-        render_mode,
-        download_allowed,
-        preview_text: None,
-        truncated: false,
-        notice: if download_allowed {
-            None
-        } else {
-            Some("화면 보기 전용 파일입니다. 원본 다운로드는 제한되어 있습니다.".to_string())
-        },
     }
 }
 

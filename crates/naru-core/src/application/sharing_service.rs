@@ -10,10 +10,10 @@ use crate::domain::auth::{generate_random_token, sha256_bytes};
 use crate::domain::error::DomainError;
 use crate::domain::session::MAX_UPLOAD_BYTES;
 use crate::domain::sharing::{
-    EditableFileContent, FileRevisionSummary, MemberFileShareRecord, PublicLinkAccessInfo,
-    PublicLinkConfig, SaveRevisionOutcome, ScreenViewPayload, ShareRecipientInfo, ShareRole,
-    SharedWithMePage, build_screen_view_payload, normalize_lookup_email, open_link_key,
-    seal_link_key,
+    EditableFileContent, FileRevisionSummary, MAX_SCREEN_TEXT_PREVIEW_BYTES, MemberFileShareRecord,
+    PublicLinkAccessInfo, PublicLinkConfig, RasterSource, SaveRevisionOutcome, ScreenPreview,
+    ScreenViewPayload, ShareRecipientInfo, ShareRole, SharedWithMePage, normalize_lookup_email,
+    open_link_key, seal_link_key, text_preview,
 };
 
 pub struct SharingService {
@@ -236,13 +236,14 @@ impl SharingService {
         &self,
         requester_id: Uuid,
         file_id: Uuid,
+        page: Option<i32>,
     ) -> Result<ScreenViewPayload, DomainError> {
         let now = self.clock.now();
         let info = self
             .sharing_repo
             .get_member_view_descriptor(requester_id, file_id, now)
             .await?;
-        self.build_view_payload(info).await
+        self.build_view_payload(info, page).await
     }
 
     pub async fn get_public_link(
@@ -325,9 +326,10 @@ impl SharingService {
     pub async fn view_public_link(
         &self,
         raw_link_key: &str,
+        page: Option<i32>,
     ) -> Result<ScreenViewPayload, DomainError> {
         let info = self.get_public_link_metadata(raw_link_key).await?;
-        self.build_view_payload(info).await
+        self.build_view_payload(info, page).await
     }
 
     pub async fn download_public_link(
@@ -349,25 +351,49 @@ impl SharingService {
     async fn build_view_payload(
         &self,
         info: PublicLinkAccessInfo,
+        page: Option<i32>,
     ) -> Result<ScreenViewPayload, DomainError> {
-        let lower_mime = info.mime_type.to_ascii_lowercase();
-        let is_text_like = lower_mime.starts_with("text/")
-            || lower_mime == "application/json"
-            || lower_mime == "application/xml";
-
-        let raw = if is_text_like {
-            Some(self.object_store.get_bytes(&info.object_key).await?)
+        let mime = info
+            .mime_type
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        let page = page.unwrap_or(1);
+        if page < 1 || (page != 1 && mime != "application/pdf") {
+            return Err(DomainError::InvalidRequest {
+                code: "INVALID_PREVIEW_PAGE",
+                message: "PDF 쪽 번호는 1부터 지정할 수 있습니다.".into(),
+            });
+        }
+        let preview = if mime.starts_with("text/")
+            || matches!(mime.as_str(), "application/json" | "application/xml")
+        {
+            let prefix = self
+                .object_store
+                .read_prefix(&info.object_key, MAX_SCREEN_TEXT_PREVIEW_BYTES)
+                .await?;
+            text_preview(&prefix, info.size_bytes)
+        } else if mime.starts_with("image/") {
+            self.object_store
+                .render_preview(&info.object_key, RasterSource::Image)
+                .await?
+        } else if mime == "application/pdf" {
+            self.object_store
+                .render_preview(&info.object_key, RasterSource::Pdf { page })
+                .await?
         } else {
-            None
+            ScreenPreview::MetadataOnly
         };
 
-        Ok(build_screen_view_payload(
-            info.file_id,
-            info.name,
-            info.mime_type,
-            info.size_bytes,
-            info.download_allowed,
-            raw.as_deref(),
-        ))
+        Ok(ScreenViewPayload {
+            file_id: info.file_id,
+            name: info.name,
+            mime_type: info.mime_type,
+            size_bytes: info.size_bytes,
+            download_allowed: info.download_allowed,
+            preview,
+        })
     }
 }

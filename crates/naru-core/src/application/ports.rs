@@ -22,7 +22,8 @@ use crate::domain::drive::{
 use crate::domain::error::DomainError;
 use crate::domain::sharing::{
     EditableFileMeta, FileRevisionSummary, MemberFileShareRecord, PublicLinkAccessInfo,
-    SaveRevisionOutcome, ShareRecipientInfo, ShareRole, SharedWithMePage,
+    RasterSource, SaveRevisionOutcome, ScreenPreview, ShareRecipientInfo, ShareRole,
+    SharedWithMePage,
 };
 
 pub type InputByteStream<'a> = Pin<Box<dyn Stream<Item = Result<Bytes, DomainError>> + Send + 'a>>;
@@ -48,6 +49,12 @@ impl Clock for SystemClock {
 pub trait ObjectStore: Send + Sync {
     async fn put_bytes(&self, key: &str, data: Bytes) -> Result<String, DomainError>;
     async fn get_bytes(&self, key: &str) -> Result<Bytes, DomainError>;
+    async fn read_prefix(&self, key: &str, limit: usize) -> Result<Bytes, DomainError>;
+    async fn render_preview(
+        &self,
+        key: &str,
+        source: RasterSource,
+    ) -> Result<ScreenPreview, DomainError>;
     async fn delete_if_exists(&self, key: &str) -> Result<(), DomainError>;
 
     /// 단일 스트림을 임시 경로에 기록하며 `1..=max_bytes` 경계를 강제하고 원자적으로 확정한다.

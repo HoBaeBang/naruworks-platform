@@ -128,6 +128,10 @@ naruworks-platform/
 - **공유받은 파일**: `GET /api/v1/drive/shared-with-me` (또는 `scope=shared_with_me`)로 드라이브 왼쪽 메뉴 「공유받은 파일」 목록과 권한(`view`/`edit`, `downloadAllowed`) 반환.
 - **동시 편집 충돌 사본**: `POST /api/v1/drive/files/{fileId}/revisions`에 `expectedRevisionId` 포함. 버전 불일치 시 원본을 덮어쓰지 않고 **원본 폴더에 `이름 (충돌 사본)` 새 파일을 생성**하며, 소유권은 **원본 소유자**에게 두고 충돌을 일으킨 편집자에게 `member_file_shares` 접근 권한을 자동 부여(`DEC-124`). 버전은 최근 10개·30일 보관.
 - **원본 보호 (화면용 보기)**: 다운로드 금지된 회원 보기 공유·비회원 링크·탈퇴 보관 중 소유 공유는 원본 다운로드 엔드포인트를 `403`으로 차단하고, `/view`에서 변환된 화면용 표현(이미지 리사이즈/WebP, PDF 페이지 렌더, 텍스트·Markdown 정제 HTML 등)만 제공.
+- **회원·비회원 미리보기** — `GET /api/v1/drive/files/{fileId}/view`와 `GET /api/v1/public/links/{linkKey}/view`는 권한 확인 후 같은 변환 과정을 거친다. 요청 로그에는 HTTP 메서드와 라우트 패턴만 남기며 실제 경로와 쿼리는 남기지 않는다.
+  - 텍스트는 처음 256 KiB까지만 읽는다. 화면에서는 `previewText`를 일반 텍스트로 표시하고, `truncated`가 참이면 일부만 표시했음을 알린다.
+  - JPEG·PNG·GIF·WebP·BMP는 WebP로, PDF는 `?page=1`부터 한 쪽씩 PNG로 변환한다. 응답의 `previewDataUrl`에 긴 변이 최대 1,280 px인 변환본을 담는다. PDF의 `page` 기본값은 1이다. 잘못된 쪽 번호는 `400`, 없는 쪽이나 변환할 수 없는 파일은 `422`로 처리하고 원본을 대신 반환하지 않는다.
+  - API 실행 환경과 통합 테스트 환경에 Poppler의 `pdftoppm`이 필요하다. macOS는 `brew install poppler`, Debian·Ubuntu는 `apt-get install poppler-utils`로 설치한다. 프로세스당 최대 두 건을 동시에 변환하고 PDF 한 쪽의 변환 시간은 10초로 제한한다.
 
 ### 4.3 날짜 경계 & 보존 규칙 (`DEC-096·126·129`)
 - **달력 30일 경계**: 휴지통과 탈퇴 보관 모두 **`Asia/Seoul` 자정 경계, 시작일을 1일째로 산입**해 30일째가 끝나는 자정(`(start_date_kst + 30 days) 00:00:00+09:00`)에 만료 판정.

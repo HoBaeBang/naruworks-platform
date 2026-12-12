@@ -9,6 +9,7 @@ bytes.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 hex.workspace = true
+image.workspace = true
 jsonwebtoken.workspace = true
 naru-core = { path = "../naru-core" }
 reqwest.workspace = true

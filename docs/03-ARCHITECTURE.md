@@ -125,7 +125,7 @@ naruworks-platform/
 - **이름 충돌 자동 넘버링**: 동일 부모 폴더 내 같은 이름이 있으면 DB 유니크 제약/트랜잭션으로 `(1)`, `(2)` 순의 첫 빈 번호 부여.
 
 ### 4.2 공유·충돌 사본·화면용 보기 (`DEC-095·109·112·123·124·130·133`)
-- **공유받은 파일**: `GET /api/v1/drive/shared-with-me` (또는 `scope=shared_with_me`)로 드라이브 왼쪽 메뉴 「공유받은 파일」 목록과 권한(`view`/`edit`, `downloadAllowed`) 반환.
+- **공유받은 파일**: `GET /api/v1/drive/shared-with-me`로 드라이브 상단 「공유받은 파일」 탭의 목록과 권한(`view`/`edit`, `downloadAllowed`) 반환.
 - **동시 편집 충돌 사본**: `POST /api/v1/drive/files/{fileId}/revisions`에 `expectedRevisionId` 포함. 버전 불일치 시 원본을 덮어쓰지 않고 **원본 폴더에 `이름 (충돌 사본)` 새 파일을 생성**하며, 소유권은 **원본 소유자**에게 두고 충돌을 일으킨 편집자에게 `member_file_shares` 접근 권한을 자동 부여(`DEC-124`). 버전은 최근 10개·30일 보관.
 - **원본 보호 (화면용 보기)**: 다운로드 금지된 회원 보기 공유·비회원 링크·탈퇴 보관 중 소유 공유는 원본 다운로드 엔드포인트를 `403`으로 차단하고, `/view`에서 변환된 화면용 표현(이미지 리사이즈/WebP, PDF 페이지 렌더, 텍스트·Markdown 정제 HTML 등)만 제공.
 - **회원·비회원 미리보기** — `GET /api/v1/drive/files/{fileId}/view`와 `GET /api/v1/public/links/{linkKey}/view`는 권한 확인 후 같은 변환 과정을 거친다. 요청 로그에는 HTTP 메서드와 라우트 패턴만 남기며 실제 경로와 쿼리는 남기지 않는다.
@@ -173,6 +173,8 @@ naruworks-platform/
 ---
 
 ## 6. API 계약 개요 (`/api/v1` + `/oidc` + 운영)
+
+아래 목록은 1차 출시 목표 계약이다. 현재 [HTTP 라우터](../crates/naru-http/src/lib.rs)에는 파일 선택 시 사용하는 `/view`가 등록돼 있다. 호버용 `/thumbnail`, `/litpage/open`, Litpage 저장·진입 API와 나루 OIDC 제공자 경로는 아직 등록되지 않았다. [화면별 준비 상태](04-CHECKLIST.md#화면별-준비-상태)를 기준으로 웹 연동 순서를 정한다.
 
 - **공통 오류 응답**: `{ "code": "ERROR_CODE", "message": "공개 안내", "requestId": "..." }` (`X-Request-Id` 헤더와 동일)
 - **주요 엔드포인트 그룹**:

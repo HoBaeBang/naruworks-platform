@@ -1,0 +1,21 @@
+<svg fill="none" viewBox="0 0 104 104" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient gradientUnits="userSpaceOnUse" id="driveBg" x1="12" x2="92" y1="6" y2="98">
+<stop offset="0%" stop-color="#EDF6FF"></stop>
+<stop offset="100%" stop-color="#C9E1FF"></stop>
+</linearGradient>
+<linearGradient gradientUnits="userSpaceOnUse" id="folderBack" x1="20" x2="84" y1="26" y2="76">
+<stop offset="0%" stop-color="#449BFF"></stop>
+<stop offset="100%" stop-color="#0052D1"></stop>
+</linearGradient>
+<linearGradient gradientUnits="userSpaceOnUse" id="folderFront" x1="20" x2="84" y1="38" y2="80">
+<stop offset="0%" stop-color="#96D3FF"></stop>
+<stop offset="55%" stop-color="#3798FF"></stop>
+<stop offset="100%" stop-color="#0066DB"></stop>
+</linearGradient>
+</defs>
+<rect fill="url(#driveBg)" height="100" rx="24" stroke="#FFFFFF" stroke-width="1.5" width="100" x="2" y="2"></rect>
+<path d="M18 32C18 28.6863 20.6863 26 24 26H40.5C42.4 26 44.2 26.9 45.3 28.4L48.5 32.5H80C83.3137 32.5 86 35.1863 86 38.5V72C86 75.3137 83.3137 78 80 78H24C20.6863 78 18 75.3137 18 72V32Z" fill="url(#folderBack)"></path>
+<rect fill="#FFFFFF" fill-opacity="0.88" height="8" rx="2.5" width="56" x="24" y="34"></rect>
+<rect fill="url(#folderFront)" height="39" rx="7" stroke="#B7EAFF" stroke-opacity="0.65" stroke-width="1" width="68" x="18" y="39"></rect>
+</svg>

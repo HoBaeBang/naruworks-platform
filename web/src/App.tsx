@@ -1,75 +1,188 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link, Navigate, useLocation } from 'react-router-dom';
+import { Moon, Sun } from 'lucide-react';
+import { ApiError, googleStart, type Language, type Theme } from './api';
+import { deviceLanguage } from './i18n';
+import { Brand, DocumentContent, Feedback, Footer, LanguageSwitch } from './Common';
+import { Home } from './Home';
+import { useSession } from './useSession';
 
-type ThemeMode = 'light' | 'dark';
+function useTheme(theme: Theme) {
+  const [dark, setDark] = useState(false);
+  useLayoutEffect(() => {
+    const media = matchMedia('(prefers-color-scheme: dark)');
+    function update() {
+      const enabled = theme === 'dark' || (theme === 'system' && media.matches);
+      document.documentElement.dataset.theme = enabled ? 'dark' : 'light';
+      setDark(enabled);
+    }
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, [theme]);
+  return dark;
+}
+
+function Login({ expired }: { expired: boolean }) {
+  const { t } = useTranslation();
+  const { pathname, search } = useLocation();
+  const path =
+    pathname === '/login' ? (new URLSearchParams(search).get('returnTo') ?? '/') : pathname + search;
+  return (
+    <main id="main">
+      <section className="login">
+        <img className="emblem" src="/brand/paperboat.svg" alt="" />
+        <strong>NaruWorks</strong>
+        <h1>{t('loginTitle')}</h1>
+        {expired && <p role="alert">{t('expired')}</p>}
+        <a className="google" href={googleStart(path)}>
+          <img width="18" height="18" src="/brand/google.svg" alt="" />
+          {t('login')}
+        </a>
+      </section>
+    </main>
+  );
+}
 
 export function App() {
-  const { t, i18n } = useTranslation();
-  const [theme, setTheme] = useState<ThemeMode>('light');
-
+  const { i18n, t } = useTranslation();
+  const { pathname, search } = useLocation();
+  const { query, session, notice, dismiss, change, isPending, expire } = useSession();
+  const doc = pathname === '/legal/terms' ? 'terms' : pathname === '/legal/privacy' ? 'privacy' : null;
+  const param = doc && new URLSearchParams(search).get('lang');
+  const [guestLang, setGuestLang] = useState<Language>(() =>
+    param === 'ko' || param === 'en'
+      ? param
+      : sessionStorage.getItem('naru.language') === 'en'
+        ? 'en'
+        : sessionStorage.getItem('naru.language') === 'ko'
+          ? 'ko'
+          : deviceLanguage,
+  );
+  const [guestTheme, setGuestTheme] = useState<Theme>(() =>
+    localStorage.getItem('naru.theme') === 'dark'
+      ? 'dark'
+      : localStorage.getItem('naru.theme') === 'light'
+        ? 'light'
+        : 'system',
+  );
+  const dark = useTheme(session?.theme ?? guestTheme);
+  const language = session ? (session.language ?? deviceLanguage) : guestLang;
+  useLayoutEffect(() => {
+    document.documentElement.lang = language;
+    void i18n.changeLanguage(language);
+  }, [language, i18n]);
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
-
-  const toggleLanguage = () => {
-    void i18n.changeLanguage(i18n.language === 'ko' ? 'en' : 'ko');
-  };
-
-  const toggleTheme = () => {
-    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
-  };
-
+    document.title = doc ? t(doc) + ' · NaruWorks' : 'NaruWorks';
+  }, [doc, t]);
+  const failed = query.error;
+  const unauthorized = failed instanceof ApiError && failed.status === 401;
+  const blocked =
+    notice === 'blocked' || (failed instanceof ApiError && failed.code === 'MEMBER_SUSPENDED');
+  const controls = (
+    <div className="preferences">
+      <button
+        aria-label={t(dark ? 'light' : 'dark')}
+        onClick={() => {
+          const theme = dark ? 'light' : 'dark';
+          localStorage.setItem('naru.theme', theme);
+          setGuestTheme(theme);
+        }}
+      >
+        {dark ? <Sun size={17} /> : <Moon size={17} />}
+      </button>
+      <LanguageSwitch
+        select={(lang) => {
+          sessionStorage.setItem('naru.language', lang);
+          setGuestLang(lang);
+        }}
+      />
+    </div>
+  );
+  function content() {
+    if (doc)
+      return (
+        <>
+          <header>
+            <Brand />
+            {!session && controls}
+          </header>
+          <main id="main" className="legal">
+            <DocumentContent kind={doc} />
+          </main>
+        </>
+      );
+    if (query.isPending)
+      return (
+        <main id="main">
+          <Feedback text={t('loading')} />
+        </main>
+      );
+    if (blocked)
+      return (
+        <>
+          {controls}
+          <main id="main">
+            <section className="feedback">
+              <p role="alert">{t('blocked')}</p>
+              <Link
+                className="action"
+                to="/login"
+                onClick={() => {
+                  dismiss();
+                  void query.refetch();
+                }}
+              >
+                {t('loginAgain')}
+              </Link>
+            </section>
+          </main>
+        </>
+      );
+    if (failed && !unauthorized)
+      return (
+        <>
+          {controls}
+          <main id="main">
+            <Feedback
+              text={t(failed instanceof ApiError && failed.status === 403 ? 'denied' : 'offline')}
+              retry={() => void query.refetch()}
+            />
+          </main>
+        </>
+      );
+    if (!session || unauthorized)
+      return (
+        <>
+          {controls}
+          <Login expired={unauthorized || notice === 'expired'} />
+        </>
+      );
+    if (pathname === '/login') return <Navigate to="/" replace />;
+    return (
+      <Home
+        key={session.sessionId}
+        session={session}
+        change={change}
+        busy={isPending}
+        expire={expire}
+      />
+    );
+  }
   return (
-    <div className="min-h-screen flex flex-col">
-      <header
-        className="h-14 border-b px-6 flex items-center justify-between"
-        style={{ borderColor: 'var(--naru-border)', backgroundColor: 'var(--naru-surface)' }}
-      >
-        <span className="font-semibold tracking-tight text-base">{t('brand')}</span>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={toggleLanguage}
-            className="px-3 py-1.5 text-sm rounded-md border cursor-pointer"
-            style={{ borderColor: 'var(--naru-border)' }}
-          >
-            {t('switchLanguage')}
-          </button>
-          <button
-            type="button"
-            onClick={toggleTheme}
-            className="px-3 py-1.5 text-sm rounded-md border cursor-pointer"
-            style={{ borderColor: 'var(--naru-border)' }}
-          >
-            {theme === 'light' ? 'Dark' : 'Light'}
-          </button>
+    <div className={doc ? 'shell plain' : 'shell'}>
+      <a className="skip" href="#main">
+        {t('skip')}
+      </a>
+      {content()}
+      {notice === 'failed' && (
+        <div className="notice" role="alert">
+          {t('failed')}
+          <button onClick={dismiss}>{t('close')}</button>
         </div>
-      </header>
-
-      <main className="flex-1 flex flex-col items-center justify-center px-6 text-center gap-3">
-        <h1 className="text-2xl font-bold">{t('brand')}</h1>
-        <p className="max-w-lg text-sm" style={{ color: 'var(--naru-text-muted)' }}>
-          {t('tagline')}
-        </p>
-        <div
-          className="mt-2 px-4 py-2 rounded-lg text-xs font-medium border"
-          style={{
-            borderColor: 'var(--naru-border)',
-            backgroundColor: 'var(--naru-surface)',
-          }}
-        >
-          {t('statusReady')}
-        </div>
-      </main>
-
-      <footer
-        className="border-t py-4 px-6 text-xs flex items-center justify-center gap-4"
-        style={{ borderColor: 'var(--naru-border)', color: 'var(--naru-text-muted)' }}
-      >
-        <span>aslanhobae@gmail.com</span>
-        <span>·</span>
-        <span>{t('footerOperator')}</span>
-      </footer>
+      )}
+      <Footer />
     </div>
   );
 }

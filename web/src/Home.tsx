@@ -1,0 +1,290 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { ChevronDown, LogOut, Menu, Shield, UserRound, Boxes } from 'lucide-react';
+import { ApiError, catalog, type Action, type Category, type Service, type Session } from './api';
+import { Brand, Feedback, LanguageSwitch, Modal } from './Common';
+
+function Disclosure({
+  label,
+  trigger,
+  children,
+  onOpen,
+}: {
+  label: string;
+  trigger: ReactNode;
+  children: ReactNode;
+  onOpen?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    function outside(event: Event) {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setOpen(false);
+        button.current?.focus();
+      }
+    }
+    document.addEventListener('keydown', escape);
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    return () => {
+      document.removeEventListener('keydown', escape);
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+    };
+  }, [open]);
+  return (
+    <div className="disclosure" ref={root}>
+      <button
+        className="trigger"
+        ref={button}
+        aria-label={label}
+        aria-expanded={open}
+        onClick={() => {
+          if (!open) onOpen?.();
+          setOpen(!open);
+        }}
+      >
+        {trigger}
+        <ChevronDown size={15} />
+      </button>
+      {open && (
+        <div
+          className="popover"
+          onClick={(event) => {
+            if ((event.target as Element).closest('a')) setOpen(false);
+          }}
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type AccountProps = { session: Session; change: (action: Action) => void; busy: boolean };
+function Account({ session, change, busy }: AccountProps) {
+  const { t } = useTranslation();
+  return (
+    <Disclosure
+      label={t('account')}
+      trigger={
+        <>
+          <b className="avatar">{Array.from(session.effectiveName)[0]}</b>
+          <span className="name">{session.effectiveName}</span>
+        </>
+      }
+    >
+      <div className="account-name">{session.effectiveName}</div>
+      <button disabled>
+        <UserRound size={16} />
+        {t('profile')}
+        <small>{t('preparing')}</small>
+      </button>
+      {session.isAdmin && (
+        <button disabled>
+          <Shield size={16} />
+          {t('admin')}
+          <small>{t('preparing')}</small>
+        </button>
+      )}
+      <hr />
+      <LanguageSwitch disabled={busy} select={(language) => change({ language })} />
+      <div className="theme" role="group" aria-label={t('appearance')}>
+        {(['system', 'light', 'dark'] as const).map((theme) => (
+          <button
+            key={theme}
+            disabled={busy}
+            aria-pressed={theme === session.theme}
+            onClick={() => change({ theme })}
+          >
+            {t(theme)}
+          </button>
+        ))}
+      </div>
+      <hr />
+      <button disabled={busy} onClick={() => change('logout')}>
+        <LogOut size={16} />
+        {t('logout')}
+      </button>
+    </Disclosure>
+  );
+}
+
+function ServiceEntry({ service }: { service: Service }) {
+  const { t } = useTranslation();
+  const drive = service.slug === 'drive';
+  const content = (
+    <>
+      {drive || service.slug === 'litpage' ? (
+        <img src={drive ? '/brand/drive.svg' : '/brand/litpage.svg'} alt="" />
+      ) : (
+        <Boxes />
+      )}
+      <span>{drive ? t('drive') : service.name}</span>
+    </>
+  );
+  return drive ? (
+    <Link className="service" to="/drive">
+      {content}
+    </Link>
+  ) : (
+    <button className="service" disabled>
+      {content}
+      <small>{t('preparing')}</small>
+    </button>
+  );
+}
+
+function CategoryName({ category }: { category: Category }) {
+  const { t, i18n } = useTranslation();
+  const label =
+    i18n.language === 'en'
+      ? ({ 문서: t('docs'), 저장소: t('storage') } as Record<string, string>)[category.name]
+      : undefined;
+  return <>{label ?? category.name}</>;
+}
+function CategoryLink({ category }: { category: Category }) {
+  return (
+    <Link to={'/?category=' + encodeURIComponent(category.id)}>
+      <CategoryName category={category} />
+    </Link>
+  );
+}
+
+function Today() {
+  const { i18n } = useTranslation();
+  const [today, setToday] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setToday(new Date()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <p>
+      {new Intl.DateTimeFormat(i18n.language === 'ko' ? 'ko-KR' : 'en-US', {
+        month: 'long',
+        day: 'numeric',
+        weekday: 'long',
+      }).format(today)}
+    </p>
+  );
+}
+
+export function Home({ session, change, busy, expire }: AccountProps & { expire: () => void }) {
+  const { t } = useTranslation();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [restore, setRestore] = useState(
+    () => session.dataRestored && sessionStorage.getItem('naru.restoreSeen') !== 'yes',
+  );
+  const query = useQuery({
+    queryKey: ['catalog', session.sessionId],
+    queryFn: ({ signal }) => catalog(signal),
+    retry: false,
+    gcTime: 0,
+  });
+  const unauthorized = query.error instanceof ApiError && query.error.status === 401;
+  useEffect(() => {
+    if (unauthorized) expire();
+  }, [unauthorized, expire]);
+  const services = query.isError ? [] : (query.data?.services ?? []);
+  const categories =
+    query.data?.categories.filter((c) => services.some((s) => s.categoryId === c.id)) ?? [];
+  const selected = categories.find(
+    (c) => c.id === new URLSearchParams(location.search).get('category'),
+  );
+  const visible = selected ? services.filter((s) => s.categoryId === selected.id) : services;
+  const entries = visible.map((service) => <ServiceEntry key={service.id} service={service} />);
+  const atHome = ['/', '/home'].includes(location.pathname);
+  const atDrive = location.pathname === '/drive' || location.pathname.startsWith('/drive/');
+  const pending = atDrive && services.some((s) => s.slug === 'drive');
+  const denied = location.pathname.startsWith('/admin') && !session.isAdmin;
+  useEffect(() => {
+    if (denied) navigate('/', { replace: true });
+  }, [denied, navigate]);
+  return (
+    <>
+      <header>
+        <Brand />
+        <Disclosure
+          label={t('switcher')}
+          onOpen={() => void query.refetch()}
+          trigger={
+            <>
+              <Menu className="compact" size={20} />
+              <span className="wide">{t('switcher')}</span>
+            </>
+          }
+        >
+          <Link to="/">{t('all')}</Link>
+          {services.map((s) => (
+            <ServiceEntry key={s.id} service={s} />
+          ))}
+          {categories.length > 0 && (
+            <>
+              <hr />
+              <strong>{t('category')}</strong>
+              {categories.map((c) => (
+                <CategoryLink key={c.id} category={c} />
+              ))}
+            </>
+          )}
+        </Disclosure>
+        <Account session={session} change={change} busy={busy} />
+      </header>
+      <main id="main">
+        {query.isPending ? (
+          <Feedback text={t('loading')} />
+        ) : query.isError ? (
+          <Feedback
+            text={t(
+              query.error instanceof ApiError && query.error.status === 403 ? 'denied' : 'catalogError',
+            )}
+            retry={() => void query.refetch()}
+          />
+        ) : atHome ? (
+          <section className="launcher">
+            <Today />
+            <h1>{t('greeting', { name: session.effectiveName })}</h1>
+            {selected && (
+              <div className="filter">
+                <span>
+                  <CategoryName category={selected} />
+                </span>
+                <Link to="/">{t('all')}</Link>
+              </div>
+            )}
+            {entries.length ? <div className="tiles">{entries}</div> : <Feedback text={t('empty')} />}
+          </section>
+        ) : (
+          <section className="feedback">
+            {pending && <img width="78" src="/brand/drive.svg" alt="" />}
+            <h1>{pending ? t('drive') : t('notFound')}</h1>
+            {pending && <p>{t('servicePending')}</p>}
+            <Link className="action" to="/">
+              {t('back')}
+            </Link>
+          </section>
+        )}
+      </main>
+      {restore && atHome && (
+        <Modal
+          title={t('restored')}
+          close={() => {
+            sessionStorage.setItem('naru.restoreSeen', 'yes');
+            setRestore(false);
+          }}
+        >
+          <p>{t('restoreText')}</p>
+        </Modal>
+      )}
+    </>
+  );
+}

@@ -53,6 +53,7 @@ pub struct AppState {
     pub auth_service: Option<Arc<AuthService>>,
     pub account_service: Option<Arc<AccountService>>,
     pub catalog_service: Option<Arc<CatalogService>>,
+    pub docs_repo: Option<Arc<dyn naru_core::application::docs::DocsRepository>>,
     pub drive_service: Option<Arc<DriveService>>,
     pub sharing_service: Option<Arc<SharingService>>,
     pub admin_service: Option<Arc<AdminService>>,
@@ -94,6 +95,18 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/catalog/categories", get(list_categories))
         .route("/api/v1/catalog/services", get(list_services))
         .route("/api/v1/legal/{document}", get(get_legal_document))
+        .route(
+            "/api/v1/docs/documents/{id}",
+            get(routes::docs::get_document),
+        )
+        .route(
+            "/api/v1/docs/documents/{id}/changes",
+            post(routes::docs::apply_change),
+        )
+        .route(
+            "/api/v1/docs/documents/{id}/live",
+            get(routes::docs::live_document),
+        )
         // Drive
         .route("/api/v1/drive/items", get(list_drive_items))
         .route("/api/v1/drive/folders", post(create_folder))

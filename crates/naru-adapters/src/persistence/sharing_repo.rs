@@ -46,7 +46,7 @@ impl PgSharingRepository {
         Ok(active == Some(true))
     }
 
-    async fn is_item_active_chain_tx(
+    pub(super) async fn is_item_active_chain_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         item_id: Uuid,
     ) -> Result<bool, DomainError> {
@@ -480,6 +480,7 @@ impl SharingRepository for PgSharingRepository {
             LEFT JOIN member_file_shares mfs
                 ON mfs.file_id = di.id AND mfs.grantee_member_id = $2
             WHERE di.id = $1 AND di.kind = 'file'
+                AND NOT EXISTS (SELECT 1 FROM docs_documents d WHERE d.file_id = di.id)
             "#,
         )
         .bind(file_id)
@@ -624,6 +625,7 @@ impl SharingRepository for PgSharingRepository {
             LEFT JOIN member_file_shares mfs
                 ON mfs.file_id = di.id AND mfs.grantee_member_id = $2
             WHERE di.id = $1 AND di.kind = 'file'
+                AND NOT EXISTS (SELECT 1 FROM docs_documents d WHERE d.file_id = di.id)
             FOR UPDATE OF di, df
             "#,
         )

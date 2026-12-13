@@ -24,6 +24,10 @@ use crate::routes::catalog::{
     __path_get_legal_document, __path_list_categories, __path_list_services, CategoryDto,
     CategoryListResponse, LegalDocumentResponse, ServiceDto, ServiceListResponse,
 };
+use crate::routes::docs::{
+    __path_apply_change, __path_get_document, __path_live_document, Approval, Block, Change,
+    Snapshot,
+};
 use crate::routes::drive::{
     __path_abort_upload_session, __path_complete_upload_session, __path_create_folder,
     __path_create_upload_session, __path_download_file, __path_list_drive_items,
@@ -70,6 +74,7 @@ use crate::routes::trash::{
         list_categories,
         list_services,
         get_legal_document,
+        get_document, apply_change, live_document,
         list_drive_items,
         create_folder,
         update_folder,
@@ -111,6 +116,7 @@ use crate::routes::trash::{
         list_admin_audit_logs
     ),
     components(schemas(
+        Snapshot, Block, Change, Approval,
         HealthResponse,
         ErrorBody,
         SessionResponse,

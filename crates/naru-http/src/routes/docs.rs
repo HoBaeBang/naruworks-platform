@@ -1,0 +1,198 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, header};
+use axum::response::{IntoResponse, Response};
+use naru_core::application::docs::{DocsRepository, DocumentAccess, ReplaceParagraph};
+use naru_core::domain::auth::ActiveSessionContext;
+use naru_core::domain::error::DomainError;
+use serde::{Deserialize, Serialize};
+use tokio::time::{MissedTickBehavior, interval, timeout};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::AppState;
+use crate::error::ApiError;
+use crate::extractors::{AuthenticatedSession, CsrfVerifiedSession};
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Block {
+    block_id: Uuid,
+    text: String,
+    last_seq: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    document_id: Uuid,
+    drive_file_id: Uuid,
+    schema_version: i32,
+    can_edit: bool,
+    head_seq: i64,
+    blocks: Vec<Block>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Change {
+    change_id: Uuid,
+    block_id: Uuid,
+    base_seq: i64,
+    text: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Approval {
+    seq: i64,
+}
+
+fn access(document_id: Uuid, ctx: &ActiveSessionContext) -> DocumentAccess {
+    DocumentAccess {
+        document_id,
+        member_id: ctx.member.id,
+        session_id: ctx.session.id,
+    }
+}
+
+fn repository(state: AppState, request_id: &str) -> Result<Arc<dyn DocsRepository>, ApiError> {
+    state.docs_repo.ok_or_else(|| {
+        ApiError::from_domain(
+            DomainError::Internal("나루닥스 저장소가 설정되지 않았습니다.".into()),
+            request_id,
+        )
+    })
+}
+
+#[utoipa::path(get, path="/api/v1/docs/documents/{id}", tag="docs",
+    params(("id" = Uuid, Path, description = "문서 ID")),
+    responses((status=200, body=Snapshot, description="문단과 마지막 승인 순번"),
+              (status=404, description="열 수 없는 문서")))]
+pub async fn get_document(
+    State(state): State<AppState>,
+    session: AuthenticatedSession,
+    Path(id): Path<Uuid>,
+) -> Result<Response, ApiError> {
+    let doc = repository(state, &session.request_id)?
+        .snapshot(access(id, &session.context))
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    let snapshot = Snapshot {
+        document_id: id,
+        drive_file_id: doc.file_id,
+        schema_version: 1,
+        can_edit: doc.head.can_edit,
+        head_seq: doc.head.head_seq,
+        blocks: doc
+            .blocks
+            .into_iter()
+            .map(|b| Block {
+                block_id: b.id,
+                text: b.text,
+                last_seq: b.last_seq,
+            })
+            .collect(),
+    };
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(snapshot)).into_response())
+}
+
+#[utoipa::path(post, path="/api/v1/docs/documents/{id}/changes", tag="docs",
+    params(("id" = Uuid, Path, description = "문서 ID")), request_body=Change,
+    responses((status=200, body=Approval, description="저장된 변경의 최초 승인 순번"),
+              (status=403,description="편집 권한 또는 CSRF 확인 실패"),
+              (status=404,description="열 수 없는 문서 또는 문단"),
+              (status=409,description="기준 순번 충돌 또는 변경 ID 재사용"),
+              (status=422,description="문단 또는 순번 형식 오류")))]
+pub async fn apply_change(
+    State(state): State<AppState>,
+    session: CsrfVerifiedSession,
+    Path(id): Path<Uuid>,
+    Json(change): Json<Change>,
+) -> Result<Json<Approval>, ApiError> {
+    let seq = repository(state, &session.request_id)?
+        .apply(
+            access(id, &session.context),
+            ReplaceParagraph {
+                change_id: change.change_id,
+                block_id: change.block_id,
+                base_seq: change.base_seq,
+                text: change.text,
+            },
+        )
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok(Json(Approval { seq }))
+}
+
+#[utoipa::path(get, path="/api/v1/docs/documents/{id}/live", tag="docs",
+    params(("id" = Uuid, Path, description = "문서 ID")),
+    responses((status=101,description="접속 시점과 변경 후 최신 headSeq를 전송하는 읽기 전용 WebSocket"),
+              (status=403,description="허용되지 않은 출처"),(status=404,description="열 수 없는 문서")))]
+pub async fn live_document(
+    State(state): State<AppState>,
+    session: AuthenticatedSession,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Result<Response, ApiError> {
+    let scheme = if state.cookie_secure { "https" } else { "http" };
+    let host = headers
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or_default();
+    let origin = headers.get(header::ORIGIN).and_then(|h| h.to_str().ok());
+    if host.is_empty() || origin != Some(format!("{scheme}://{host}").as_str()) {
+        return Err(ApiError::from_domain(
+            DomainError::Forbidden {
+                code: "ORIGIN_REJECTED",
+                message: "허용되지 않은 접속 출처입니다.".into(),
+            },
+            session.request_id,
+        ));
+    }
+    let repo = repository(state, &session.request_id)?;
+    let access = access(id, &session.context);
+    let initial = repo
+        .head(access)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok(ws
+        .max_frame_size(1024)
+        .max_message_size(1024)
+        .on_upgrade(move |socket| subscribe(socket, repo, access, initial.can_edit)))
+}
+
+// 별도 전용 DB 연결 없이 각 서버에서 커밋된 순번을 읽는다. 본문은 항상 조회 API를 거친다.
+async fn subscribe(
+    mut socket: WebSocket,
+    repo: Arc<dyn DocsRepository>,
+    access: DocumentAccess,
+    can_edit: bool,
+) {
+    let mut ticker = interval(Duration::from_secs(1));
+    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut sent = None;
+    loop {
+        tokio::select! {
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                _ => break,
+            },
+            _ = ticker.tick() => {
+                let Ok(head) = repo.head(access).await else { break };
+                if can_edit != head.can_edit { break; }
+                if sent == Some(head.head_seq) { continue; }
+                let event = serde_json::json!({"headSeq":head.head_seq}).to_string();
+                if !matches!(timeout(Duration::from_secs(2), socket.send(Message::Text(event.into()))).await, Ok(Ok(()))) {
+                    break;
+                }
+                sent = Some(head.head_seq);
+            }
+        }
+    }
+    let _ = timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
+}

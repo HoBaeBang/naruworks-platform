@@ -273,6 +273,7 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
         account_service: Some(account_service),
         catalog_service: Some(catalog_service),
         drive_service: Some(drive_service),
+        docs_repo: None,
         sharing_service: Some(sharing_service),
         admin_service: Some(admin_service),
         cookie_secure: false,

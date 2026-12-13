@@ -1,0 +1,404 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
+use futures_util::StreamExt;
+use naru_adapters::identity::google::{HttpGoogleOidcClient, InMemoryOAuthTxStore};
+use naru_adapters::persistence::{
+    auth_repo::PgAuthRepository, docs_repo::PgDocsRepository, run_migrations,
+    sharing_repo::PgSharingRepository,
+};
+use naru_adapters::storage::local::LocalObjectStore;
+use naru_core::application::{
+    auth_service::AuthService, ports::SystemClock, sharing_service::SharingService,
+};
+use naru_core::domain::auth::{compute_csrf_token, sha256_bytes};
+use naru_http::{AppState, build_router};
+use serde_json::{Value, json};
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::time::timeout;
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Error, Message, client::IntoClientRequest},
+};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+struct Client {
+    member: Uuid,
+    cookie: String,
+    csrf: String,
+}
+
+impl Client {
+    async fn new(pool: &PgPool, key: &str, member: Uuid) -> Self {
+        let raw = Uuid::new_v4().to_string();
+        sqlx::query(
+            "INSERT INTO members(id,google_subject,google_name,google_email)
+            VALUES ($1,$1::text,'테스트',$1::text) ON CONFLICT(id) DO NOTHING",
+        )
+        .bind(member)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO sessions(id,member_id,credential_digest,login_started_at,last_activity_at)
+            VALUES (gen_random_uuid(),$1,$2,now(),now())",
+        )
+        .bind(member)
+        .bind(sha256_bytes(&raw).as_slice())
+        .execute(pool)
+        .await
+        .unwrap();
+        Self {
+            member,
+            cookie: format!("naru_session={raw}"),
+            csrf: compute_csrf_token(key, &raw),
+        }
+    }
+
+    async fn request(&self, app: &Router, path: &str, body: Option<&Value>) -> (StatusCode, Value) {
+        let mut req = Request::builder()
+            .uri(path)
+            .header(header::COOKIE, &self.cookie);
+        let body = if let Some(value) = body {
+            req = req
+                .method("POST")
+                .header("x-csrf-token", &self.csrf)
+                .header(header::CONTENT_TYPE, "application/json");
+            Body::from(value.to_string())
+        } else {
+            Body::empty()
+        };
+        let resp = app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+        let status = resp.status();
+        let bytes = to_bytes(resp.into_body(), 256 * 1024).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    async fn socket(&self, addr: &str, path: &str, origin: &str) -> Result<Socket, Error> {
+        let mut req = format!("ws://{addr}{path}/live")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert(header::COOKIE, self.cookie.parse().unwrap());
+        req.headers_mut()
+            .insert(header::ORIGIN, origin.parse().unwrap());
+        connect_async(req).await.map(|(ws, _)| ws)
+    }
+}
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+async fn event(ws: &mut Socket) -> Option<Value> {
+    match timeout(Duration::from_secs(5), ws.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+    {
+        Message::Close(_) => None,
+        Message::Text(t) => Some(serde_json::from_str(&t).unwrap()),
+        _ => panic!("예상하지 못한 메시지"),
+    }
+}
+
+fn router(pool: &PgPool, key: &str) -> Router {
+    let clock = Arc::new(SystemClock);
+    build_router(AppState {
+        auth_service: Some(Arc::new(AuthService::new(
+            Arc::new(PgAuthRepository::new(pool.clone())),
+            Arc::new(HttpGoogleOidcClient::new(
+                String::new(),
+                String::new(),
+                String::new(),
+            )),
+            Arc::new(InMemoryOAuthTxStore::new()),
+            clock.clone(),
+            key.to_owned(),
+            vec![],
+        ))),
+        sharing_service: Some(Arc::new(SharingService::new(
+            Arc::new(PgSharingRepository::new(pool.clone())),
+            Arc::new(LocalObjectStore::new(
+                std::env::temp_dir().join(Uuid::new_v4().to_string()),
+            )),
+            clock.clone(),
+            key.to_owned(),
+        ))),
+        docs_repo: Some(Arc::new(PgDocsRepository::new(pool.clone(), clock))),
+        ..Default::default()
+    })
+}
+
+#[tokio::test]
+async fn docs_sync_and_access() {
+    let Ok(url) = std::env::var("DATABASE_URL") else {
+        eprintln!("DATABASE_URL이 없어 나루닥스 통합 검사를 건너뜁니다.");
+        return;
+    };
+    // 실제 서비스 등록 상태와 독립된 임시 스키마를 사용한다.
+    let schema = format!("docs_test_{}", Uuid::new_v4().simple());
+    let admin = PgPool::connect(&url).await.unwrap();
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let search = format!("SET search_path TO {schema}");
+    let pool = PgPoolOptions::new()
+        .after_connect(move |conn, _| {
+            let search = search.clone();
+            Box::pin(async move {
+                sqlx::query(&search).execute(conn).await?;
+                Ok(())
+            })
+        })
+        .connect(&url)
+        .await
+        .unwrap();
+    run_migrations(&pool).await.unwrap();
+    verify(&pool).await;
+    pool.close().await;
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&admin)
+        .await
+        .unwrap();
+}
+
+async fn verify(pool: &PgPool) {
+    let key = Uuid::new_v4().to_string();
+    let owner = Client::new(pool, &key, Uuid::new_v4()).await;
+    let guest = Client::new(pool, &key, Uuid::new_v4()).await;
+    let app = router(pool, &key);
+    let (file, doc, a, b, rev) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    sqlx::query("INSERT INTO drive_items(id,owner_id,kind,name) VALUES ($1,$2,'file','문서')")
+        .bind(file)
+        .bind(owner.member)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO drive_files(item_id,mime_type) VALUES ($1,'text/plain')")
+        .bind(file)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO file_revisions(id,file_id,revision_no,object_key,size_bytes,sha256) VALUES ($1,$2,1,'test',1,repeat('0',64))")
+        .bind(rev).bind(file).execute(pool).await.unwrap();
+    sqlx::query("UPDATE drive_files SET current_revision_id=$1 WHERE item_id=$2")
+        .bind(rev)
+        .bind(file)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO docs_documents(id,file_id) VALUES ($1,$2)")
+        .bind(doc)
+        .bind(file)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO docs_blocks(document_id,id,position,body) VALUES ($1,$2,0,''),($1,$3,1,'')",
+    )
+    .bind(doc)
+    .bind(a)
+    .bind(b)
+    .execute(pool)
+    .await
+    .unwrap();
+    let path = format!("/api/v1/docs/documents/{doc}");
+    let changes = format!("{path}/changes");
+    let drive = format!("/api/v1/drive/files/{file}");
+    assert_eq!(
+        owner
+            .request(&app, &format!("{drive}/edit-content"), None)
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        owner
+            .request(
+                &app,
+                &format!("{drive}/revisions"),
+                Some(&json!({"expectedRevisionId":rev,"contentText":"일반 파일"}))
+            )
+            .await
+            .0,
+        404
+    );
+    assert_eq!(owner.request(&app, &path, None).await.0, 404);
+    sqlx::query("INSERT INTO services(id,slug,name,category_id,kind)
+        SELECT gen_random_uuid(),'naru-docs','나루닥스',category_id,'native' FROM services WHERE slug='drive'")
+        .execute(pool).await.unwrap();
+    assert_eq!(guest.request(&app, &path, None).await.0, 404);
+    sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role,download_allowed) VALUES ($1,$2,'view',false)")
+        .bind(file).bind(guest.member).execute(pool).await.unwrap();
+    assert_eq!(guest.request(&app, &path, None).await.0, 404);
+    sqlx::query("UPDATE member_file_shares SET download_allowed=true")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(guest.request(&app, &path, None).await.1["canEdit"], false);
+    let change = |block: Uuid, base: i64, text: &str| json!({"blockId":block,"changeId":Uuid::new_v4(),"baseSeq":base,"text":text});
+    let first = change(a, 0, "첫 문단");
+    let mut invalid = Client::new(pool, &key, owner.member).await;
+    invalid.csrf.clear();
+    assert_eq!(invalid.request(&app, &changes, Some(&first)).await.0, 403);
+    let folder = Uuid::new_v4();
+    sqlx::query("INSERT INTO drive_items(id,owner_id,kind,name,trashed_at) VALUES ($1,$2,'folder','보관함',now())")
+        .bind(folder).bind(owner.member).execute(pool).await.unwrap();
+    sqlx::query("UPDATE drive_items SET parent_id=$1 WHERE id=$2")
+        .bind(folder)
+        .bind(file)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(owner.request(&app, &changes, Some(&first)).await.0, 404);
+    assert_eq!(guest.request(&app, &path, None).await.0, 404);
+    sqlx::query("UPDATE drive_items SET trashed_at=NULL WHERE id=$1")
+        .bind(folder)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(guest.request(&app, &changes, Some(&first)).await.0, 403);
+    sqlx::query("UPDATE member_file_shares SET role='edit'")
+        .execute(pool)
+        .await
+        .unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let origin = format!("http://{addr}");
+    let server = app.clone();
+    let handle = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    assert!(
+        matches!(guest.socket(&addr,&path,"https://other.invalid").await,Err(Error::Http(r)) if r.status()==403)
+    );
+    let mut ws = guest.socket(&addr, &path, &origin).await.unwrap();
+    assert_eq!(event(&mut ws).await, Some(json!({"headSeq":0})));
+
+    let (x, y) = tokio::join!(
+        guest.request(&app, &changes, Some(&first)),
+        guest.request(&app, &changes, Some(&first))
+    );
+    assert_eq!(x, (StatusCode::OK, json!({"seq":1})));
+    assert_eq!(x, y);
+    assert_eq!(event(&mut ws).await, Some(json!({"headSeq":1})));
+    let mut reused = first.clone();
+    reused["text"] = json!("다른 본문");
+    assert_eq!(guest.request(&app, &changes, Some(&reused)).await.0, 409);
+    assert_eq!(
+        owner
+            .request(&app, &changes, Some(&change(a, 0, "오래된 입력")))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        owner
+            .request(&app, &changes, Some(&change(a, 2, "미래")))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        owner
+            .request(&app, &changes, Some(&change(a, 1, &"가".repeat(22000))))
+            .await
+            .0,
+        422
+    );
+    assert_eq!(
+        owner
+            .request(&app, &changes, Some(&change(b, 0, "다른 문단")))
+            .await
+            .1["seq"],
+        2
+    );
+    let left = change(a, 2, "왼쪽");
+    let right = change(a, 2, "오른쪽");
+    let (x, y) = tokio::join!(
+        owner.request(&app, &changes, Some(&left)),
+        guest.request(&app, &changes, Some(&right))
+    );
+    assert!(matches!(
+        (x.0.as_u16(), y.0.as_u16()),
+        (200, 409) | (409, 200)
+    ));
+    let saved = owner.request(&router(pool, &key), &path, None).await.1;
+    assert_eq!(saved["headSeq"], 3);
+    assert_eq!(
+        saved["blocks"][0]["text"],
+        if x.0 == 200 { "왼쪽" } else { "오른쪽" }
+    );
+    assert_eq!(saved["blocks"][1]["text"], "다른 문단");
+    assert_eq!(
+        guest.request(&app, &changes, Some(&first)).await.1["seq"],
+        1
+    );
+    drop(ws);
+    let mut ws = guest.socket(&addr, &path, &origin).await.unwrap();
+    assert_eq!(event(&mut ws).await, Some(json!({"headSeq":3})));
+    sqlx::query("DELETE FROM member_file_shares")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(event(&mut ws).await, None);
+    assert_eq!(guest.request(&app, &changes, Some(&first)).await.0, 404);
+
+    let other = Client::new(pool, &key, owner.member).await;
+    let mut ws = owner.socket(&addr, &path, &origin).await.unwrap();
+    assert_eq!(event(&mut ws).await, Some(json!({"headSeq":3})));
+    let mut ws2 = other.socket(&addr, &path, &origin).await.unwrap();
+    assert_eq!(event(&mut ws2).await, Some(json!({"headSeq":3})));
+    sqlx::query("DELETE FROM sessions WHERE credential_digest=$1")
+        .bind(sha256_bytes(owner.cookie.strip_prefix("naru_session=").unwrap()).as_slice())
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(event(&mut ws).await, None);
+    assert_eq!(
+        other
+            .request(&app, &changes, Some(&change(b, 3, "다른 기기")))
+            .await
+            .1["seq"],
+        4
+    );
+    assert_eq!(event(&mut ws2).await, Some(json!({"headSeq":4})));
+    sqlx::query("UPDATE members SET suspended=true WHERE id=$1")
+        .bind(owner.member)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(event(&mut ws2).await, None);
+    assert_eq!(other.request(&app, &path, None).await.0, 404);
+    sqlx::query("UPDATE members SET suspended=false WHERE id=$1")
+        .bind(owner.member)
+        .execute(pool)
+        .await
+        .unwrap();
+    let mut ws = other.socket(&addr, &path, &origin).await.unwrap();
+    assert_eq!(event(&mut ws).await, Some(json!({"headSeq":4})));
+    sqlx::query("UPDATE services SET visible=false WHERE slug='naru-docs'")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(event(&mut ws).await, None);
+    assert_eq!(other.request(&app, &path, None).await.0, 404);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM docs_changes")
+            .fetch_one(pool)
+            .await
+            .unwrap(),
+        4
+    );
+    handle.abort();
+}

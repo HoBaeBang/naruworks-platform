@@ -7,7 +7,14 @@ import { ApiError, saveFolder } from '../api';
 import { type Item, type Scope, useDriveError, useFolder } from './model';
 
 export type Task = { action: 'create' } | { action: 'move' | 'rename'; item: Item };
-export function More({ query }: { query: ReturnType<typeof useFolder>['query'] }) {
+export function More({
+  query,
+}: {
+  query: Pick<
+    ReturnType<typeof useFolder>['query'],
+    'hasNextPage' | 'isFetching' | 'isFetchingNextPage' | 'isFetchNextPageError'
+  > & { fetchNextPage: () => Promise<unknown> };
+}) {
   const { t } = useTranslation();
   return query.hasNextPage ? (
     <div className="load-more">

@@ -75,7 +75,7 @@ main.drive-main {
   padding: 18px 0 16px;
   border-bottom: 2px solid transparent;
 }
-.drive-tabs a {
+.drive-tabs a[aria-current] {
   color: var(--nw-accent-text);
   border-color: var(--nw-accent-primary);
   font-weight: 650;
@@ -464,4 +464,128 @@ main.drive-main {
   .drive-preview pre {
     max-height: 31vh;
   }
+}
+
+.upload-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.upload-choices label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 120px;
+  cursor: pointer;
+  border: 1px solid var(--nw-border-subtle);
+  border-radius: 14px;
+  background: var(--nw-bg-sidebar);
+  font-weight: 600;
+}
+.upload-choices label:hover {
+  background: var(--nw-bg-hover);
+}
+.upload-choices label:focus-within {
+  outline: 2px solid var(--nw-focus-ring);
+}
+.upload-choices svg,
+.transfer-result svg,
+.restored-item a {
+  color: var(--nw-accent-text);
+}
+.upload-choices input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  opacity: 0;
+}
+.upload-choices input::file-selector-button {
+  cursor: pointer;
+}
+.transfer-hint,
+.trash-hint {
+  font-size: 14px;
+  color: var(--nw-text-muted);
+  margin-top: 15px;
+  word-break: keep-all;
+}
+.transfer-progress,
+.transfer-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.transfer-progress .drive-btn,
+.transfer-done {
+  margin-left: auto;
+}
+.transfer-progress svg {
+  color: var(--nw-accent-text);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .transfer-progress svg {
+    animation: rotate-transfer 1s linear infinite;
+  }
+}
+@keyframes rotate-transfer {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.transfer-message,
+.transfer-skipped {
+  margin: 14px 0;
+  overflow-wrap: anywhere;
+}
+.transfer-skipped ul {
+  max-height: 32vh;
+  overflow: auto;
+}
+.transfer-skipped li {
+  font-size: 14px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--nw-border-subtle);
+}
+.transfer-skipped small {
+  display: block;
+  color: var(--nw-text-muted);
+}
+.transfer-done {
+  margin-top: 22px;
+  justify-content: flex-end;
+}
+.trash-action {
+  margin-top: 10px;
+  width: 100%;
+}
+.drive-btn.danger,
+.drive-btn.danger:hover:not(:disabled) {
+  background: var(--nw-status-danger);
+  color: white;
+  border-color: transparent;
+}
+.trash-question,
+.restored-item {
+  overflow-wrap: anywhere;
+}
+.trash-hint {
+  margin: -6px var(--inset) 18px 0;
+}
+.trash-list tbody tr {
+  cursor: default;
+}
+.trash-list th:nth-child(5) {
+  width: 20%;
+}
+.restored-item {
+  margin-bottom: 15px;
+}
+.restored-item a {
+  margin-left: 10px;
+  text-decoration: underline;
 }

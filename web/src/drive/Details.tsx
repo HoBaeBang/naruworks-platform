@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
+  Download,
+  Trash2,
   ChevronLeft,
   ChevronRight,
   File,
@@ -26,7 +28,13 @@ type View = {
   truncated: boolean;
   downloadAllowed: boolean;
 };
-export function Icon({ item, width = 21 }: { item: Item; width?: number }) {
+export function Icon({
+  item,
+  width = 21,
+}: {
+  item: Pick<Item, 'kind' | 'mimeType'>;
+  width?: number;
+}) {
   const mime = item.mimeType ?? '';
   const props = { size: width, strokeWidth: 1.6, 'aria-hidden': true } as const;
   if (item.kind === 'folder')
@@ -104,6 +112,15 @@ function Preview({ scope, item }: { scope: Scope; item: Item }) {
           </button>
         </div>
       )}
+      {view?.downloadAllowed && (
+        <a
+          className="drive-btn"
+          href={'/api/v1/drive/files/' + encodeURIComponent(item.id) + '/download'}
+        >
+          <Download size={16} />
+          {t('transfer.download')}
+        </a>
+      )}
       {view && !view.downloadAllowed && <small>{t('files.restricted')}</small>}
     </>
   );
@@ -127,11 +144,13 @@ export function Details({
   item,
   close,
   edit,
+  remove,
 }: {
   scope: Scope;
   item: Item;
   close: () => void;
   edit: (task: Task) => void;
+  remove: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const [overlay, setOverlay] = useState(() => matchMedia('(max-width:1199px)').matches);
@@ -168,6 +187,10 @@ export function Details({
           </button>
         </div>
       )}
+      <button className="drive-btn trash-action" onClick={remove}>
+        <Trash2 size={15} />
+        {t('transfer.remove')}
+      </button>
     </div>
   );
   return overlay ? (

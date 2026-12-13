@@ -604,3 +604,67 @@ async fn sweep_limits_the_number_of_trash_roots_per_cycle() {
     assert_eq!(f.count("drive_items").await, 0);
     f.finish().await;
 }
+
+#[tokio::test]
+async fn rejoining_keeps_granted_shares_but_never_restores_received_shares() {
+    use naru_adapters::persistence::sharing_repo::PgSharingRepository;
+    use naru_core::{
+        application::ports::SharingRepository,
+        domain::{error::DomainError, sharing::ShareRole},
+    };
+
+    let Some(f) = Case::new().await else { return };
+    let shares = PgSharingRepository::new(f.db.clone());
+    let granted = f.item(f.owner, None, None, true).await;
+    let received = f.item(f.other, None, None, true).await;
+    for (owner, file, grantee) in [(f.owner, granted, f.other), (f.other, received, f.owner)] {
+        let rev = Uuid::new_v4();
+        f.revision(file, rev, &format!("objects/{owner}/{rev}"))
+            .await;
+        shares
+            .upsert_file_share(owner, file, grantee, ShareRole::Edit, true, f.start)
+            .await
+            .unwrap();
+        shares.get_editable_file_meta(grantee, file).await.unwrap();
+    }
+
+    let check = async |now, restored: bool| {
+        // 탈퇴 직후부터 수신 권한 행 자체가 없어야 한다. 세션 차단만으로는 충분하지 않다.
+        let remaining = sqlx::query_as::<_, (Uuid, Uuid)>(
+            "SELECT file_id, grantee_member_id FROM member_file_shares",
+        )
+        .fetch_all(&f.db)
+        .await
+        .unwrap();
+        assert_eq!(remaining, vec![(granted, f.other)]);
+        assert!(matches!(
+            shares
+                .get_member_view_descriptor(f.owner, received, now)
+                .await,
+            Err(DomainError::NotFound { .. })
+        ));
+        let view = shares
+            .get_member_view_descriptor(f.other, granted, now)
+            .await
+            .unwrap();
+        assert_eq!(view.download_allowed, restored);
+        let edit = shares.get_editable_file_meta(f.other, granted).await;
+        if restored {
+            assert_eq!(edit.unwrap().owner_id, f.owner);
+        } else {
+            assert!(matches!(edit, Err(DomainError::Forbidden { .. })));
+        }
+    };
+
+    PgAccountRepository::new(f.db.clone())
+        .withdraw_member(f.owner, f.start)
+        .await
+        .unwrap();
+    check(f.start, false).await;
+    let before = f.boundary - Duration::microseconds(1);
+    assert_eq!(f.login(before, 1).await, (f.owner, true));
+    check(before, true).await;
+    sweep(&f.db, f.boundary).await.unwrap();
+    check(f.boundary, true).await;
+    f.finish().await;
+}

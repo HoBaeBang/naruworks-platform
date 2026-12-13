@@ -1,3 +1,4 @@
+import { markdown } from './markdown.mjs';
 import { ranges } from './ranges.mjs';
 import { sources } from './source.mjs';
 import { tables } from './table.mjs';
@@ -12,6 +13,7 @@ import { createServer } from 'vite';
 const input = JSON.parse(readFileSync(0, 'utf8'));
 const vite = await createServer({
   logLevel: 'silent',
+  cacheDir: input.markdown ? 'node_modules/.vite-markdown' : undefined,
   envFile: false,
   server: {
     host: '127.0.0.1',
@@ -55,7 +57,7 @@ async function compose(page, text) {
     await cdp.detach();
   };
 }
-try {
+async function run() {
   stage = '소유자와 편집자 세션';
   const owner = await open(input.owner);
   const guest = await open(input.guest);
@@ -305,13 +307,20 @@ try {
   await expect(owner.getByRole('button', { name: 'Backup ZIP' })).toBeDisabled();
   await expect(body).toHaveText('저장 보류 중 원문');
   expect((await snapshot()).headSeq).toBe(saved.headSeq + 1);
+}
+try {
+  if (input.markdown)
+    await markdown(await open(input.owner), url, (label) => {
+      stage = label;
+    });
+  else await run();
 } catch (error) {
   console.error(
     '실패한 단계',
     stage,
     error.name,
     error.stack?.match(
-      /(?:ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
+      /(?:markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

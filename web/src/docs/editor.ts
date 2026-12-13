@@ -11,6 +11,7 @@ import { isSource } from './paragraph';
 import { bindSources } from './source';
 import { bindTables } from './table';
 import { bindMentions } from './mentions';
+import { bindMarkdown, type Shortcut } from './markdown';
 import { bindFormatting } from './formatting';
 import { difference, Paragraph, type InlineMark } from './paragraph';
 
@@ -41,6 +42,7 @@ type StructuralEdit = {
   operation: Operation | { action: HistoryAction; targetSeq: number };
   history?: HistoryTarget;
   sourceText: string;
+  markdownRaw?: string;
   draft?: Paragraph;
   deleting?: Map<Paragraph, string>;
   formatting?: Map<Paragraph, string>;
@@ -202,16 +204,22 @@ export function mountEditor(
       },
       formatting.refresh,
     );
-    if (canEdit) tools.attach(p);
+    if (canEdit) {
+      tools.attach(p);
+      bindMarkdown(p, (operation, shortcut) => issue(p, operation, shortcut));
+    }
     return p;
   }
-  function issue(source: Paragraph, operation: Operation) {
+  function issue(source: Paragraph, operation: Operation, shortcut?: Shortcut) {
     // 연속 Enter는 아직 블록 ID를 받지 않은 바로 앞 초안을 기준으로 차례로 처리한다.
     const previous = queued.at(-1) ?? task;
     const follow =
-      operation.action === 'split' &&
+      (operation.action === 'split' || operation.action === 'markdown') &&
       (previous?.draft === source ||
-        (previous?.operation.action === 'convert' && previous.source === source));
+        (previous?.operation.action === 'markdown' && previous.source === source) ||
+        (operation.action === 'split' &&
+          previous?.operation.action === 'convert' &&
+          previous.source === source));
 
     if (
       stopped ||
@@ -229,7 +237,13 @@ export function mountEditor(
     if (operation.action === 'add' || operation.action === 'split') content.expand(source);
     tools.close();
     superseded = false;
-    const edit: StructuralEdit = { source, operation, sourceText: source.text };
+    shortcut?.apply();
+    const edit: StructuralEdit = {
+      source,
+      operation,
+      sourceText: source.text,
+      markdownRaw: shortcut?.raw,
+    };
     if (operation.action === 'formatRanges') {
       const selected = new Set(operation.ranges.map((r) => r.blockId));
       edit.formatting = new Map(
@@ -300,6 +314,7 @@ export function mountEditor(
     report('저장 중');
     publishHistory();
     schedule(0);
+    return true;
   }
   function rebuild(snapshot: Snapshot, applied?: StructuralEdit) {
     tools.close();
@@ -350,7 +365,7 @@ export function mountEditor(
       paragraphs.set(b.blockId, p);
       const expected = editor.children.item(cursor++);
       if (expected !== p.row) editor.insertBefore(p.row, expected);
-      if (p === draft) cursor += queued.length;
+      if (p === draft) cursor += queued.filter((item) => item.draft).length;
       p.view.dom.setAttribute(
         'aria-label',
         document.documentElement.lang === 'en'
@@ -468,9 +483,11 @@ export function mountEditor(
     busy = true;
     let delay = 100;
     try {
-      const local = blocks.find((p) => p.dirty);
-      if (!pending && local && !task?.payload) {
-        const after = local.text;
+      // 기호까지 입력한 시점의 원문을 먼저 승인받는다. 변환 뒤 계속 입력한 글자는 다음 저장으로 분리한다.
+      const shortcut = task?.markdownRaw !== undefined ? task : undefined;
+      const local = shortcut?.source ?? blocks.find((p) => p.dirty);
+      if (!pending && local && !task?.payload && local.base !== shortcut?.markdownRaw) {
+        const after = shortcut?.markdownRaw ?? local.text;
         pending = {
           paragraph: local,
           after,
@@ -562,6 +579,30 @@ export function mountEditor(
           ) {
             hold();
             return;
+          }
+          if (task?.markdownRaw !== undefined && task.source === p) {
+            // 원문 승인과 변환 승인 사이에는 편집기에 기호를 다시 삽입하지 않는다.
+            if (op?.paragraph === p) {
+              if (remote !== op.after) {
+                hold();
+                return;
+              }
+              p.base = remote;
+              p.seq = snapshot.headSeq;
+              pending = undefined;
+              continue;
+            }
+            if (edit === task) {
+              if (remote !== edit.sourceText && p.text !== edit.sourceText) {
+                hold();
+                return;
+              }
+              p.base = edit.sourceText;
+              p.seq = snapshot.headSeq;
+            } else if (remote !== undefined && remote !== p.base) {
+              hold();
+              return;
+            }
           }
           if (op?.paragraph === p) {
             if (remote === undefined) {

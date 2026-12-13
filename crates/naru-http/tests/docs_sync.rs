@@ -492,6 +492,16 @@ async fn browser_live() {
     isolated(browser::verify).await;
 }
 
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_markdown() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    isolated(browser::verify_markdown).await;
+}
+
 #[path = "docs/browser.rs"]
 mod browser;
 
@@ -613,4 +623,11 @@ mod format_ranges;
 #[tokio::test]
 async fn docs_format_ranges_are_atomic() {
     isolated(format_ranges::verify).await;
+}
+
+#[path = "docs/markdown.rs"]
+mod markdown;
+#[tokio::test]
+async fn docs_markdown_conversion_and_history() {
+    isolated(markdown::verify).await;
 }

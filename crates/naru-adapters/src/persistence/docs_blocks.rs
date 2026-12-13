@@ -106,7 +106,8 @@ impl PgDocsRepository {
                     formatted = ranges.iter().map(|r| r.block_id).collect::<Vec<_>>();
                     &formatted[..]
                 }
-                BlockOperation::SetSource { .. }
+                BlockOperation::Markdown { .. }
+                | BlockOperation::SetSource { .. }
                 | BlockOperation::SetTable { .. }
                 | BlockOperation::Mention { .. }
                 | BlockOperation::Format { .. }
@@ -161,7 +162,7 @@ async fn apply_command(
 ) -> Result<(String, Option<Uuid>), DomainError> {
     let mut created_block_id = None;
     let row = sqlx::query(
-            "SELECT position,body,kind,marks,cells,parent_id,
+            "SELECT position,body,kind,checked,marks,cells,parent_id,
                     EXISTS(SELECT 1 FROM docs_blocks WHERE document_id=$1 AND parent_id=$2) AS has_children
              FROM docs_blocks WHERE document_id=$1 AND id=$2",
         )
@@ -235,6 +236,20 @@ async fn apply_command(
             )?;
             sqlx::query("UPDATE docs_blocks SET body=$3,marks=$4,last_seq=$5 WHERE document_id=$1 AND id=$2")
                 .bind(id).bind(block_id).bind(&body).bind(Json(next)).bind(seq).execute(&mut **tx).await.map_err(db_error)?;
+        }
+        BlockOperation::Markdown { marker, start, end } => {
+            let next = naru_core::application::docs::markdown::convert(
+                &kind,
+                row.get("checked"),
+                body,
+                marks,
+                &marker,
+                TextRange { start, end },
+            )?;
+            body = next.text;
+            sqlx::query("UPDATE docs_blocks SET kind=$3,checked=$4,body=$5,marks=$6,last_seq=$7 WHERE document_id=$1 AND id=$2")
+                .bind(id).bind(block_id).bind(next.kind).bind(next.checked).bind(&body).bind(Json(next.marks)).bind(seq)
+                .execute(&mut **tx).await.map_err(db_error)?;
         }
         BlockOperation::FormatRanges {
             ranges,

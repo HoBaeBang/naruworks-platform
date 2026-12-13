@@ -219,6 +219,13 @@ naruworks-platform/
 3. [편집 화면](../web/src/docs/content.ts)은 부모별 연속 번호를 다시 계산한다. 토글을 접어도 하위 블록은 동기화하며 접힘 상태는 화면을 닫으면 초기화한다. 문서 저장이나 다른 사용자의 화면에 영향을 주지 않는다.
 4. 복원 ZIP의 JSON과 CSV에 `checked`를 기록한다. Markdown은 번호, 체크 표시, 토글 제목과 들여쓰기, 메모 인용, 구분선을 출력한다. 이전 ZIP은 변경하지 않는다.
 
+**4.3 마크다운 입력**
+
+1. [입력 처리기](../web/src/docs/markdown.ts)는 편집 가능한 문단에서 선택 영역이 비어 있고 조합 중이 아닐 때 직접 입력한 공백 또는 닫는 기호를 확인한다. ProseMirror에 변환 결과를 먼저 표시하고 변환 시점의 원문을 보관한다. 붙여넣기·원격 갱신·재열기에는 규칙을 다시 적용하지 않는다.
+2. [저장 처리기](../web/src/docs/editor.ts)는 기호를 포함한 원문이 아직 저장되지 않았다면 `POST /api/v1/docs/documents/{id}/changes`로 먼저 저장한다. 승인된 순번을 기준으로 `POST /api/v1/docs/documents/{id}/blocks`에 `action=markdown`, `marker`, `start`, `end`를 담은 `operation`을 보낸다. 범위는 기호를 포함하는 UTF-16 구간이며 끝 위치는 제외한다. 블록 기호에는 마지막 공백까지 포함한다.
+3. [변환 규칙](../crates/naru-core/src/application/docs_markdown.rs)은 블록 종류·원문 기호·문자 경계를 확인한다. 코드 블록·수식·다이어그램·표·구분선은 제외한다. 인라인 변환은 날짜·페이지 멘션과 인라인 코드 위에 겹쳐 적용하지 않는다. 기호를 제거한 길이만큼 기존 서식 위치를 조정한다.
+4. [블록 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 본문·블록 종류·완료 상태·서식을 같은 트랜잭션에 기록하고 승인 순번을 반환한다. 원문 저장과 변환은 별도 이력이므로 변환을 한 번 취소하면 기호가 복원된다. 응답을 기다리는 동안 이어 쓴 글자와 문단 분할은 변환 뒤에 저장한다. 새 DB 열은 사용하지 않는다.
+
 **4.3 선택 영역 서식과 링크**
 
 1. [서식 저장](../crates/naru-adapters/migrations/20261213000010_docs_inline_marks.sql)은 `docs_blocks.marks`에 JSONB 배열을 추가한다. 원문은 평문 그대로 유지한다. 이전 문단은 빈 배열로 시작하며 조회 시 `marks`를 함께 반환한다.

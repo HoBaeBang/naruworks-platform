@@ -65,6 +65,7 @@ impl From<Breadcrumb> for BreadcrumbDto {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DriveItemDto {
+    pub document_id: Option<Uuid>,
     pub id: Uuid,
     pub parent_id: Option<Uuid>,
     pub kind: String,
@@ -80,6 +81,7 @@ pub struct DriveItemDto {
 impl From<DriveItemSummary> for DriveItemDto {
     fn from(item: DriveItemSummary) -> Self {
         Self {
+            document_id: item.document_id,
             id: item.id,
             parent_id: item.parent_id,
             kind: item.kind.as_str().to_string(),

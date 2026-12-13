@@ -69,6 +69,7 @@ pub struct MemberFileShareRecord {
 
 #[derive(Debug, Clone)]
 pub struct SharedWithMeItem {
+    pub document_id: Option<Uuid>,
     pub file_id: Uuid,
     pub name: String,
     pub mime_type: String,

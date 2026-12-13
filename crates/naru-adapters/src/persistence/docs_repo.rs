@@ -12,7 +12,11 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
+use super::drive_repo::PgDriveRepository;
 use super::sharing_repo::PgSharingRepository;
+use naru_core::application::docs::StorageFolder;
+use naru_core::domain::auth::SessionRecord;
+use naru_core::domain::drive::{resolve_conflict_name, validate_entry_name};
 
 pub struct PgDocsRepository {
     pool: PgPool,
@@ -30,7 +34,99 @@ fn unavailable() -> DomainError {
     }
 }
 
+fn name_conflict() -> DomainError {
+    DomainError::Conflict {
+        code: "NAME_CONFLICT",
+        message: "같은 이름의 항목이 있습니다.".into(),
+    }
+}
+fn entry_error(e: sqlx::Error) -> DomainError {
+    if e.as_database_error()
+        .is_some_and(|d| d.is_unique_violation())
+    {
+        name_conflict()
+    } else {
+        db_error(e)
+    }
+}
 impl PgDocsRepository {
+    async fn authorize_member(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        session: &SessionRecord,
+    ) -> Result<(), DomainError> {
+        let row = sqlx::query(
+            "SELECT s.login_started_at,s.last_activity_at FROM sessions s
+             JOIN members m ON m.id=s.member_id
+             JOIN services svc ON svc.slug='naru-docs' AND svc.kind='native' AND svc.visible
+             WHERE s.id=$1 AND m.id=$2 AND NOT m.suspended AND m.withdrawn_at IS NULL
+             FOR SHARE OF m,svc,s",
+        )
+        .bind(session.id)
+        .bind(session.member_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(unavailable)?;
+        if is_session_expired(
+            row.get("login_started_at"),
+            row.get("last_activity_at"),
+            self.clock.now(),
+        ) {
+            return Err(unavailable());
+        }
+        Ok(())
+    }
+
+    async fn active_folder(
+        tx: &mut Transaction<'_, Postgres>,
+        owner: Uuid,
+        id: Uuid,
+    ) -> Result<Option<StorageFolder>, DomainError> {
+        let name=sqlx::query_scalar::<_,String>("SELECT name FROM drive_items WHERE id=$1 AND owner_id=$2 AND kind='folder' AND trashed_at IS NULL FOR SHARE")
+            .bind(id).bind(owner).fetch_optional(&mut **tx).await.map_err(db_error)?;
+        if let Some(name) = name
+            && PgSharingRepository::is_item_active_chain_tx(tx, id).await?
+        {
+            return Ok(Some(StorageFolder { id, name }));
+        }
+        Ok(None)
+    }
+
+    async fn select_folder(
+        tx: &mut Transaction<'_, Postgres>,
+        owner: Uuid,
+        folder: Option<Uuid>,
+    ) -> Result<StorageFolder, DomainError> {
+        let id = if let Some(id) = folder {
+            id
+        } else {
+            sqlx::query(
+                "INSERT INTO drive_items(id,owner_id,kind,name)
+                  VALUES(gen_random_uuid(),$1,'folder','naru-docs') ON CONFLICT DO NOTHING",
+            )
+            .bind(owner)
+            .execute(&mut **tx)
+            .await
+            .map_err(db_error)?;
+            sqlx::query_scalar("SELECT id FROM drive_items WHERE owner_id=$1 AND parent_id IS NULL AND name='naru-docs' AND kind='folder' AND trashed_at IS NULL")
+                .bind(owner).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(name_conflict)?
+        };
+        let folder = Self::active_folder(tx, owner, id)
+            .await?
+            .ok_or_else(unavailable)?;
+        sqlx::query(
+            "INSERT INTO docs_storage_folders(member_id,folder_item_id) VALUES($1,$2)
+              ON CONFLICT(member_id) DO UPDATE SET folder_item_id=EXCLUDED.folder_item_id",
+        )
+        .bind(owner)
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map_err(db_error)?;
+        Ok(folder)
+    }
+
     pub fn new(pool: PgPool, clock: Arc<dyn Clock>) -> Self {
         Self { pool, clock }
     }
@@ -95,9 +191,9 @@ impl PgDocsRepository {
         write: bool,
     ) -> Result<(Uuid, DocumentHead), DomainError> {
         let lock = if write {
-            "FOR UPDATE OF d"
+            "FOR UPDATE OF d, i"
         } else {
-            "FOR SHARE OF d"
+            "FOR SHARE OF d, i"
         };
         let row = sqlx::query(&format!(
             "SELECT d.file_id, d.head_seq, i.owner_id, s.login_started_at, s.last_activity_at
@@ -110,7 +206,7 @@ impl PgDocsRepository {
              WHERE d.id = $1 AND d.schema_version = 1 AND svc.visible
                 AND m.withdrawn_at IS NULL AND NOT m.suspended AND owner.withdrawn_at IS NULL
                 AND i.trashed_at IS NULL AND i.kind = 'file'
-             {lock} FOR SHARE OF s, m, owner, svc, i"
+             {lock} FOR SHARE OF s, m, owner, svc"
         ))
         .bind(access.document_id)
         .bind(access.session_id)
@@ -157,6 +253,109 @@ impl PgDocsRepository {
 
 #[async_trait]
 impl DocsRepository for PgDocsRepository {
+    async fn storage(&self, session: &SessionRecord) -> Result<Option<StorageFolder>, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        self.authorize_member(&mut tx, session).await?;
+        let id = sqlx::query_scalar(
+            "SELECT folder_item_id FROM docs_storage_folders WHERE member_id=$1",
+        )
+        .bind(session.member_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        let folder = if let Some(id) = id {
+            Self::active_folder(&mut tx, session.member_id, id).await?
+        } else {
+            None
+        };
+        tx.commit().await.map_err(db_error)?;
+        Ok(folder)
+    }
+
+    async fn set_storage(
+        &self,
+        session: &SessionRecord,
+        folder: Option<Uuid>,
+    ) -> Result<StorageFolder, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        self.authorize_member(&mut tx, session).await?;
+        let folder = Self::select_folder(&mut tx, session.member_id, folder).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(folder)
+    }
+
+    async fn create(
+        &self,
+        session: &SessionRecord,
+        folder: Option<Uuid>,
+        title: &str,
+    ) -> Result<Uuid, DomainError> {
+        let title = validate_entry_name(title)?;
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        self.authorize_member(&mut tx, session).await?;
+        let owner = session.member_id;
+        let parent = Self::select_folder(&mut tx, owner, folder).await?.id;
+        let siblings =
+            PgDriveRepository::fetch_active_sibling_names(&mut tx, owner, Some(parent), None)
+                .await?;
+        let name = resolve_conflict_name(&siblings, &title, false);
+        let file = Uuid::new_v4();
+        let doc = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO drive_items(id,owner_id,parent_id,kind,name) VALUES($1,$2,$3,'file',$4)",
+        )
+        .bind(file)
+        .bind(owner)
+        .bind(parent)
+        .bind(name)
+        .execute(&mut *tx)
+        .await
+        .map_err(entry_error)?;
+        sqlx::query("INSERT INTO drive_files(item_id,mime_type,thumbnail_status) VALUES($1,'application/vnd.naruworks.document','unsupported')")
+            .bind(file).execute(&mut *tx).await.map_err(db_error)?;
+        sqlx::query("INSERT INTO docs_documents(id,file_id) VALUES($1,$2)")
+            .bind(doc)
+            .bind(file)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        sqlx::query("INSERT INTO docs_blocks(document_id,id,position,body) VALUES($1,gen_random_uuid(),0,'')")
+            .bind(doc).execute(&mut *tx).await.map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(doc)
+    }
+
+    async fn rename(
+        &self,
+        access: DocumentAccess,
+        old: &str,
+        title: &str,
+    ) -> Result<String, DomainError> {
+        let title = validate_entry_name(title)?;
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let (file, _) = self.authorize(&mut tx, access, true).await?;
+        let result = sqlx::query(
+            "UPDATE drive_items SET name=$1,updated_at=now() WHERE id=$2 AND owner_id=$3 AND name=$4"
+        )
+            .bind(&title).bind(file).bind(access.member_id).bind(old).execute(&mut *tx).await.map_err(entry_error)?;
+        if result.rows_affected() != 1 {
+            let owner: Uuid = sqlx::query_scalar("SELECT owner_id FROM drive_items WHERE id=$1")
+                .bind(file)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db_error)?;
+            if owner != access.member_id {
+                return Err(DomainError::Forbidden {
+                    code: "OWNER_ONLY",
+                    message: "소유자만 제목을 변경할 수 있습니다.".into(),
+                });
+            }
+            return Err(resync());
+        }
+        tx.commit().await.map_err(db_error)?;
+        Ok(title)
+    }
+
     async fn head(&self, access: DocumentAccess) -> Result<DocumentHead, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         let (_, head) = self.authorize(&mut tx, access, false).await?;
@@ -174,6 +373,14 @@ impl DocsRepository for PgDocsRepository {
         if after.is_some_and(|seq| !(0..=head.head_seq).contains(&seq)) {
             return Err(resync());
         }
+        let (title, is_owner) = sqlx::query_as::<_, (String, bool)>(
+            "SELECT name,owner_id=$2 FROM drive_items WHERE id=$1",
+        )
+        .bind(file_id)
+        .bind(access.member_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_error)?;
         let blocks = sqlx::query(
             "SELECT id, body, last_seq FROM docs_blocks WHERE document_id = $1 AND last_seq > $2 ORDER BY position",
         )
@@ -191,6 +398,8 @@ impl DocsRepository for PgDocsRepository {
         .collect();
         tx.commit().await.map_err(db_error)?;
         Ok(DocumentSnapshot {
+            title,
+            is_owner,
             head,
             file_id,
             blocks,
@@ -204,7 +413,7 @@ impl DocsRepository for PgDocsRepository {
     ) -> Result<i64, DomainError> {
         change.validate()?;
         let mut tx = self.pool.begin().await.map_err(db_error)?;
-        let (_, head) = self.authorize(&mut tx, access, true).await?;
+        let (file, head) = self.authorize(&mut tx, access, true).await?;
         let id = access.document_id;
         let digest = Sha256::digest(change.text.as_bytes()).to_vec();
         if let Some(row) = sqlx::query(
@@ -295,6 +504,11 @@ impl DocsRepository for PgDocsRepository {
         .bind(change.range.map(|_|digest))
         .bind(change.range.map(|_|last_seq))
         .execute(&mut *tx).await.map_err(db_error)?;
+        sqlx::query("UPDATE drive_items SET updated_at=now() WHERE id=$1")
+            .bind(file)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
         tx.commit().await.map_err(db_error)?;
         Ok(seq)
     }

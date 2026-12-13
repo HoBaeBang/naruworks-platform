@@ -5,7 +5,12 @@ import { EditorView } from 'prosemirror-view';
 const schema = new Schema({
   nodes: {
     doc: { content: 'paragraph' },
-    paragraph: { content: 'text*', parseDOM: [{ tag: 'p' }], toDOM: () => ['p', 0] },
+    paragraph: {
+      whitespace: 'pre',
+      content: 'text*',
+      parseDOM: [{ tag: 'p' }],
+      toDOM: () => ['p', 0],
+    },
     text: {},
   },
 });
@@ -43,8 +48,26 @@ export class Paragraph {
     ]);
     this.view = new EditorView(parent, {
       state: EditorState.create({ schema, doc }),
-      attributes: { role: 'textbox', 'aria-label': '문단 ' + (parent.childElementCount + 1) },
+      attributes: {
+        role: 'textbox',
+        'aria-label':
+          (document.documentElement.lang === 'en' ? 'Paragraph ' : '문단 ') +
+          (parent.childElementCount + 1),
+      },
       editable: () => editable,
+      handleKeyDown(view, event) {
+        if (!view.editable || event.key !== 'Enter' || event.isComposing || view.composing)
+          return false;
+        view.dispatch(view.state.tr.insertText('\n').scrollIntoView());
+        return true;
+      },
+      handlePaste(view, event) {
+        if (!view.editable) return false;
+        const text = event.clipboardData?.getData('text/plain');
+        if (text)
+          view.dispatch(view.state.tr.insertText(text.replace(/\r\n?/g, '\n')).scrollIntoView());
+        return true;
+      },
       dispatchTransaction: (tr) => {
         this.view.updateState(this.view.state.apply(tr));
         if (tr.docChanged && !tr.getMeta('remote')) notify();

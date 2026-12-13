@@ -1,0 +1,364 @@
+import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { Link, useNavigate } from 'react-router-dom';
+import { Folder, FolderPlus, ChevronRight, ArrowRight, FileText, HardDrive } from 'lucide-react';
+import { change, get } from '../api';
+import { Feedback } from '../Common';
+import { type Scope, useDriveError, useFolder } from '../drive/model';
+import { FolderDialog, More } from '../drive/FolderDialog';
+import { mountEditor, type Snapshot, type State } from './editor';
+import 'prosemirror-view/style/prosemirror.css';
+import './docs.css';
+
+type Choice = { folderId: string | null; name: string | null };
+const storage = '/docs/storage-folder';
+const documents = '/docs/documents';
+async function save<T>(scope: Scope, path: string, method: string, body: object): Promise<T> {
+  const response = await change(scope.sessionId, path, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return response.json();
+}
+function useLabels() {
+  const { t, i18n } = useTranslation();
+  const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
+  return {
+    t,
+    label,
+    title: label('문서 제목', 'Document title'),
+    location: label('저장 폴더', 'Storage folder'),
+    error: label(
+      '저장하지 못했습니다. 제목과 폴더를 확인한 뒤 다시 시도해 주세요.',
+      'Could not save. Check the title and folder and try again.',
+    ),
+  };
+}
+
+function Folders({
+  scope,
+  close,
+  choose,
+  busy,
+}: {
+  scope: Scope;
+  close: () => void;
+  choose: (id: string | null) => void;
+  busy: boolean;
+}) {
+  const { t, label, location } = useLabels();
+  const [target, go] = useState<string | null>(null);
+  const [adding, add] = useState(false);
+  const { query, crumbs, items } = useFolder(scope, target);
+  const folders = items.filter((f) => f.kind === 'folder');
+  return (
+    <section className="doc-folders">
+      <h1>{location}</h1>
+      <nav className="drive-path" aria-label={t('files.path')}>
+        <button onClick={() => go(null)}>{t('files.my')}</button>
+        {crumbs.map((c) => (
+          <button key={c.id} onClick={() => go(c.id)}>
+            <ChevronRight size={14} />
+            {c.name}
+          </button>
+        ))}
+      </nav>
+      {query.isPending ? (
+        <Feedback text={t('loading')} />
+      ) : query.isError && !query.isFetchNextPageError ? (
+        <Feedback text={t('files.listError')} retry={() => void query.refetch()} />
+      ) : (
+        <div className="destinations">
+          {folders.map((f) => (
+            <button key={f.id} onClick={() => go(f.id)}>
+              <Folder size={17} />
+              {f.name}
+            </button>
+          ))}
+          {!folders.length && !query.hasNextPage && <p>{t('files.noFolders')}</p>}
+          <More query={query} />
+        </div>
+      )}
+      <button className="drive-btn" disabled={busy || !query.isSuccess} onClick={() => add(true)}>
+        <FolderPlus size={16} />
+        {t('files.create')}
+      </button>
+      <p>
+        {label(
+          '변경한 위치는 앞으로 만드는 문서에만 적용됩니다.',
+          'Only new documents will use this folder.',
+        )}
+      </p>
+      <div className="drive-controls">
+        <button className="drive-btn" disabled={busy} onClick={close}>
+          {t('files.cancel')}
+        </button>
+        <button
+          className="drive-btn primary"
+          disabled={busy || !query.isSuccess}
+          onClick={() => choose(target)}
+        >
+          {target
+            ? label('이 폴더 사용', 'Use this folder')
+            : label('/naru-docs 사용', 'Use /naru-docs')}
+        </button>
+      </div>
+      {adding && (
+        <FolderDialog
+          task={{ action: 'create' }}
+          scope={scope}
+          parent={target}
+          close={() => add(false)}
+          done={() => add(false)}
+        />
+      )}
+    </section>
+  );
+}
+function Create({ scope }: { scope: Scope }) {
+  const { t, label, title, location, error } = useLabels();
+  const [name, set] = useState('');
+  const [picking, pick] = useState(false);
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const key = ['docs-folder', scope.sessionId];
+  const folder = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => get<Choice>(storage, signal),
+    retry: false,
+    gcTime: 0,
+  });
+  const update = useMutation({
+    mutationFn: (folderId: string | null) => save<Choice>(scope, storage, 'PUT', { folderId }),
+    onSuccess: async (data) => {
+      await client.cancelQueries({ queryKey: key });
+      client.setQueryData(key, data);
+      void client.invalidateQueries({ queryKey: ['drive', scope.sessionId] });
+      pick(false);
+    },
+  });
+  const create = useMutation({
+    mutationFn: () =>
+      save<{ documentId: string }>(scope, documents, 'POST', {
+        title: name.trim(),
+        folderId: folder.data?.folderId ?? null,
+      }),
+    onSuccess: (doc) => {
+      void client.invalidateQueries({ queryKey: ['drive', scope.sessionId] });
+      navigate('/docs/' + doc.documentId, { replace: true });
+    },
+  });
+  useDriveError(folder.error || update.error || create.error, scope.expire);
+  if (folder.isPending) return <Feedback text={t('loading')} />;
+  if (folder.isError)
+    return <Feedback text={t('files.listError')} retry={() => void folder.refetch()} />;
+  return (
+    <div className="doc-start">
+      <div className="doc-brand">
+        <FileText size={19} />
+        {label('나루닥스', 'Naru Docs')}
+      </div>
+      {picking ? (
+        <Folders
+          scope={scope}
+          choose={(id) => update.mutate(id)}
+          busy={update.isPending}
+          close={() => {
+            update.reset();
+            pick(false);
+          }}
+        />
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (name.trim() && !create.isPending) create.mutate();
+          }}
+        >
+          <h1>{label('새 문서', 'New document')}</h1>
+          <label>
+            {title}
+            <input
+              autoFocus
+              value={name}
+              onChange={(e) => set(e.target.value)}
+              disabled={create.isPending}
+              placeholder={label('제목을 입력하세요', 'Enter a title')}
+            />
+          </label>
+          <div>
+            {location}
+            <button
+              className="doc-location"
+              type="button"
+              disabled={create.isPending}
+              onClick={() => {
+                create.reset();
+                pick(true);
+              }}
+            >
+              <Folder size={19} />
+              <span>{folder.data.name ?? '/naru-docs'}</span>
+              {label('변경', 'Change')}
+              <ChevronRight size={16} />
+            </button>
+          </div>
+          <p>
+            {folder.data.folderId
+              ? label(
+                  '새 문서는 이 폴더에 자동으로 저장됩니다.',
+                  'New documents are saved in this folder.',
+                )
+              : label(
+                  '내 드라이브에 이 폴더가 없으면 문서를 만들 때 함께 생성합니다.',
+                  'This folder will be created in My Drive if needed.',
+                )}
+          </p>
+          <div className="drive-controls">
+            {!create.isPending && (
+              <Link className="drive-btn" to="/">
+                {t('files.cancel')}
+              </Link>
+            )}
+            <button className="drive-btn primary" disabled={!name.trim() || create.isPending}>
+              {label('문서 만들기', 'Create document')}
+              <ArrowRight size={16} />
+            </button>
+          </div>
+        </form>
+      )}
+      {(create.isError || update.isError) && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
+const english: Record<State, string> = {
+  '저장 중': 'Saving',
+  저장됨: 'Saved',
+  '저장 보류': 'Save paused',
+  '연결 종료': 'Disconnected',
+  '재연결 중': 'Reconnecting',
+  '보기 전용': 'Read only',
+};
+function Editor({ scope, id }: { scope: Scope; id: string }) {
+  const { t, label, title } = useLabels();
+  const root = useRef<HTMLDivElement>(null);
+  const [doc, opened] = useState<Pick<Snapshot, 'title' | 'isOwner'>>();
+  const [draft, set] = useState('');
+  const [state, report] = useState<State>();
+  const dirtyTitle = useRef(false);
+  const client = useQueryClient();
+  useEffect(() => {
+    let active = true;
+    const stop = mountEditor(
+      root.current!,
+      id,
+      scope.sessionId,
+      ({ title, isOwner }) => {
+        dirtyTitle.current = false;
+        opened({ title, isOwner });
+        set(title);
+      },
+      (s) => {
+        if (!active) return;
+        report(s);
+        if (s === '연결 종료') {
+          opened(undefined);
+          set('');
+        }
+      },
+      undefined,
+      () => dirtyTitle.current,
+    );
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [id, scope.sessionId]);
+  const rename = useMutation({
+    mutationFn: () =>
+      save<{ title: string }>(scope, documents + '/' + id, 'PATCH', {
+        title: draft.trim(),
+        expectedTitle: doc?.title,
+      }),
+    onSuccess: (data) => {
+      dirtyTitle.current = false;
+      opened((current) => current && { ...current, title: data.title });
+      set(data.title);
+      void client.invalidateQueries({ queryKey: ['drive', scope.sessionId] });
+    },
+  });
+  useDriveError(rename.error, scope.expire);
+  return (
+    <section className="doc-paper">
+      <div className="doc-tools">
+        <Link to="/drive">
+          <HardDrive size={17} />
+          {t('files.my')}
+        </Link>
+        <output>
+          {state === '저장됨' && doc && draft.trim() !== doc.title
+            ? label('제목 미저장', 'Unsaved title')
+            : state
+              ? label(state, english[state])
+              : t('loading')}
+        </output>
+      </div>
+      {doc && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (doc.isOwner && draft.trim() && draft.trim() !== doc.title && !rename.isPending)
+              rename.mutate();
+          }}
+        >
+          <input
+            aria-label={title}
+            value={draft}
+            readOnly={!doc.isOwner || rename.isPending}
+            onChange={(e) => {
+              dirtyTitle.current = e.target.value.trim() !== doc.title;
+              set(e.target.value);
+            }}
+          />
+          {doc.isOwner && draft.trim() !== doc.title && (
+            <button className="drive-btn primary" disabled={!draft.trim() || rename.isPending}>
+              {label('제목 저장', 'Save title')}
+            </button>
+          )}
+        </form>
+      )}
+      {doc && rename.isError && (
+        <p role="alert">
+          {label(
+            '제목을 저장하지 못했습니다. 이름이 중복되거나 변경됐는지 확인해 주세요.',
+            'Could not save the title. Check for a duplicate or changed name.',
+          )}
+        </p>
+      )}
+      {state === '연결 종료' && (
+        <p role="alert">
+          {label(
+            '문서를 열 수 없습니다. 로그인 상태와 접근 권한을 확인해 주세요.',
+            'Check your sign-in and access to this document.',
+          )}{' '}
+          <button onClick={() => window.location.reload()}>{t('retry')}</button>
+        </p>
+      )}
+      {state === '저장 보류' && (
+        <p role="alert">
+          {label(
+            '저장하지 못했습니다. 입력한 내용을 복사한 뒤 문서를 다시 열어 주세요.',
+            'Copy your unsaved text before reopening this document.',
+          )}
+        </p>
+      )}
+      <div className="doc-body" ref={root} />
+    </section>
+  );
+}
+export default function Docs({ id, ...scope }: Scope & { id?: string }) {
+  return id ? <Editor scope={scope} id={id} /> : <Create scope={scope} />;
+}

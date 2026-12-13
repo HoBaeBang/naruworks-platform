@@ -41,6 +41,9 @@ impl CatalogRepository for PgCatalogRepository {
             SELECT id, slug, name, category_id, kind, visible
             FROM services
             WHERE visible = TRUE
+              AND (slug <> 'litpage' OR NOT EXISTS (
+                 SELECT 1 FROM services WHERE slug='naru-docs' AND visible AND kind='native'
+              ))
             ORDER BY name ASC
             "#,
         )

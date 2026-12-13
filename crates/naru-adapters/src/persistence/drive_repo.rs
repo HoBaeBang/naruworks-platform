@@ -23,7 +23,7 @@ impl PgDriveRepository {
         Self { pool }
     }
 
-    async fn fetch_active_sibling_names(
+    pub(super) async fn fetch_active_sibling_names(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         owner_id: Uuid,
         parent_id: Option<Uuid>,
@@ -250,7 +250,7 @@ impl DriveRepository for PgDriveRepository {
                 df.mime_type,
                 df.is_litpage_doc,
                 df.thumbnail_status,
-                fr.size_bytes,
+                doc.document_id, COALESCE(doc.size_bytes,fr.size_bytes) AS size_bytes,
                 (
                     EXISTS (SELECT 1 FROM member_file_shares mfs WHERE mfs.file_id = di.id)
                     OR EXISTS (SELECT 1 FROM public_file_links pfl WHERE pfl.file_id = di.id AND pfl.enabled = TRUE)
@@ -258,6 +258,7 @@ impl DriveRepository for PgDriveRepository {
             FROM drive_items di
             LEFT JOIN drive_files df ON df.item_id = di.id
             LEFT JOIN file_revisions fr ON fr.id = df.current_revision_id
+            LEFT JOIN docs_drive_entries doc ON doc.file_id=di.id
             WHERE di.owner_id = $1
               AND di.trashed_at IS NULL
               AND (
@@ -281,6 +282,7 @@ impl DriveRepository for PgDriveRepository {
         for row in rows.into_iter().take(limit as usize) {
             let kind_str: String = row.get("kind");
             items.push(DriveItemSummary {
+                document_id: row.get("document_id"),
                 id: row.get("id"),
                 parent_id: row.get("parent_id"),
                 kind: DriveItemKind::parse(&kind_str)?,
@@ -363,6 +365,7 @@ impl DriveRepository for PgDriveRepository {
             .map_err(|e| DomainError::Internal(format!("트랜잭션 커밋 실패: {e}")))?;
 
         Ok(DriveItemSummary {
+            document_id: None,
             id,
             parent_id,
             kind: DriveItemKind::Folder,
@@ -399,6 +402,7 @@ impl DriveRepository for PgDriveRepository {
 
         if let Some(row) = existing {
             return Ok(DriveItemSummary {
+                document_id: None,
                 id: row.get("id"),
                 parent_id: row.get("parent_id"),
                 kind: DriveItemKind::Folder,
@@ -533,6 +537,7 @@ impl DriveRepository for PgDriveRepository {
             .map_err(|e| DomainError::Internal(format!("트랜잭션 커밋 실패: {e}")))?;
 
         Ok(DriveItemSummary {
+            document_id: None,
             id: folder_id,
             parent_id: next_parent_id,
             kind: DriveItemKind::Folder,
@@ -641,6 +646,7 @@ impl DriveRepository for PgDriveRepository {
             .map_err(|e| DomainError::Internal(format!("트랜잭션 커밋 실패: {e}")))?;
 
         Ok(DriveItemSummary {
+            document_id: None,
             id: item_id,
             parent_id: record.parent_id,
             kind: DriveItemKind::File,
@@ -840,10 +846,11 @@ impl DriveRepository for PgDriveRepository {
                 di.original_parent_id,
                 df.mime_type,
                 df.is_litpage_doc,
-                fr.size_bytes
+                doc.document_id, COALESCE(doc.size_bytes,fr.size_bytes) AS size_bytes
             FROM drive_items di
             LEFT JOIN drive_files df ON df.item_id = di.id
             LEFT JOIN file_revisions fr ON fr.id = df.current_revision_id
+            LEFT JOIN docs_drive_entries doc ON doc.file_id=di.id
             WHERE di.owner_id = $1 AND di.trashed_at IS NOT NULL
             ORDER BY di.trashed_at DESC, di.id ASC
             "#,
@@ -917,7 +924,7 @@ impl DriveRepository for PgDriveRepository {
             r#"
             SELECT
                 di.id, di.kind, di.name, di.trashed_at, di.original_parent_id,
-                df.mime_type, df.is_litpage_doc, df.thumbnail_status, fr.size_bytes,
+                df.mime_type, df.is_litpage_doc, df.thumbnail_status, doc.document_id, COALESCE(doc.size_bytes,fr.size_bytes) AS size_bytes,
                 (
                     EXISTS (SELECT 1 FROM member_file_shares mfs WHERE mfs.file_id = di.id)
                     OR EXISTS (SELECT 1 FROM public_file_links pfl WHERE pfl.file_id = di.id AND pfl.enabled = TRUE)
@@ -925,6 +932,7 @@ impl DriveRepository for PgDriveRepository {
             FROM drive_items di
             LEFT JOIN drive_files df ON df.item_id = di.id
             LEFT JOIN file_revisions fr ON fr.id = df.current_revision_id
+            LEFT JOIN docs_drive_entries doc ON doc.file_id=di.id
             WHERE di.id = $1 AND di.owner_id = $2 AND di.trashed_at IS NOT NULL
             FOR UPDATE OF di
             "#,
@@ -987,6 +995,7 @@ impl DriveRepository for PgDriveRepository {
             .map_err(|e| DomainError::Internal(format!("트랜잭션 커밋 실패: {e}")))?;
 
         Ok(DriveItemSummary {
+            document_id: row.get("document_id"),
             id: item_id,
             parent_id: target_parent_id,
             kind,

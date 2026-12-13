@@ -6,13 +6,16 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use futures_util::StreamExt;
 use naru_adapters::identity::google::{HttpGoogleOidcClient, InMemoryOAuthTxStore};
+use naru_adapters::persistence::account_repo::PgAccountRepository;
 use naru_adapters::persistence::{
-    auth_repo::PgAuthRepository, docs_repo::PgDocsRepository, run_migrations,
-    sharing_repo::PgSharingRepository,
+    auth_repo::PgAuthRepository, catalog_repo::PgCatalogRepository, docs_repo::PgDocsRepository,
+    drive_repo::PgDriveRepository, run_migrations, sharing_repo::PgSharingRepository,
 };
 use naru_adapters::storage::local::LocalObjectStore;
+use naru_core::application::account_service::AccountService;
 use naru_core::application::{
-    auth_service::AuthService, ports::SystemClock, sharing_service::SharingService,
+    auth_service::AuthService, catalog_service::CatalogService, drive_service::DriveService,
+    ports::SystemClock, sharing_service::SharingService,
 };
 use naru_core::domain::auth::{compute_csrf_token, sha256_bytes};
 use naru_http::{AppState, build_router};
@@ -61,12 +64,22 @@ impl Client {
     }
 
     async fn request(&self, app: &Router, path: &str, body: Option<&Value>) -> (StatusCode, Value) {
+        self.send(app, "POST", path, body).await
+    }
+
+    async fn send(
+        &self,
+        app: &Router,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> (StatusCode, Value) {
         let mut req = Request::builder()
             .uri(path)
             .header(header::COOKIE, &self.cookie);
         let body = if let Some(value) = body {
             req = req
-                .method("POST")
+                .method(method)
                 .header("x-csrf-token", &self.csrf)
                 .header(header::CONTENT_TYPE, "application/json");
             Body::from(value.to_string())
@@ -127,6 +140,20 @@ fn router(pool: &PgPool, key: &str) -> Router {
             )),
             clock.clone(),
             key.to_owned(),
+        ))),
+        account_service: Some(Arc::new(AccountService::new(
+            Arc::new(PgAccountRepository::new(pool.clone())),
+            clock.clone(),
+        ))),
+        catalog_service: Some(Arc::new(CatalogService::new(Arc::new(
+            PgCatalogRepository::new(pool.clone()),
+        )))),
+        drive_service: Some(Arc::new(DriveService::new(
+            Arc::new(PgDriveRepository::new(pool.clone())),
+            Arc::new(LocalObjectStore::new(
+                std::env::temp_dir().join(Uuid::new_v4().to_string()),
+            )),
+            clock.clone(),
         ))),
         docs_repo: Some(Arc::new(PgDocsRepository::new(pool.clone(), clock))),
         ..Default::default()
@@ -283,9 +310,10 @@ async fn verify(pool: &PgPool, fixture: Fixture) {
         404
     );
     assert_eq!(owner.request(&app, &path, None).await.0, 404);
-    sqlx::query("INSERT INTO services(id,slug,name,category_id,kind)
-        SELECT gen_random_uuid(),'naru-docs','나루닥스',category_id,'native' FROM services WHERE slug='drive'")
-        .execute(pool).await.unwrap();
+    sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs' ")
+        .execute(pool)
+        .await
+        .unwrap();
     assert_eq!(guest.request(&app, &path, None).await.0, 404);
     sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role,download_allowed) VALUES ($1,$2,'view',false)")
         .bind(file).bind(guest.member).execute(pool).await.unwrap();
@@ -463,3 +491,46 @@ async fn browser_live() {
 
 #[path = "docs/browser.rs"]
 mod browser;
+
+#[tokio::test]
+async fn docs_creation_storage_and_ownership() {
+    isolated(async |pool,Fixture{key,owner,guest,..}|{
+    let app=router(pool,&key);
+    let storage="/api/v1/docs/storage-folder";
+    let docs="/api/v1/docs/documents";
+    let new=json!({"title":"회의록","folderId":null});
+    assert_eq!(owner.request(&app,docs,Some(&new)).await.0,404);
+    sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs'").execute(pool).await.unwrap();
+    assert_eq!(owner.request(&app,storage,None).await.1["folderId"],Value::Null);
+    let (code,created)=owner.request(&app,docs,Some(&new)).await;
+    assert_eq!(code,201);
+    let folder=owner.request(&app,storage,None).await.1["folderId"].clone();
+    assert!(folder.is_string());
+    assert_eq!(guest.request(&app,docs,Some(&json!({"title":"다른 소유자","folderId":folder}))).await.0,404);
+    assert_eq!(guest.request(&app,storage,None).await.1["folderId"],Value::Null);
+    let path=format!("{docs}/{}",created["documentId"].as_str().unwrap());
+    let doc=owner.request(&app,&path,None).await.1;
+    assert_eq!(doc["title"],"회의록");
+    assert_eq!(doc["headSeq"],0);
+    assert_eq!(doc["blocks"][0]["text"],"");
+    let file=Uuid::parse_str(doc["driveFileId"].as_str().unwrap()).unwrap();
+    sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role) VALUES($1,$2,'edit')")
+        .bind(file).bind(guest.member).execute(pool).await.unwrap();
+    let shared=guest.request(&app,"/api/v1/drive/shared-with-me",None).await.1;
+    assert_eq!(shared["items"][0]["documentId"],created["documentId"]);
+    let received=guest.request(&app,&path,None).await.1;
+    assert_eq!(received["canEdit"],true);
+    assert_eq!(received["isOwner"],false);
+    let rename=json!({"expectedTitle":"회의록","title":"새 제목"});
+    assert_eq!(guest.send(&app,"PATCH",&path,Some(&rename)).await.0,403);
+    assert_eq!(owner.send(&app,"PATCH",&path,Some(&rename)).await.0,200);
+    assert_eq!(owner.send(&app,"PATCH",&path,Some(&rename)).await.0,409);
+    assert_eq!(guest.request(&app,&path,None).await.1["title"],"새 제목");
+    assert_eq!(guest.request(&app,storage,None).await.1["folderId"],Value::Null);
+    sqlx::query("UPDATE drive_items SET trashed_at=now() WHERE id=$1")
+        .bind(Uuid::parse_str(folder.as_str().unwrap()).unwrap()).execute(pool).await.unwrap();
+    assert_eq!(owner.request(&app,storage,None).await.1["folderId"],Value::Null);
+    assert_eq!(guest.request(&app,&path,None).await.0,404);
+    assert_eq!(owner.request(&app,docs,Some(&json!({"folderId":folder,"title":"보류"}))).await.0,404);
+ }).await
+}

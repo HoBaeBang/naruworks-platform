@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -8,6 +8,7 @@ import { Brand, Feedback, LanguageSwitch, Modal } from './Common';
 
 import { Drive } from './drive/Drive';
 
+const Docs = lazy(() => import('./docs/Docs'));
 function Disclosure({
   label,
   trigger,
@@ -121,20 +122,25 @@ function Account({ session, change, busy }: AccountProps) {
 }
 
 function ServiceEntry({ service }: { service: Service }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const docs = service.slug === 'naru-docs';
   const drive = service.slug === 'drive';
   const content = (
     <>
-      {drive || service.slug === 'litpage' ? (
+      {docs ? (
+        <img src="/brand/paperboat.svg" alt="" />
+      ) : drive || service.slug === 'litpage' ? (
         <img src={drive ? '/brand/drive.svg' : '/brand/litpage.svg'} alt="" />
       ) : (
         <Boxes />
       )}
-      <span>{drive ? t('drive') : service.name}</span>
+      <span>
+        {drive ? t('drive') : docs && i18n.language === 'en' ? 'Naru Docs' : service.name}
+      </span>
     </>
   );
-  return drive ? (
-    <Link className="service" to="/drive">
+  return drive || docs ? (
+    <Link className="service" to={docs ? '/docs' : '/drive'}>
       {content}
     </Link>
   ) : (
@@ -206,6 +212,7 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
   const entries = visible.map((service) => <ServiceEntry key={service.id} service={service} />);
   const atHome = ['/', '/home'].includes(location.pathname);
   const atDrive = location.pathname === '/drive' || location.pathname === '/drive/';
+  const docs = location.pathname.match(/^\/docs(?:\/([0-9a-f-]{36}))?\/?$/i);
   const showDrive = atDrive && services.some((s) => s.slug === 'drive');
   const denied = location.pathname.startsWith('/admin') && !session.isAdmin;
   useEffect(() => {
@@ -271,6 +278,19 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
               <Feedback text={t('empty')} />
             )}
           </section>
+        ) : docs ? (
+          services.some((s) => s.slug === 'naru-docs') ? (
+            <Suspense fallback={<Feedback text={t('loading')} />}>
+              <Docs
+                key={location.pathname}
+                id={docs[1]}
+                sessionId={session.sessionId}
+                expire={expire}
+              />
+            </Suspense>
+          ) : (
+            <Feedback text={t('denied')} />
+          )
         ) : showDrive ? (
           <Drive
             key={location.search}

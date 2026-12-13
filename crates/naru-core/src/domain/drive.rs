@@ -42,6 +42,7 @@ pub struct Breadcrumb {
 
 #[derive(Debug, Clone)]
 pub struct DriveItemSummary {
+    pub document_id: Option<Uuid>,
     pub id: Uuid,
     pub parent_id: Option<Uuid>,
     pub kind: DriveItemKind,

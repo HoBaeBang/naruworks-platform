@@ -31,6 +31,8 @@ pub struct Block {
 pub struct Snapshot {
     document_id: Uuid,
     drive_file_id: Uuid,
+    title: String,
+    is_owner: bool,
     schema_version: i32,
     can_edit: bool,
     head_seq: i64,
@@ -109,6 +111,8 @@ pub async fn get_document(
     let snapshot = Snapshot {
         document_id: id,
         drive_file_id: doc.file_id,
+        title: doc.title,
+        is_owner: doc.is_owner,
         schema_version: 1,
         can_edit: doc.head.can_edit,
         head_seq: doc.head.head_seq,
@@ -224,4 +228,111 @@ async fn subscribe(
         }
     }
     let _ = timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderChoice {
+    folder_id: Option<Uuid>,
+    name: Option<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SelectFolder {
+    folder_id: Option<Uuid>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewDocument {
+    title: String,
+    folder_id: Option<Uuid>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedDocument {
+    document_id: Uuid,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenameDocument {
+    title: String,
+    expected_title: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DocumentTitle {
+    title: String,
+}
+
+#[utoipa::path(get,path="/api/v1/docs/storage-folder",tag="docs",responses((status=200,body=FolderChoice,description="등록된 활성 폴더. 없으면 null")))]
+pub async fn storage_folder(
+    State(state): State<AppState>,
+    session: AuthenticatedSession,
+) -> Result<Response, ApiError> {
+    let folder = repository(state, &session.request_id)?
+        .storage(&session.context.session)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(FolderChoice {
+            folder_id: folder.as_ref().map(|f| f.id),
+            name: folder.map(|f| f.name),
+        }),
+    )
+        .into_response())
+}
+
+#[utoipa::path(put,path="/api/v1/docs/storage-folder",tag="docs",request_body=SelectFolder,responses((status=200,body=FolderChoice,description="새 문서의 기본 위치"),(status=404,description="사용할 수 없는 폴더")))]
+pub async fn set_storage_folder(
+    State(state): State<AppState>,
+    session: CsrfVerifiedSession,
+    Json(req): Json<SelectFolder>,
+) -> Result<Json<FolderChoice>, ApiError> {
+    let folder = repository(state, &session.request_id)?
+        .set_storage(&session.context.session, req.folder_id)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok(Json(FolderChoice {
+        folder_id: Some(folder.id),
+        name: Some(folder.name),
+    }))
+}
+
+#[utoipa::path(post,path="/api/v1/docs/documents",tag="docs",request_body=NewDocument,responses((status=201,body=CreatedDocument,description="빈 문서와 드라이브 항목 생성"),(status=404,description="사용할 수 없는 폴더")))]
+pub async fn create_document(
+    State(state): State<AppState>,
+    session: CsrfVerifiedSession,
+    Json(req): Json<NewDocument>,
+) -> Result<(axum::http::StatusCode, Json<CreatedDocument>), ApiError> {
+    let document_id = repository(state, &session.request_id)?
+        .create(&session.context.session, req.folder_id, &req.title)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok((
+        axum::http::StatusCode::CREATED,
+        Json(CreatedDocument { document_id }),
+    ))
+}
+
+#[utoipa::path(patch,path="/api/v1/docs/documents/{id}",tag="docs",params(("id"=Uuid,Path,description="문서 ID")),request_body=RenameDocument,responses((status=200,body=DocumentTitle,description="소유자 제목 변경"),(status=409,description="이름 중복 또는 기존 제목 불일치")))]
+pub async fn rename_document(
+    State(state): State<AppState>,
+    session: CsrfVerifiedSession,
+    Path(id): Path<Uuid>,
+    Json(req): Json<RenameDocument>,
+) -> Result<Json<DocumentTitle>, ApiError> {
+    let title = repository(state, &session.request_id)?
+        .rename(
+            access(id, &session.context),
+            &req.expected_title,
+            &req.title,
+        )
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok(Json(DocumentTitle { title }))
 }

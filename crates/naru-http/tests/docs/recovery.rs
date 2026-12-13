@@ -58,9 +58,10 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         a,
         ..
     } = fixture;
-    sqlx::query("INSERT INTO services(id,slug,name,category_id,kind)
-        SELECT gen_random_uuid(),'naru-docs','나루닥스',category_id,'native' FROM services WHERE slug='drive'")
-        .execute(pool).await.unwrap();
+    sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs' ")
+        .execute(pool)
+        .await
+        .unwrap();
     sqlx::query(
         "INSERT INTO member_file_shares(file_id,grantee_member_id,role) VALUES ($1,$2,'edit')",
     )

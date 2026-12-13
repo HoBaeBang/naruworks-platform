@@ -173,6 +173,25 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
             } else {
                 &file.name
             }
+        } else if b.kind == "bookmark" {
+            let url = b
+                .marks
+                .first()
+                .and_then(|m| m.value.as_deref())
+                .ok_or_else(|| failed(()))?;
+            markdown.push_str(&indent);
+            markdown.push('[');
+            for ch in b.text.chars() {
+                if ch.is_ascii_punctuation() {
+                    markdown.push('\\');
+                }
+                markdown.push(ch);
+            }
+            // 꺾쇠로 감싸 주소의 괄호를 보존하고 엔티티가 주소를 바꾸지 않도록 한다.
+            markdown.push_str(&format!("](<{}>)\n", url.replace('&', "&amp;")));
+            encoded = serde_json::to_string(&serde_json::json!({"title":b.text,"url":url}))
+                .map_err(failed)?;
+            &encoded
         } else if naru_core::application::docs::is_source(&b.kind) {
             let lang = b.language.as_deref().unwrap_or(&b.kind);
             // 원문 안의 백틱으로 내보낸 코드 울타리가 닫히지 않도록 한 글자 더 길게 만든다.

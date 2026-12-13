@@ -479,6 +479,10 @@ pub enum BlockCommand {
         #[serde(default)]
         sources: bool,
     },
+    SetBookmark {
+        title: String,
+        url: String,
+    },
     SetSource {
         kind: String,
         language: Option<String>,
@@ -607,6 +611,7 @@ pub async fn edit_block(
             cell,
             sources,
         }),
+        BlockCommand::SetBookmark { title, url } => BlockOperation::SetBookmark { title, url },
         BlockCommand::SetSource {
             kind,
             language,

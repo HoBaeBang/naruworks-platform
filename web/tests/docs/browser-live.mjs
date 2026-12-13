@@ -1,3 +1,4 @@
+import { bookmarks } from './bookmarks.mjs';
 import { pdf } from './pdf.mjs';
 import { images } from './images.mjs';
 import { find } from './find.mjs';
@@ -301,6 +302,9 @@ try {
     const step = (label) => {
       stage = label;
     };
+    await bookmarks(owner, url + '/docs/' + input.doc, step, (track) =>
+      open(input.guest, true, track),
+    );
     await pdf(owner, url + '/docs/' + input.doc, step, (track) =>
       open(input.guest, true, track),
     );
@@ -331,7 +335,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
+      /(?:bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

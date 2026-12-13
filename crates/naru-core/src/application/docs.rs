@@ -166,6 +166,10 @@ pub enum BlockOperation {
         size: i64,
         sha256: String,
     },
+    SetBookmark {
+        title: String,
+        url: String,
+    },
     SetSource {
         kind: String,
         language: Option<String>,

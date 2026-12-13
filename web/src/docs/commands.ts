@@ -14,6 +14,7 @@ export type Replace = {
   sources: boolean;
 };
 export type Operation =
+  | { action: 'setBookmark'; title: string; url: string }
   | Replace
   | Batch
   | Markdown
@@ -63,6 +64,7 @@ export function controls(
   source: OpenSource,
   format: (rows: Paragraph[]) => void,
   pick: (p: Paragraph) => void,
+  bookmark: (p: Paragraph) => void,
 ) {
   const visible = () => ordered().filter((p) => !p.row.hidden);
   const selection = blockSelection(editor, visible, issue, locked, format);
@@ -105,7 +107,7 @@ export function controls(
     function option(
       icon: string,
       name: string,
-      op: Operation | SourceKind | 'select' | 'mention' | 'table' | 'file',
+      op: Operation | SourceKind | 'select' | 'mention' | 'table' | 'file' | 'bookmark',
       disabled = false,
     ) {
       const el = button('', name);
@@ -120,7 +122,7 @@ export function controls(
       el.disabled =
         disabled ||
         !!populated ||
-        (p.row.dataset.kind === 'attachment' &&
+        ((p.row.dataset.kind === 'attachment' || p.row.dataset.kind === 'bookmark') &&
           typeof op !== 'string' &&
           op.action === 'convert') ||
         (isSource(p.row.dataset.kind) &&
@@ -152,6 +154,7 @@ export function controls(
         el.dataset.selected = 'true';
       el.onclick = () => {
         close();
+        if (op === 'bookmark') return bookmark(p);
         if (op === 'file') return pick(p);
         if (op === 'table') return table(p);
         if (op === 'mention') return mention(p);
@@ -182,6 +185,13 @@ export function controls(
       command('일반 표', 'Simple table', '표', 'table'),
       'table',
       !p.cells &&
+        (p.row.dataset.kind !== 'paragraph' || !!p.text || list[index + 1]?.parentId === p.id),
+    );
+    option(
+      '↗',
+      label('웹 북마크', 'Web bookmark'),
+      'bookmark',
+      p.row.dataset.kind !== 'bookmark' &&
         (p.row.dataset.kind !== 'paragraph' || !!p.text || list[index + 1]?.parentId === p.id),
     );
     const empty =

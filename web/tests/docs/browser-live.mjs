@@ -302,32 +302,12 @@ async function run() {
   expect((await snapshot()).headSeq).toBe(saved.headSeq + 1);
 }
 try {
+  const step = (label) => {
+    stage = label;
+  };
   if (input.tocSuite) {
     const owner = await open(input.owner);
-    await toc(
-      owner,
-      url + '/docs/' + input.doc,
-      (label) => {
-        stage = label;
-      },
-      () => open(input.guest, true),
-    );
-  } else if (input.editorSuite) {
-    const owner = await open(input.owner);
-    const step = (label) => {
-      stage = label;
-    };
-    await bookmarks(owner, url + '/docs/' + input.doc, step, (track) =>
-      open(input.guest, true, track),
-    );
-    await pdf(owner, url + '/docs/' + input.doc, step, (track) =>
-      open(input.guest, true, track),
-    );
-    await images(owner, url + '/docs/' + input.doc, step, (track) =>
-      open(input.guest, true, track),
-    );
-    await find(owner, url + '/docs/' + input.doc, step, () => open(input.guest, true));
-    // 기존 두 브라우저 시나리오와 실행 시간을 나눈다. 각 검사는 새 문서에서 시작한다.
+    // 새 문서에서 시작하는 독립 검사를 이 묶음에 배정해 편집기 검사 시간을 나눈다.
     for (const [name, verify] of [
       ['출시 전 점검표', tables],
       ['출시 준비 · 진행률 계산과 검토 절차', sources],
@@ -340,6 +320,19 @@ try {
       await expect(owner.locator('output')).toHaveText('저장됨');
       await verify(owner, step);
     }
+    await toc(owner, url + '/docs/' + input.doc, step, () => open(input.guest, true));
+  } else if (input.editorSuite) {
+    const owner = await open(input.owner);
+    await bookmarks(owner, url + '/docs/' + input.doc, step, (track) =>
+      open(input.guest, true, track),
+    );
+    await pdf(owner, url + '/docs/' + input.doc, step, (track) =>
+      open(input.guest, true, track),
+    );
+    await images(owner, url + '/docs/' + input.doc, step, (track) =>
+      open(input.guest, true, track),
+    );
+    await find(owner, url + '/docs/' + input.doc, step, () => open(input.guest, true));
     await markdown(owner, url, step);
     await paste(owner, url, step);
     await attachments(owner, url, step);

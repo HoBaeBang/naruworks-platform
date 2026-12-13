@@ -44,6 +44,10 @@ async function open(cookie, readOnly = false, observe) {
   await context.addCookies([{ name, value, url, httpOnly: true, sameSite: 'Lax' }]);
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
+  if (input.recipient) {
+    await page.goto(url + '/drive');
+    return page;
+  }
   if (observe) page.on('request', observe);
   if (readOnly) {
     await page.goto(url + '/docs/' + input.doc);
@@ -297,7 +301,12 @@ async function run() {
   expect((await snapshot()).headSeq).toBe(saved.headSeq + 1);
 }
 try {
-  if (input.editorSuite) {
+  if (input.recipient) {
+    const { memberSharing } = await import('../member-sharing-live.mjs');
+    await memberSharing(await open(input.owner), await open(input.guest), input.recipient, (label) => {
+      stage = label;
+    });
+  } else if (input.editorSuite) {
     const owner = await open(input.owner);
     const step = (label) => {
       stage = label;
@@ -335,7 +344,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
+      /(?:member-sharing-live|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

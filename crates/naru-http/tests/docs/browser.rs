@@ -16,7 +16,12 @@ pub(super) async fn verify_ime(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::KoreanIme).await;
 }
 
+pub(super) async fn verify_member_sharing(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::MemberSharing).await;
+}
+
 enum Suite {
+    MemberSharing,
     Live,
     Editor,
     KoreanIme,
@@ -32,17 +37,33 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         doc,
         ..
     } = fixture;
-    sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs' ")
-        .execute(pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role) VALUES ($1,$2,$3)")
+    let recipient = if matches!(suite, Suite::MemberSharing) {
+        // 실제 회원 검색이 가능한 합성 주소만 만들고 공유 권한은 화면에서 부여한다.
+        let address = format!("{}@example.invalid", guest.member);
+        sqlx::query("UPDATE members SET google_email=$1 WHERE id=$2")
+            .bind(&address)
+            .bind(guest.member)
+            .execute(pool)
+            .await
+            .unwrap();
+        Some(address)
+    } else {
+        sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs' ")
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO member_file_shares(file_id,grantee_member_id,role) VALUES ($1,$2,$3)",
+        )
         .bind(file)
         .bind(guest.member)
         .bind(if editor_suite { "view" } else { "edit" })
         .execute(pool)
         .await
         .unwrap();
+
+        None
+    };
 
     if matches!(suite, Suite::KoreanIme) {
         sqlx::query("UPDATE docs_blocks SET body='🌊' WHERE document_id=$1 AND position=1")
@@ -66,7 +87,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    // 브라우저에는 테스트 세션만 표준 입력으로 전달한다.
+    // 합성 세션과 시험용 주소는 표준 입력으로만 전달한다.
     let mut child = Command::new("node")
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web"))
         .arg(match suite {
@@ -81,7 +102,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .expect("Node.js 실행 실패");
     let config = json!({
         "origin": format!("http://{addr}"),"doc":doc,"file":file,"member":guest.member,
-        "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite
+        "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite,"recipient":recipient
     });
     child
         .stdin
@@ -100,7 +121,10 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     if root.exists() {
         std::fs::remove_dir_all(root).unwrap();
     }
-    assert!(status.success(), "나루닥스 브라우저 통합 검사 실패");
+    assert!(status.success(), "브라우저 통합 검사 실패");
+    if matches!(suite, Suite::MemberSharing) {
+        return;
+    }
     if matches!(suite, Suite::KoreanIme) {
         let bodies: Vec<String> = sqlx::query_scalar(
             "SELECT body FROM docs_blocks WHERE document_id=$1 ORDER BY position",

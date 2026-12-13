@@ -5,27 +5,37 @@ import type { Paragraph } from './paragraph';
 export type Attachment = { id: string; name: string; size: number; mime: string; sha256: string };
 export type Attach = { action: 'attach'; file: File; controller: AbortController };
 
-export function attachmentView(file: Attachment, path: string, signal: AbortSignal) {
+export function attachmentView(
+  file: Attachment,
+  path: string,
+  signal: AbortSignal,
+  compact = false,
+) {
   const download = label('다운로드', 'Download');
   const card = button('', file.name + ' ' + download);
-  card.className = 'doc-attachment';
-  const badge = document.createElement('span');
-  const ext = file.name.split('.').pop() ?? '';
-  badge.textContent =
-    file.name.includes('.') && /^[a-z0-9]{1,5}$/i.test(ext) ? ext.toUpperCase() : 'FILE';
-  const name = document.createElement('bdi');
-  name.textContent = file.name;
-  const size = document.createElement('small');
-  size.textContent =
-    file.size < 1024
-      ? file.size + ' B'
-      : file.size < 1048576
-        ? (file.size / 1024).toFixed(1) + ' KB'
-        : (file.size / 1048576).toFixed(1) + ' MB';
   const action = document.createElement('span');
   action.textContent = download;
   action.setAttribute('aria-live', 'polite');
-  card.append(badge, name, size, action);
+  if (compact) {
+    card.className = 'image-download';
+    card.append(action);
+  } else {
+    card.className = 'doc-attachment';
+    const badge = document.createElement('span');
+    const ext = file.name.split('.').pop() ?? '';
+    badge.textContent =
+      file.name.includes('.') && /^[a-z0-9]{1,5}$/i.test(ext) ? ext.toUpperCase() : 'FILE';
+    const name = document.createElement('bdi');
+    name.textContent = file.name;
+    const size = document.createElement('small');
+    size.textContent =
+      file.size < 1024
+        ? file.size + ' B'
+        : file.size < 1048576
+          ? (file.size / 1024).toFixed(1) + ' KB'
+          : (file.size / 1048576).toFixed(1) + ' MB';
+    card.append(badge, name, size, action);
+  }
   card.onclick = async () => {
     card.disabled = true;
     action.textContent = label('받는 중', 'Saving');

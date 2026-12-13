@@ -118,6 +118,7 @@ export class Paragraph {
   depth = 0;
   checked = false;
   language?: string;
+  image?: import('./images').ImageDescription;
   attachment?: import('./attachments').Attachment;
   cells?: string[][];
   get leaf() {
@@ -139,7 +140,9 @@ export class Paragraph {
   focus(offset: number) {
     if (this.leaf) {
       this.row
-        .querySelector<HTMLElement>('.doc-divider,.doc-table,.doc-source,.doc-attachment')
+        .querySelector<HTMLElement>(
+          '.doc-divider,.doc-table,.doc-source,.doc-attachment,.image-tools button',
+        )
         ?.focus();
       return;
     }

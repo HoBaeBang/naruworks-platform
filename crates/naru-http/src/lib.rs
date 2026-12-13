@@ -123,6 +123,10 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::docs::download_attachment),
         )
         .route(
+            "/api/v1/docs/documents/{id}/attachments/{attachment}/preview",
+            get(routes::docs::preview_image),
+        )
+        .route(
             "/api/v1/docs/documents/{id}/blocks",
             post(routes::docs::edit_block),
         )

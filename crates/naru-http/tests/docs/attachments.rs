@@ -4,10 +4,18 @@ use naru_core::application::ports::ObjectStore;
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read};
 
-async fn upload(app: &Router, client: &Client, path: &str, name: &str, data: &str) -> (u16, Value) {
-    let body = format!(
-        "--naru\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: text/plain\r\n\r\n{data}\r\n--naru--\r\n"
-    );
+async fn upload(
+    app: &Router,
+    client: &Client,
+    path: &str,
+    name: &str,
+    data: impl AsRef<[u8]>,
+) -> (u16, Value) {
+    let mut body = format!(
+        "--naru\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: text/plain\r\n\r\n"
+    ).into_bytes();
+    body.extend_from_slice(data.as_ref());
+    body.extend_from_slice(b"\r\n--naru--\r\n");
     let req = Request::post(path)
         .header(header::COOKIE, &client.cookie)
         .header("x-csrf-token", &client.csrf)
@@ -202,6 +210,171 @@ pub(super) async fn limits(pool: &PgPool, fixture: Fixture) {
             .await
             .unwrap(),
         4
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+pub(super) async fn images(pool: &PgPool, fixture: Fixture) {
+    let Fixture {
+        key,
+        owner,
+        guest,
+        file,
+        doc,
+        a,
+        ..
+    } = fixture;
+    let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let store = LocalObjectStore::new(&root);
+    let app = router_with_store(pool, &key, store.clone());
+    sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs'")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role,download_allowed) VALUES($1,$2,'view',true)")
+        .bind(file).bind(guest.member).execute(pool).await.unwrap();
+    let path = format!("/api/v1/docs/documents/{doc}");
+    let url = |seq| {
+        format!(
+            "{path}/attachments?blockId={a}&baseSeq={seq}&changeId={}",
+            Uuid::new_v4()
+        )
+    };
+    // 요청 MIME과 파일명은 실제 이미지 형식 판정에 사용하지 않는다.
+    let mut png = Cursor::new(Vec::new());
+    image::RgbImage::new(1600, 200)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let (status, result) = upload(&app, &owner, &url(0), "도면.bin", png.get_ref()).await;
+    assert_eq!(status, 200);
+    let block = &result["createdBlockId"];
+    let snapshot = async || owner.request(&app, &path, None).await.1;
+    let first = snapshot().await;
+    let b = &first["blocks"][1];
+    let id = b["attachment"]["id"].as_str().unwrap();
+    assert_eq!(b["image"], json!({"alt":"","caption":""}));
+    let preview = async |user: &Client, attachment: &str| {
+        let req = Request::get(format!("{path}/attachments/{attachment}/preview"))
+            .header(header::COOKIE, &user.cookie)
+            .body(Body::empty())
+            .unwrap();
+        app.clone().oneshot(req).await.unwrap()
+    };
+    let response = preview(&guest, id).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/webp");
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    assert_eq!(
+        image::guess_format(&bytes).unwrap(),
+        image::ImageFormat::WebP
+    );
+    assert_eq!(image::load_from_memory(&bytes).unwrap().width(), 1280);
+    let edit = async |user: &Client, base: i64, op: Value| {
+        user.request(
+            &app,
+            &format!("{path}/blocks"),
+            Some(&json!({"baseSeq":base,"changeId":Uuid::new_v4(),"blockId":block,"operation":op})),
+        )
+        .await
+        .0
+    };
+    let desc = json!({"action":"setImage","alt":"파란 [종이배]","caption":"첫 번째 시안"});
+    assert_eq!(edit(&guest, 1, desc.clone()).await, 403);
+    sqlx::query("UPDATE member_file_shares SET download_allowed=false WHERE file_id=$1")
+        .bind(file)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(preview(&guest, id).await.status(), 404);
+    assert_eq!(edit(&owner, 0, desc.clone()).await, 409);
+    assert_eq!(
+        edit(
+            &owner,
+            1,
+            json!({"action":"setImage","alt":"a".repeat(501),"caption":""})
+        )
+        .await,
+        422
+    );
+    assert_eq!(
+        edit(
+            &owner,
+            1,
+            json!({"action":"setImage","alt":"","caption":"a\nb"})
+        )
+        .await,
+        422
+    );
+    assert_eq!(edit(&owner, 1, desc).await, 200);
+    assert_eq!(edit(&owner, 2, json!({"action":"duplicate"})).await, 200);
+    assert_eq!(
+        edit(
+            &owner,
+            3,
+            json!({"action":"setImage","alt":"원본","caption":""})
+        )
+        .await,
+        200
+    );
+    let current = snapshot().await;
+    assert_eq!(current["blocks"][1]["image"]["alt"], "원본");
+    assert_eq!(current["blocks"][2]["image"]["caption"], "첫 번째 시안");
+    assert_eq!(
+        edit(&owner, 4, json!({"action":"undo","targetSeq":4})).await,
+        200
+    );
+    assert_eq!(
+        snapshot().await["blocks"][1]["image"],
+        current["blocks"][2]["image"]
+    );
+    assert_eq!(
+        edit(&owner, 5, json!({"action":"redo","targetSeq":4})).await,
+        200
+    );
+    assert_eq!(snapshot().await["blocks"][1]["image"]["alt"], "원본");
+    let candidate = capture(pool, doc).await.unwrap().unwrap();
+    assert!(candidate.publish(pool, &store).await.unwrap());
+    let object:String=sqlx::query_scalar("SELECT object_key FROM file_revisions WHERE id=(SELECT current_revision_id FROM drive_files WHERE item_id=$1)").bind(file).fetch_one(pool).await.unwrap();
+    let mut zip =
+        zip::ZipArchive::new(Cursor::new(store.get_bytes(&object).await.unwrap())).unwrap();
+    let json: Value = serde_json::from_reader(zip.by_name("document.json").unwrap()).unwrap();
+    assert_eq!(json["blocks"][2]["image"], current["blocks"][2]["image"]);
+    assert_eq!(json["attachments"].as_array().unwrap().len(), 1);
+    let mut md = String::new();
+    zip.by_name("document.md")
+        .unwrap()
+        .read_to_string(&mut md)
+        .unwrap();
+    assert!(md.contains(&format!(r"![파란 \[종이배\]](attachments/{id})")));
+    assert!(md.contains("첫 번째 시안"));
+    assert_eq!(
+        upload(&app, &owner, &url(6), "가짜.png", "문자열").await.0,
+        200
+    );
+    let non_image = &snapshot().await["blocks"][1];
+    assert!(non_image["image"].is_null());
+    assert_eq!(
+        preview(&owner, non_image["attachment"]["id"].as_str().unwrap())
+            .await
+            .status(),
+        404
+    );
+    assert_eq!(
+        upload(&app, &owner, &url(7), "손상.png", &png.get_ref()[..16])
+            .await
+            .0,
+        200
+    );
+    let broken = &snapshot().await["blocks"][1];
+    assert_eq!(
+        preview(&owner, broken["attachment"]["id"].as_str().unwrap())
+            .await
+            .status(),
+        422
     );
     std::fs::remove_dir_all(root).unwrap();
 }

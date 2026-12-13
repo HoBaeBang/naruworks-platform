@@ -11,6 +11,7 @@ import { isSource } from './paragraph';
 import { bindSources } from './source';
 import { bindTables } from './table';
 import { bindMentions } from './mentions';
+import { bindImages, type ImageDescription } from './images';
 import { bindAttachments, upload, type Attachment } from './attachments';
 import { bindPaste } from './paste';
 import { bindMarkdown } from './markdown';
@@ -40,6 +41,7 @@ export type Snapshot = {
     marks: InlineMark[];
     language?: string;
     attachment?: Attachment;
+    image?: ImageDescription;
     cells?: string[][];
     checked: boolean;
     text: string;
@@ -96,6 +98,7 @@ export function mountEditor(
   const mentions = bindMentions(editor, path, ordered, issue, locked, abort.signal);
   const blockLocked = () => locked() || ordered().some((p) => p.composing);
   const sources = bindSources(issue, blockLocked, abort.signal);
+  const images = bindImages(issue, blockLocked, abort.signal);
   const tables = bindTables(issue, blockLocked, abort.signal);
   const formatting = bindFormatting(
     editor,
@@ -123,6 +126,7 @@ export function mountEditor(
     () => stopped || conflict || refresh || undoAfterSave || Boolean(task),
     tables.open,
     sources.open,
+    images.open,
     path,
     abort.signal,
   );
@@ -402,6 +406,7 @@ export function mountEditor(
       p.cells = b.cells;
       p.language = b.language;
       p.attachment = b.attachment;
+      p.image = b.image;
       p.checked = b.checked;
       p.row.dataset.checked = String(b.checked);
       p.nest(b.parentId, b.parentId ? (paragraphs.get(b.parentId)?.depth ?? 0) + 1 : 0);
@@ -430,7 +435,14 @@ export function mountEditor(
       keep.has(applied.source.id)
     )
       applied.source.view.setProps({ editable: () => true });
-    if (applied?.operation.action === 'setTable' || applied?.operation.action === 'setSource') {
+    if (applied?.operation.action === 'setImage') {
+      images.close();
+      if (!undoAfterSave && keep.has(applied.source.id) && !applied.source.row.hidden)
+        applied.source.row.querySelector<HTMLButtonElement>('.image-tools button')?.focus();
+    } else if (
+      applied?.operation.action === 'setTable' ||
+      applied?.operation.action === 'setSource'
+    ) {
       sources.close();
       tables.close();
       if (!undoAfterSave && keep.has(applied.source.id) && !applied.source.row.hidden)
@@ -503,6 +515,7 @@ export function mountEditor(
 
   function hold() {
     conflict = true;
+    images.reject();
     tables.reject();
     sources.reject();
     mentions.close();
@@ -749,13 +762,16 @@ export function mountEditor(
       } else if (
         error instanceof ApiError &&
         [409, 422].includes(error.status) &&
-        (task?.operation.action === 'setTable' || task?.operation.action === 'setSource') &&
+        (task?.operation.action === 'setImage' ||
+          task?.operation.action === 'setTable' ||
+          task?.operation.action === 'setSource') &&
         !task.receipt &&
         task.payload &&
         !pending
       ) {
         task = undefined;
         resumeHistory();
+        images.reject();
         tables.reject();
         sources.reject();
         refresh = true;
@@ -861,6 +877,7 @@ export function mountEditor(
       !stopped &&
       (sources.dirty() ||
         tables.dirty() ||
+        images.dirty() ||
         dirtyTitle?.() ||
         task ||
         pending ||

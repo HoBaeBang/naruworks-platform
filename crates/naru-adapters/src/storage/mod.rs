@@ -1,2 +1,2 @@
 pub mod local;
-mod preview;
+pub(crate) mod preview;

@@ -26,6 +26,8 @@ struct Block {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attachment_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    image: Option<naru_core::application::docs::ImageDescription>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cells: Option<naru_core::application::docs::TableCells>,
@@ -141,15 +143,36 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
                 .find(|f| f.id == id)
                 .ok_or_else(|| failed(()))?;
             markdown.push_str(&indent);
+            let label = if let Some(image) = &b.image {
+                markdown.push('!');
+                &image.alt
+            } else {
+                &file.name
+            };
             markdown.push('[');
-            for ch in file.name.chars() {
+            for ch in label.chars() {
                 if ch.is_ascii_punctuation() {
                     markdown.push('\\');
                 }
                 markdown.push(ch);
             }
             markdown.push_str(&format!("](attachments/{id})\n"));
-            &file.name
+            if let Some(image) = &b.image {
+                if !image.caption.is_empty() {
+                    markdown.push_str(&indent);
+                    for ch in image.caption.chars() {
+                        if ch.is_ascii_punctuation() {
+                            markdown.push('\\');
+                        }
+                        markdown.push(ch);
+                    }
+                    markdown.push('\n');
+                }
+                encoded = serde_json::to_string(image).map_err(failed)?;
+                &encoded
+            } else {
+                &file.name
+            }
         } else if naru_core::application::docs::is_source(&b.kind) {
             let lang = b.language.as_deref().unwrap_or(&b.kind);
             // 원문 안의 백틱으로 내보낸 코드 울타리가 닫히지 않도록 한 글자 더 길게 만든다.
@@ -281,7 +304,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
         return Ok(None);
     }
     let blocks = sqlx::query(
-        "SELECT id,attachment_id,parent_id,kind,language,checked,marks,cells,position,last_seq,body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
+        "SELECT id,attachment_id,image,parent_id,kind,language,checked,marks,cells,position,last_seq,body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
     )
     .bind(id)
     .fetch_all(&mut *tx)
@@ -290,6 +313,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     .into_iter()
     .map(|r| Block {
         attachment_id:r.get("attachment_id"),
+        image:r.get::<Option<sqlx::types::Json<naru_core::application::docs::ImageDescription>>,_>("image").map(|j|j.0),
         language:r.get("language"),cells:r.get::<Option<sqlx::types::Json<_>>,_>("cells").map(|j|j.0),marks:r.get::<sqlx::types::Json<_>,_>("marks").0,checked:r.get("checked"),kind:r.get("kind"),id: r.get("id"),parent_id:r.get("parent_id"),
         position: r.get("position"),
         last_seq: r.get("last_seq"),

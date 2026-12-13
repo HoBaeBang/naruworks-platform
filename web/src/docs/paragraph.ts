@@ -33,6 +33,14 @@ export function difference(before: string, after: string) {
 }
 
 export class Paragraph {
+  parentId: string | null = null;
+  depth = 0;
+  nest(parentId: string | null, depth: number) {
+    this.parentId = parentId;
+    this.depth = depth;
+    this.row.dataset.depth = String(depth);
+    this.row.style.setProperty('--block-depth', String(depth));
+  }
   readonly view: EditorView;
   readonly row = document.createElement('div');
   focus(offset: number) {

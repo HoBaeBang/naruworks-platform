@@ -9,7 +9,7 @@ export type Snapshot = {
   headSeq: number;
   canEdit: boolean;
   fullSnapshot: boolean;
-  blocks: { blockId: string; kind: string; text: string }[];
+  blocks: { blockId: string; parentId: string | null; kind: string; text: string }[];
 };
 type Pending = { paragraph: Paragraph; after: string; payload: string; approved?: number };
 
@@ -110,7 +110,17 @@ export function mountEditor(
           : operation.action === 'split' && kind === 'bullet'
             ? 'bullet'
             : 'paragraph';
-      source.row.after(draft.row);
+      const list = ordered();
+      const index = list.indexOf(source);
+      let after = source;
+      if (operation.action === 'duplicate') {
+        for (let i = index + 1; i < list.length && list[i].depth > source.depth; i++)
+          after = list[i];
+      }
+      const child =
+        operation.action !== 'duplicate' && index >= 0 && list[index + 1]?.parentId === source.id;
+      draft.nest(child ? source.id : source.parentId, source.depth + (child ? 1 : 0));
+      after.row.after(draft.row);
       edit.draft = draft;
       draft.focus(operation.action === 'duplicate' ? text.length : 0);
     }
@@ -155,13 +165,16 @@ export function mountEditor(
       const p = previous.get(b.blockId) ?? paragraph(b.blockId, b.text, snapshot.headSeq);
       if (!p.dirty) p.replace(b.text, snapshot.headSeq);
       p.row.dataset.kind = b.kind;
+      p.nest(b.parentId, b.parentId ? (paragraphs.get(b.parentId)?.depth ?? 0) + 1 : 0);
       paragraphs.set(b.blockId, p);
       const expected = editor.children.item(cursor++);
       if (expected !== p.row) editor.insertBefore(p.row, expected);
       if (p === draft) cursor += queued.length;
       p.view.dom.setAttribute(
         'aria-label',
-        (document.documentElement.lang === 'en' ? 'Block ' : '블록 ') + (i + 1),
+        document.documentElement.lang === 'en'
+          ? `Block ${i + 1}, level ${p.depth + 1}`
+          : `블록 ${i + 1}, ${p.depth + 1}단계`,
       );
     }
     if (applied?.operation.action === 'split' && keep.has(applied.source.id))

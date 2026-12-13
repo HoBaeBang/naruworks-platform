@@ -558,3 +558,10 @@ mod selection;
 async fn docs_selection_is_atomic() {
     isolated(selection::verify).await;
 }
+
+#[path = "docs/nesting.rs"]
+mod nesting;
+#[tokio::test]
+async fn docs_nested_operations_and_export() {
+    isolated(nesting::verify).await;
+}

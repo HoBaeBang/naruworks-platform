@@ -18,6 +18,27 @@ export function button(text: string, name: string) {
   return el;
 }
 
+// 상위 블록과 함께 이동할 자식은 경계 판정에서 제외한다.
+function moveLimits(list: Paragraph[], selected: Set<Paragraph>) {
+  const covered = new Set<string>();
+  const roots = new Set<Paragraph>();
+  const first = new Map<string | null, Paragraph>(),
+    last = new Map<string | null, Paragraph>();
+  for (const p of list) {
+    if (!first.has(p.parentId)) first.set(p.parentId, p);
+    last.set(p.parentId, p);
+    if (p.parentId && covered.has(p.parentId)) covered.add(p.id);
+    else if (selected.has(p)) {
+      roots.add(p);
+      covered.add(p.id);
+    }
+  }
+  return {
+    up: [...first.values()].some((p) => roots.has(p)),
+    down: [...last.values()].some((p) => roots.has(p)),
+  };
+}
+
 export function blockSelection(
   editor: HTMLElement,
   ordered: () => Paragraph[],
@@ -140,13 +161,9 @@ export function blockSelection(
       action('delete', label('삭제', 'Delete'), label('삭제 확인', 'Confirm deletion'));
       return;
     }
-    action('up', '↑', label('선택 블록 위로 이동', 'Move selection up'), selected.has(list[0]));
-    action(
-      'down',
-      '↓',
-      label('선택 블록 아래로 이동', 'Move selection down'),
-      selected.has(list[list.length - 1]),
-    );
+    const limits = moveLimits(list, selected);
+    action('up', '↑', label('선택 블록 위로 이동', 'Move selection up'), limits.up);
+    action('down', '↓', label('선택 블록 아래로 이동', 'Move selection down'), limits.down);
     action('duplicate', label('복제', 'Copy'), label('선택 블록 복제', 'Duplicate selection'));
     action(
       'delete',

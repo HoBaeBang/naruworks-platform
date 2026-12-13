@@ -31,6 +31,7 @@ pub struct DocumentSnapshot {
 }
 
 pub struct Paragraph {
+    pub parent_id: Option<Uuid>,
     pub kind: String,
     pub id: Uuid,
     pub text: String,
@@ -40,6 +41,8 @@ pub struct Paragraph {
 #[derive(serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
+    Indent,
+    Outdent,
     Add,
     Duplicate,
     Split {

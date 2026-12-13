@@ -1,92 +1,252 @@
 use super::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-// 문서 잠금과 기준 순번 검사는 단일 블록 변경과 공유한다.
+type RowId = (Uuid, Option<Uuid>);
+type Children = HashMap<Option<Uuid>, Vec<Uuid>>;
+
+fn group(rows: &[RowId]) -> Children {
+    let mut children = Children::new();
+    for &(id, parent) in rows {
+        children.entry(parent).or_default().push(id);
+    }
+    children
+}
+
+// 부모가 먼저 나오는 순서로 평탄화한다. 순환이나 유실된 부모가 있으면 저장하지 않는다.
+fn flatten(mut children: Children) -> Result<Vec<RowId>, DomainError> {
+    let count: usize = children.values().map(Vec::len).sum();
+    let mut stack = vec![(None, children.remove(&None).unwrap_or_default().into_iter())];
+    let mut rows = Vec::with_capacity(count);
+    while let Some((parent, items)) = stack.last_mut() {
+        if let Some(id) = items.next() {
+            rows.push((id, *parent));
+            if let Some(nested) = children.remove(&Some(id)) {
+                stack.push((Some(id), nested.into_iter()));
+            }
+        } else {
+            stack.pop();
+        }
+    }
+    if count != rows.len() {
+        return Err(invalid());
+    }
+    Ok(rows)
+}
+
+// 부모와 자식을 함께 선택해도 이동과 복제는 한 번만 한다.
+fn roots(rows: &[RowId], selected: &HashSet<Uuid>) -> HashSet<Uuid> {
+    let mut covered = HashSet::new();
+    let mut roots = HashSet::new();
+    for &(id, parent) in rows {
+        if parent.is_some_and(|p| covered.contains(&p)) {
+            covered.insert(id);
+        } else if selected.contains(&id) {
+            covered.insert(id);
+            roots.insert(id);
+        }
+    }
+    roots
+}
+
+fn remove(rows: &[RowId], selected: &HashSet<Uuid>) -> Result<Children, DomainError> {
+    if selected.len() == rows.len() {
+        return Err(invalid());
+    }
+    // 삭제 대상만 제거하고 남은 자식은 가장 가까운 생존 조상 아래로 올린다.
+    let mut promoted = HashMap::new();
+    let mut children = Children::new();
+    for &(id, parent) in rows {
+        let parent = parent.and_then(|p| promoted.get(&p).copied().unwrap_or(Some(p)));
+        if selected.contains(&id) {
+            promoted.insert(id, parent);
+        } else {
+            children.entry(parent).or_default().push(id);
+        }
+    }
+    Ok(children)
+}
+
+fn duplicate(
+    rows: &[RowId],
+    children: &mut Children,
+    roots: &HashSet<Uuid>,
+) -> Result<HashMap<Uuid, Uuid>, DomainError> {
+    let mut copies = HashMap::new();
+    let mut groups = Children::new();
+    for &(id, parent) in rows {
+        let copied_parent = parent.and_then(|p| copies.get(&p).copied());
+        if copied_parent.is_some() || roots.contains(&id) {
+            let new_id = Uuid::new_v4();
+            copies.insert(id, new_id);
+            if copied_parent.is_some() {
+                children.entry(copied_parent).or_default().push(new_id);
+            } else {
+                groups.entry(parent).or_default().push(new_id);
+            }
+        }
+    }
+    for (parent, ids) in groups {
+        let siblings = children.get_mut(&parent).ok_or_else(invalid)?;
+        let last = siblings
+            .iter()
+            .rposition(|id| roots.contains(id))
+            .ok_or_else(invalid)?;
+        siblings.splice(last + 1..last + 1, ids);
+    }
+    Ok(copies)
+}
+
+fn nudge(children: &mut Children, roots: &HashSet<Uuid>, down: bool) -> Result<(), DomainError> {
+    for siblings in children.values_mut() {
+        if down {
+            siblings.reverse();
+        }
+        if siblings.first().is_some_and(|id| roots.contains(id)) {
+            return Err(invalid());
+        }
+        for i in 1..siblings.len() {
+            if roots.contains(&siblings[i]) {
+                siblings.swap(i, i - 1);
+            }
+        }
+        if down {
+            siblings.reverse();
+        }
+    }
+    Ok(())
+}
+
+fn relocate(
+    rows: &[RowId],
+    children: &mut Children,
+    id: Uuid,
+    operation: BlockOperation,
+) -> Result<(), DomainError> {
+    let parent = rows.iter().find(|r| r.0 == id).ok_or_else(invalid)?.1;
+    let siblings = children.get_mut(&parent).ok_or_else(invalid)?;
+    let index = siblings.iter().position(|x| *x == id).ok_or_else(invalid)?;
+    match operation {
+        BlockOperation::Indent => {
+            let prior = siblings[index.checked_sub(1).ok_or_else(invalid)?];
+            siblings.remove(index);
+            children.entry(Some(prior)).or_default().push(id);
+        }
+        BlockOperation::Outdent => {
+            let p = parent.ok_or_else(invalid)?;
+            let grandparent = rows.iter().find(|r| r.0 == p).ok_or_else(invalid)?.1;
+            siblings.remove(index);
+            let outer = children.get_mut(&grandparent).ok_or_else(invalid)?;
+            let after = outer.iter().position(|x| *x == p).ok_or_else(invalid)? + 1;
+            outer.insert(after, id);
+        }
+        BlockOperation::Move { position } => {
+            let target = rows.get(position as usize).ok_or_else(invalid)?.0;
+            let to = siblings
+                .iter()
+                .position(|x| *x == target)
+                .ok_or_else(invalid)?;
+            siblings.remove(index);
+            siblings.insert(to, id);
+        }
+        _ => return Err(invalid()),
+    }
+    Ok(())
+}
+
+// 단일·다중 명령 모두 같은 문서 잠금 안에서 부모와 순서를 함께 갱신한다.
 pub(super) async fn apply(
     tx: &mut Transaction<'_, Postgres>,
     document: Uuid,
     seq: i64,
-    ids: Vec<Uuid>,
-    command: BatchAction,
-) -> Result<(), DomainError> {
-    let mut order = sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM docs_blocks WHERE document_id=$1 ORDER BY position",
+    first: Uuid,
+    operation: BlockOperation,
+) -> Result<Option<Uuid>, DomainError> {
+    let rows = sqlx::query_as::<_, RowId>(
+        "SELECT id,parent_id FROM docs_blocks WHERE document_id=$1 ORDER BY position",
     )
     .bind(document)
     .fetch_all(&mut **tx)
     .await
     .map_err(db_error)?;
-    let selected: HashSet<Uuid> = ids.iter().copied().collect();
-    // 중복, 다른 문서의 ID, 삭제된 대상과 잘못된 순서를 모두 쓰기 전에 거부한다.
-    if ids.is_empty() || !order.iter().filter(|id| selected.contains(*id)).eq(&ids) {
-        return Err(invalid());
-    }
-    match command {
-        BatchAction::Duplicate => {
-            let last = order
+    let mut children = group(&rows);
+    let single = matches!(operation, BlockOperation::Duplicate);
+    let batch = match operation {
+        BlockOperation::Batch { ids, command } => Some((ids, command)),
+        BlockOperation::Duplicate => Some((vec![first], BatchAction::Duplicate)),
+        BlockOperation::Delete => Some((vec![first], BatchAction::Delete)),
+        op => {
+            relocate(&rows, &mut children, first, op)?;
+            None
+        }
+    };
+    let mut created = None;
+    if let Some((ids, command)) = batch {
+        let selected: HashSet<_> = ids.iter().copied().collect();
+        if ids.first() != Some(&first)
+            || !rows
                 .iter()
-                .rposition(|id| selected.contains(id))
-                .ok_or_else(invalid)? as i32;
-            sqlx::query(
-                "UPDATE docs_blocks SET position=position+$3 WHERE document_id=$1 AND position>$2",
-            )
-            .bind(document)
-            .bind(last)
-            .bind(ids.len() as i32)
-            .execute(&mut **tx)
-            .await
-            .map_err(db_error)?;
-            sqlx::query(
-                "INSERT INTO docs_blocks(document_id,id,position,body,kind,last_seq)
-                 SELECT document_id,gen_random_uuid(),$3::int+(row_number() OVER (ORDER BY position))::int,body,kind,$4
-                 FROM docs_blocks WHERE document_id=$1 AND id=ANY($2)"
-            ).bind(document).bind(&ids).bind(last).bind(seq)
-             .execute(&mut **tx).await.map_err(db_error)?;
-            return Ok(());
+                .map(|r| r.0)
+                .filter(|id| selected.contains(id))
+                .eq(ids.iter().copied())
+        {
+            return Err(invalid());
         }
-        BatchAction::Delete => {
-            if ids.len() == order.len() {
-                return Err(invalid());
+        let roots = roots(&rows, &selected);
+        match command {
+            BatchAction::Up | BatchAction::Down => {
+                nudge(&mut children, &roots, matches!(command, BatchAction::Down))?
             }
-            sqlx::query("DELETE FROM docs_blocks WHERE document_id=$1 AND id=ANY($2)")
-                .bind(document)
-                .bind(&ids)
-                .execute(&mut **tx)
-                .await
-                .map_err(db_error)?;
-            order.retain(|id| !selected.contains(id));
-        }
-        // 선택한 묶음마다 이웃한 미선택 블록 하나를 넘는다. 아래로 갈 때는 끝에서 시작한다.
-        BatchAction::Up => {
-            if order.first() == ids.first() {
-                return Err(invalid());
+            BatchAction::Delete => {
+                children = remove(&rows, &selected)?;
+                sqlx::query("DELETE FROM docs_blocks WHERE document_id=$1 AND id=ANY($2)")
+                    .bind(document)
+                    .bind(&ids)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(db_error)?;
             }
-            for i in 1..order.len() {
-                if selected.contains(&order[i]) {
-                    order.swap(i, i - 1);
+            BatchAction::Duplicate => {
+                let copies = duplicate(&rows, &mut children, &roots)?;
+                if single {
+                    created = copies.get(&first).copied();
                 }
-            }
-        }
-        BatchAction::Down => {
-            if order.last() == ids.last() {
-                return Err(invalid());
-            }
-            for i in (0..order.len() - 1).rev() {
-                if selected.contains(&order[i]) {
-                    order.swap(i, i + 1);
-                }
+                let (sources, targets): (Vec<_>, Vec<_>) = copies.into_iter().unzip();
+                sqlx::query(
+                    "INSERT INTO docs_blocks(document_id,id,position,body,kind,last_seq)
+                     SELECT b.document_id,c.target,b.position+$4,b.body,b.kind,$5
+                     FROM docs_blocks b JOIN unnest($2::uuid[],$3::uuid[]) c(source,target) ON b.id=c.source
+                     WHERE b.document_id=$1"
+                ).bind(document).bind(sources).bind(targets).bind(rows.len() as i32).bind(seq)
+                 .execute(&mut **tx).await.map_err(db_error)?;
             }
         }
     }
+    let (order, parents): (Vec<_>, Vec<_>) = flatten(children)?.into_iter().unzip();
     sqlx::query(
-        "UPDATE docs_blocks b SET position=pos.n::int-1
-         FROM unnest($2::uuid[]) WITH ORDINALITY pos(id,n)
-         WHERE b.document_id=$1 AND b.id=pos.id AND b.position<>pos.n::int-1",
+        "UPDATE docs_blocks b SET position=pos.n::int-1,parent_id=pos.parent
+         FROM unnest($2::uuid[],$3::uuid[]) WITH ORDINALITY pos(id,parent,n)
+         WHERE b.document_id=$1 AND b.id=pos.id
+           AND (b.position<>pos.n::int-1 OR b.parent_id IS DISTINCT FROM pos.parent)",
     )
     .bind(document)
-    .bind(&order)
+    .bind(order)
+    .bind(parents)
     .execute(&mut **tx)
     .await
     .map_err(db_error)?;
-    Ok(())
+    Ok(created)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reject_unreachable_or_cyclic_blocks() {
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        let c = Uuid::new_v4();
+        assert!(flatten(group(&[(a, None), (b, Some(c))])).is_err());
+        assert!(flatten(group(&[(a, None), (b, Some(c)), (c, Some(b))])).is_err());
+    }
 }

@@ -105,6 +105,14 @@ pub struct Paragraph {
 }
 
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormatRange {
+    pub block_id: Uuid,
+    pub start: i32,
+    pub end: i32,
+}
+
+#[derive(serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
     SetSource {
@@ -121,6 +129,12 @@ pub enum BlockOperation {
         kind: String,
         value: String,
         label: String,
+    },
+    FormatRanges {
+        ranges: Vec<FormatRange>,
+        kind: String,
+        value: Option<String>,
+        remove: bool,
     },
     Format {
         mark: inline::InlineMark,

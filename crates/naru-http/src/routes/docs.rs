@@ -425,6 +425,14 @@ pub async fn rename_document(
 }
 
 #[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FormatRange {
+    block_id: Uuid,
+    start: i32,
+    end: i32,
+}
+
+#[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockCommand {
     SetSource {
@@ -441,6 +449,12 @@ pub enum BlockCommand {
         kind: String,
         value: String,
         label: String,
+    },
+    FormatRanges {
+        ranges: Vec<FormatRange>,
+        kind: String,
+        value: Option<String>,
+        remove: bool,
     },
     Format {
         start: i32,
@@ -552,6 +566,24 @@ pub async fn edit_block(
             kind,
             value,
             label,
+        },
+        BlockCommand::FormatRanges {
+            ranges,
+            kind,
+            value,
+            remove,
+        } => BlockOperation::FormatRanges {
+            ranges: ranges
+                .into_iter()
+                .map(|r| naru_core::application::docs::FormatRange {
+                    block_id: r.block_id,
+                    start: r.start,
+                    end: r.end,
+                })
+                .collect(),
+            kind,
+            value,
+            remove,
         },
         BlockCommand::Format {
             start,

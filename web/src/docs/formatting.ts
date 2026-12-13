@@ -1,3 +1,4 @@
+import { bindRanges, paint, type Span } from './ranges';
 import { linkAddress, type Paragraph } from './paragraph';
 import { button, label } from './selection';
 import type { Operation } from './commands';
@@ -19,7 +20,7 @@ const palette = [
   ['green', '초록'],
   ['amber', '노랑'],
 ];
-type Target = { p: Paragraph; start: number; end: number; text: string };
+type Target = Span[];
 
 export function bindFormatting(
   editor: HTMLElement,
@@ -33,9 +34,11 @@ export function bindFormatting(
   bar.className = 'inline-tools';
   bar.setAttribute('role', 'group');
   bar.setAttribute('aria-label', label('선택 서식', 'Selection formatting'));
+  bar.tabIndex = -1;
   let target: Target | undefined;
   let panel = '';
   function close() {
+    if (target) paint([]);
     bar.remove();
     bar.replaceChildren();
     target = undefined;
@@ -43,36 +46,44 @@ export function bindFormatting(
   }
   function current() {
     const active = document.activeElement;
+    if (target && bar.contains(active) && valid(target)) return target;
     if (!active || !editor.contains(active) || locked()) return;
     const p = ordered().find((row) => row.view.dom === active);
-    if (!p || p.composing || p.row.hidden || !p.view.editable) return;
+    if (!p || p.leaf || p.composing || p.row.hidden || !p.view.editable) return;
     const { from, to, empty } = p.view.state.selection;
-    if (!empty) return { p, start: from - 1, end: to - 1, text: p.text };
+    if (!empty) return [{ p, start: from - 1, end: to - 1, text: p.text }];
   }
   function valid(t: Target) {
     return (
       !locked() &&
-      t.p.row.isConnected &&
-      !t.p.row.hidden &&
-      t.p.view.editable &&
-      !t.p.composing &&
-      t.p.text === t.text
+      t.length > 0 &&
+      t.every(
+        (t) =>
+          !t.p.leaf &&
+          !!t.p.id &&
+          t.p.row.isConnected &&
+          !t.p.row.hidden &&
+          t.p.view.editable &&
+          !t.p.composing &&
+          t.p.text === t.text,
+      )
     );
   }
   function place() {
     if (!target) return;
-    const { p, start, end } = target;
+    const { p, start } = target[0];
+    const tail = target[target.length - 1];
     if (!valid(target)) {
       close();
       return;
     }
     const first = p.view.coordsAtPos(start + 1),
-      last = p.view.coordsAtPos(end + 1);
+      last = tail.p.view.coordsAtPos(tail.end + 1);
     const { offsetWidth: w, offsetHeight: h } = bar;
     const x = first.top === last.top ? (first.left + last.right) / 2 : first.left + 65;
     // 짧은 문단은 본문 아래 여백을 활용해 제목이나 앞줄을 가리지 않는다.
     const block = p.view.dom.getBoundingClientRect();
-    const below = block.bottom + 10;
+    const below = tail.p.view.dom.getBoundingClientRect().bottom + 10;
     const y =
       block.height < 165 && below + h < innerHeight - 10
         ? below
@@ -83,7 +94,10 @@ export function bindFormatting(
     bar.style.top = Math.max(8, Math.min(innerHeight - h - 8, y)) + 'px';
   }
   function active(t: Target, kind: string) {
-    return t.p.marks.find((m) => m.kind === kind && m.start <= t.start && m.end >= t.end);
+    const marks = t.map(({ p, start, end }) =>
+      p.marks.find((m) => m.kind === kind && m.start <= start && m.end >= end),
+    );
+    return marks.every((m) => m && m.value === marks[0]?.value) ? marks[0] : undefined;
   }
   function apply(t: Target, kind: string, value?: string, remove = false) {
     if (!valid(t)) {
@@ -91,8 +105,15 @@ export function bindFormatting(
       return;
     }
     close();
-    t.p.view.focus();
-    issue(t.p, { action: 'format', kind, value, remove, start: t.start, end: t.end });
+    const { p, start, end } = t[0];
+    if (t.length === 1) {
+      p.view.focus();
+      issue(p, { action: 'format', kind, value, remove, start, end });
+    } else {
+      p.focus(start);
+      const ranges = t.map(({ p, start, end }) => ({ blockId: p.id, start, end }));
+      issue(p, { action: 'formatRanges', ranges, kind, value, remove });
+    }
   }
   function add(text: string, name: string, run: () => void) {
     const el = button(text, name);
@@ -107,6 +128,11 @@ export function bindFormatting(
     bar.replaceChildren();
     bar.dataset.panel = kind;
     if (!bar.isConnected) document.body.append(bar);
+    if (t.length > 1 && !kind) {
+      const count = document.createElement('strong');
+      count.textContent = label(`${t.length}문단`, `${t.length} blocks`);
+      bar.append(count);
+    }
     if (kind === 'link') {
       const input = document.createElement('input');
       input.type = 'url';
@@ -139,7 +165,11 @@ export function bindFormatting(
         }
       };
       add(label('적용', 'Apply'), label('링크 적용', 'Apply link'), submit);
-      if (active(t, kind))
+      if (
+        t.some(({ p, start, end }) =>
+          p.marks.some((m) => m.kind === 'link' && m.start < end && m.end > start),
+        )
+      )
         add(label('해제', 'Remove'), label('링크 해제', 'Remove link'), () =>
           apply(t, kind, undefined, true),
         );
@@ -156,6 +186,7 @@ export function bindFormatting(
       );
     } else {
       for (const [key, icon, ko, en] of actions) {
+        if (key === 'mention' && t.length > 1) continue;
         const el = add(icon, label(ko, en), () => run(t, key));
         el.dataset.kind = key;
         el.setAttribute('aria-pressed', String(Boolean(active(t, key))));
@@ -170,7 +201,7 @@ export function bindFormatting(
     }
     if (kind === 'mention') {
       close();
-      mention(t.p);
+      mention(t[0].p);
       return;
     }
     if (['link', 'color', 'highlight'].includes(kind)) {
@@ -188,7 +219,14 @@ export function bindFormatting(
       close();
       return;
     }
-    if (panel && target?.p === t.p && target.start === t.start && target.end === t.end) return;
+    if (
+      panel &&
+      target?.length === 1 &&
+      target[0].p === t[0].p &&
+      target[0].start === t[0].start &&
+      target[0].end === t[0].end
+    )
+      return;
     show(t);
   }
   document.addEventListener(
@@ -203,7 +241,7 @@ export function bindFormatting(
     (e) => {
       if (!bar.contains(e.target as Node)) close();
     },
-    { signal },
+    { capture: true, signal },
   );
   window.addEventListener('resize', place, { signal });
   window.addEventListener('scroll', place, { capture: true, signal });
@@ -212,13 +250,19 @@ export function bindFormatting(
     (e) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape' && target) {
-        const p = target.p;
+        const { p, start } = target[0];
+        const multi = target.length > 1;
         close();
-        p.view.focus();
+        if (multi) p.focus(start);
+        else p.view.focus();
         e.preventDefault();
         return;
       }
-      if (!editor.contains(e.target as Node)) return;
+      if (
+        !editor.contains(e.target as Node) &&
+        !(bar.contains(e.target as Node) && !(e.target instanceof HTMLInputElement))
+      )
+        return;
       const t = current();
       if (!t) return;
       if (e.altKey && e.key === 'F10') {
@@ -253,6 +297,47 @@ export function bindFormatting(
     },
     { signal },
   );
+  function select(t: Target) {
+    if (!valid(t)) return;
+    close();
+    if (t.length === 1) {
+      const { p, start, end } = t[0];
+      p.select(start, end);
+      refresh();
+      return;
+    }
+    window.getSelection()?.removeAllRanges();
+    show(t);
+    bar.focus({ preventScroll: true });
+    paint(t);
+  }
+  const resetDrag = bindRanges(editor, ordered, locked, select, signal);
+  document.addEventListener(
+    'copy',
+    (e) => {
+      if (
+        !target ||
+        target.length < 2 ||
+        !bar.contains(document.activeElement) ||
+        document.activeElement instanceof HTMLInputElement ||
+        !e.clipboardData ||
+        !valid(target)
+      )
+        return;
+      e.preventDefault();
+      e.clipboardData.setData(
+        'text/plain',
+        target.map((s) => s.text.slice(s.start, s.end)).join('\n'),
+      );
+    },
+    { signal },
+  );
   signal.addEventListener('abort', close, { once: true });
-  return { close, refresh };
+  return {
+    close,
+    refresh,
+    resetDrag,
+    blocks: (rows: Paragraph[]) =>
+      select(rows.map((p) => ({ p, text: p.text, start: 0, end: p.text.length }))),
+  };
 }

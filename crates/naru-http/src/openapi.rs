@@ -29,7 +29,8 @@ use crate::routes::docs::{
     __path_live_document, __path_mention_targets, __path_rename_document,
     __path_set_storage_folder, __path_storage_folder, Approval, BatchCommand, Block, BlockCommand,
     Change, CreatedDocument, DocumentTitle, EditBlock, EditRange, EditedBlock, FolderChoice,
-    HistoryTarget, Mark, MentionItem, NewDocument, RenameDocument, SelectFolder, Snapshot,
+    FormatRange, HistoryTarget, Mark, MentionItem, NewDocument, RenameDocument, SelectFolder,
+    Snapshot,
 };
 use crate::routes::drive::{
     __path_abort_upload_session, __path_complete_upload_session, __path_create_folder,
@@ -119,7 +120,7 @@ use crate::routes::trash::{
         list_admin_audit_logs
     ),
     components(schemas(
-        FolderChoice, SelectFolder, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, HistoryTarget, Block, MentionItem, Mark, BlockCommand,BatchCommand,EditBlock,EditedBlock,Change, EditRange, Approval,
+        FolderChoice, SelectFolder, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, HistoryTarget, Block, MentionItem, Mark, BlockCommand,BatchCommand,EditBlock,EditedBlock,Change, EditRange, FormatRange, Approval,
         HealthResponse,
         ErrorBody,
         SessionResponse,

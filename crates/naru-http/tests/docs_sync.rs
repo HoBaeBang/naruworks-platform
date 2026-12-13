@@ -607,3 +607,10 @@ mod source;
 async fn docs_source_blocks_and_export() {
     isolated(source::verify).await;
 }
+
+#[path = "docs/format_ranges.rs"]
+mod format_ranges;
+#[tokio::test]
+async fn docs_format_ranges_are_atomic() {
+    isolated(format_ranges::verify).await;
+}

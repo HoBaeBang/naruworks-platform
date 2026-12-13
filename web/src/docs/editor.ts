@@ -43,6 +43,7 @@ type StructuralEdit = {
   sourceText: string;
   draft?: Paragraph;
   deleting?: Map<Paragraph, string>;
+  formatting?: Map<Paragraph, string>;
   payload?: string;
   receipt?: { seq: number; createdBlockId: string | null };
 };
@@ -83,7 +84,24 @@ export function mountEditor(
   const blockLocked = () => locked() || ordered().some((p) => p.composing);
   const sources = bindSources(issue, blockLocked, abort.signal);
   const tables = bindTables(issue, blockLocked, abort.signal);
-  const tools = controls(editor, ordered, issue, locked, mentions.open, tables.open, sources.open);
+  const formatting = bindFormatting(
+    editor,
+    ordered,
+    issue,
+    blockLocked,
+    abort.signal,
+    mentions.open,
+  );
+  const tools = controls(
+    editor,
+    ordered,
+    issue,
+    locked,
+    mentions.open,
+    tables.open,
+    sources.open,
+    formatting.blocks,
+  );
   const content = contentBlocks(
     ordered,
     issue,
@@ -91,7 +109,6 @@ export function mountEditor(
     tables.open,
     sources.open,
   );
-  const formatting = bindFormatting(editor, ordered, issue, locked, abort.signal, mentions.open);
   let lastControls: HistoryControls | undefined;
   function publishHistory() {
     if (stopped || !canEdit) return;
@@ -213,6 +230,15 @@ export function mountEditor(
     tools.close();
     superseded = false;
     const edit: StructuralEdit = { source, operation, sourceText: source.text };
+    if (operation.action === 'formatRanges') {
+      const selected = new Set(operation.ranges.map((r) => r.blockId));
+      edit.formatting = new Map(
+        ordered()
+          .filter((p) => selected.has(p.id))
+          .map((p) => [p, p.text]),
+      );
+      if (edit.formatting.size !== operation.ranges.length) return;
+    }
     if (operation.action === 'batch' && operation.command === 'delete') {
       const ids = new Set(operation.ids);
       edit.deleting = new Map(
@@ -277,6 +303,8 @@ export function mountEditor(
   }
   function rebuild(snapshot: Snapshot, applied?: StructuralEdit) {
     tools.close();
+    formatting.resetDrag();
+    formatting.close();
     const focus = ordered().find((p) => p.view.hasFocus());
     const deletedIndex =
       applied?.deleting || applied?.operation.action === 'delete'
@@ -472,6 +500,10 @@ export function mountEditor(
             (edit.operation.action === 'convert' &&
               edit.operation.kind === 'divider' &&
               !!edit.source.text) ||
+            (edit.formatting &&
+              [...edit.formatting].some(
+                ([p, text]) => p.text !== text || !p.row.isConnected || p.leaf,
+              )) ||
             (edit.deleting && [...edit.deleting].some(([p, text]) => p.text !== text)) ||
             ((edit.operation.action === 'split' ||
               edit.operation.action === 'format' ||

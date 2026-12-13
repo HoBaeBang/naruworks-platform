@@ -1843,3 +1843,58 @@
   padding: 0 14px;
   color: var(--nw-text-secondary);
 }
+.doc-toc {
+  margin-block: 8px 16px;
+  padding: 10px 12px;
+  border-inline-start: 3px solid var(--nw-accent-primary);
+  background: var(--nw-bg-sidebar);
+  border-radius: 0 8px 8px 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.doc-toc strong {
+  display: block;
+  padding: 4px 8px;
+}
+.doc-toc p {
+  margin: 4px 8px;
+  color: var(--nw-text-secondary);
+}
+.doc-toc button {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 8px;
+  padding-inline-start: calc(8px + (var(--level) - 1) * 14px);
+  min-height: 38px;
+  width: 100%;
+  text-align: start;
+  color: var(--nw-accent-text);
+  overflow-wrap: anywhere;
+  border-radius: 6px;
+}
+.doc-toc button span {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--nw-text-secondary);
+}
+.doc-toc button[data-level='1'] {
+  font-weight: 650;
+}
+.picked .doc-toc,
+.doc-toc button:is(:hover, :focus-visible) {
+  background: var(--nw-bg-selected);
+}
+.doc-toc:focus-visible,
+.doc-toc button:focus-visible,
+.doc-block[data-kind^='heading'] .ProseMirror[tabindex='-1']:focus {
+  outline: 2px solid var(--nw-focus-ring);
+  outline-offset: 2px;
+}
+@media (max-width: 600px) {
+  .doc-toc button {
+    min-height: 44px;
+    padding-inline-start: calc(8px + (var(--level) - 1) * 8px);
+  }
+}

@@ -589,6 +589,15 @@ impl DocsRepository for PgDocsRepository {
                 message: "일반 표는 표 편집에서 변경해 주세요.".into(),
             });
         }
+        if block.get::<&str, _>("kind") == "toc" {
+            if change.base_seq < head.head_seq {
+                return Err(resync());
+            }
+            return Err(DomainError::Unprocessable {
+                code: "TOC_TEXT",
+                message: "목차에는 본문을 입력할 수 없습니다.".into(),
+            });
+        }
         if block.get::<String, _>("kind") == "divider" {
             if change.base_seq < head.head_seq {
                 return Err(resync());

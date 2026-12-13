@@ -1,3 +1,4 @@
+import { tocView, updateToc } from './toc';
 import { bookmarkView } from './bookmarks';
 import { pdfView } from './pdf';
 import { mediaView } from './media';
@@ -60,7 +61,26 @@ export function contentBlocks(
     }
     layout();
   }
+  const outlines = new Set<HTMLElement>();
+  function jump(id: string) {
+    const list = ordered();
+    const p = list.find((row) => row.id === id);
+    if (!p || locked() || list.some((row) => row.composing)) return;
+    reveal(p);
+    if (p.view.editable) p.focus(0);
+    else {
+      p.view.dom.tabIndex = -1;
+      p.view.dom.focus({ preventScroll: true });
+    }
+    p.row.scrollIntoView({ block: 'center' });
+  }
+  function refreshToc() {
+    if (!outlines.size) return;
+    const headings = ordered().filter((p) => /^heading[1-4]$/.test(p.row.dataset.kind ?? ''));
+    for (const nav of outlines) updateToc(nav, headings, jump);
+  }
   function render(editable: boolean) {
+    outlines.clear();
     const list = ordered();
     const toggles = new Set<string>();
     for (const [i, p] of list.entries()) {
@@ -99,6 +119,10 @@ export function contentBlocks(
         const key = JSON.stringify([kind, p.text, p.language, editable]);
         if (old?.classList.contains('doc-source') && rendered.get(p) === key) continue;
         rendered.set(p, key);
+      }
+      if (kind === 'toc' && old?.classList.contains('doc-toc')) {
+        outlines.add(old);
+        continue;
       }
       old?.remove();
       p.view.dom.hidden = p.leaf;
@@ -139,6 +163,9 @@ export function contentBlocks(
           layout();
         };
         marker = toggle;
+      } else if (kind === 'toc') {
+        marker = tocView(editable);
+        outlines.add(marker);
       } else if (kind === 'divider') {
         marker = document.createElement('hr');
         marker.className = 'doc-divider';
@@ -156,9 +183,11 @@ export function contentBlocks(
     }
     for (const id of folded) if (!toggles.has(id)) folded.delete(id);
     layout();
+    refreshToc();
   }
   return {
     render,
+    refreshToc,
     reveal,
     expand: (p: Paragraph) => {
       if (folded.delete(p.id)) layout();

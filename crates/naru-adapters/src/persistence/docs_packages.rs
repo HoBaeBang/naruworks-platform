@@ -129,6 +129,7 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
                 "> "
             }
             "divider" => "---",
+            "toc" => "[TOC]",
             "heading1" => "# ",
             "heading2" => "## ",
             "heading3" => "### ",

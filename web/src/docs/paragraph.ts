@@ -6,6 +6,9 @@ export type SourceKind = 'code' | 'math' | 'mermaid';
 export function isSource(kind?: string): kind is SourceKind {
   return kind === 'code' || kind === 'math' || kind === 'mermaid';
 }
+export function isEmptyBlock(kind?: string) {
+  return kind === 'divider' || kind === 'toc';
+}
 export type LocalEdit = { before: string; apply: () => void };
 export type InlineMark = { kind: string; start: number; end: number; value: string | null };
 export function linkAddress(raw: string) {
@@ -128,7 +131,7 @@ export class Paragraph {
       isSource(this.row.dataset.kind) ||
       this.row.dataset.kind === 'bookmark' ||
       this.row.dataset.kind === 'attachment' ||
-      this.row.dataset.kind === 'divider' ||
+      isEmptyBlock(this.row.dataset.kind) ||
       this.row.dataset.kind === 'table'
     );
   }
@@ -144,7 +147,7 @@ export class Paragraph {
     if (this.leaf) {
       this.row
         .querySelector<HTMLElement>(
-          '.doc-divider,.doc-table,.doc-source,.doc-attachment,.doc-pdf button,.media-play,.doc-bookmark a,.image-tools button',
+          '.doc-toc,.doc-divider,.doc-table,.doc-source,.doc-attachment,.doc-pdf button,.media-play,.doc-bookmark a,.image-tools button',
         )
         ?.focus();
       return;

@@ -114,7 +114,14 @@ pub struct Attachment {
     pub sha256: String,
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+pub struct ImageDescription {
+    pub alt: String,
+    pub caption: String,
+}
+
 pub struct Paragraph {
+    pub image: Option<ImageDescription>,
     pub attachment: Option<Attachment>,
     pub language: Option<String>,
     pub cells: Option<TableCells>,
@@ -139,7 +146,10 @@ pub struct FormatRange {
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
     Replace(inline::Replacement),
+    SetImage(ImageDescription),
     Attach {
+        #[serde(skip)]
+        image: bool,
         #[serde(skip)]
         id: Uuid,
         name: String,
@@ -330,6 +340,11 @@ pub trait DocsRepository: Send + Sync {
         access: DocumentAccess,
         upload: FileUpload,
     ) -> Result<BlockApproval, DomainError>;
+    async fn preview_image(
+        &self,
+        access: DocumentAccess,
+        attachment: Uuid,
+    ) -> Result<Vec<u8>, DomainError>;
     async fn download(
         &self,
         access: DocumentAccess,

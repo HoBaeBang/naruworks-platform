@@ -1,4 +1,4 @@
-use std::io::Cursor;
+use std::io::{BufRead, Cursor, Seek};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
@@ -35,7 +35,8 @@ pub(super) async fn render(
     match source {
         RasterSource::Image => tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            render_image(path)
+            let reader = ImageReader::open(path).map_err(|_| unavailable())?;
+            render_image(reader).map(ScreenPreview::ImageWebp)
         })
         .await
         .map_err(|_| unavailable())?,
@@ -45,11 +46,23 @@ pub(super) async fn render(
     }
 }
 
-fn render_image(path: PathBuf) -> Result<ScreenPreview, DomainError> {
+pub(crate) async fn image_bytes(
+    load: impl Future<Output = Result<Vec<u8>, DomainError>>,
+) -> Result<Vec<u8>, DomainError> {
+    // 변환 순서를 기다리는 요청마다 원본 전체를 메모리에 쌓지 않는다.
+    let permit = RENDER_SLOTS.acquire().await.map_err(|_| unavailable())?;
+    let data = load.await?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        render_image(ImageReader::new(Cursor::new(data)))
+    })
+    .await
+    .map_err(|_| unavailable())?
+}
+
+fn render_image(reader: ImageReader<impl BufRead + Seek>) -> Result<Vec<u8>, DomainError> {
     // 확장자나 업로드 시 지정한 MIME이 아닌 실제 바이트로 디코더를 선택한다.
-    let mut reader = ImageReader::open(path)
-        .and_then(|r| r.with_guessed_format())
-        .map_err(|_| unavailable())?;
+    let mut reader = reader.with_guessed_format().map_err(|_| unavailable())?;
     let mut limits = Limits::default();
     limits.max_image_width = Some(16_384);
     limits.max_image_height = Some(16_384);
@@ -61,7 +74,7 @@ fn render_image(path: PathBuf) -> Result<ScreenPreview, DomainError> {
     thumbnail
         .write_to(&mut output, ImageFormat::WebP)
         .map_err(|_| unavailable())?;
-    Ok(ScreenPreview::ImageWebp(output.into_inner()))
+    Ok(output.into_inner())
 }
 
 async fn render_pdf_page(path: PathBuf, page: i32) -> Result<ScreenPreview, DomainError> {

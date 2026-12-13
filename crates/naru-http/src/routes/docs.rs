@@ -39,7 +39,16 @@ pub struct AttachmentInfo {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct ImageInfo {
+    alt: String,
+    caption: String,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Block {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image: Option<ImageInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     attachment: Option<AttachmentInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -205,6 +214,10 @@ pub async fn get_document(
             .into_iter()
             .map(|b| Block {
                 block_id: b.id,
+                image: b.image.map(|i| ImageInfo {
+                    alt: i.alt,
+                    caption: i.caption,
+                }),
                 attachment: b.attachment.map(|a| AttachmentInfo {
                     id: a.id,
                     name: a.name,
@@ -468,6 +481,10 @@ pub enum BlockCommand {
         language: Option<String>,
         text: String,
     },
+    SetImage {
+        alt: String,
+        caption: String,
+    },
     SetTable {
         cells: Vec<Vec<String>>,
     },
@@ -596,6 +613,12 @@ pub async fn edit_block(
             language,
             text,
         },
+        BlockCommand::SetImage { alt, caption } => {
+            BlockOperation::SetImage(naru_core::application::docs::ImageDescription {
+                alt,
+                caption,
+            })
+        }
         BlockCommand::SetTable { cells } => BlockOperation::SetTable { cells },
         BlockCommand::Batch { ids, command } => BlockOperation::Batch {
             ids,
@@ -794,6 +817,29 @@ pub async fn download_attachment(
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             (header::CONTENT_TYPE, "application/octet-stream"),
             (header::CONTENT_DISPOSITION, disposition.as_str()),
+        ],
+        data,
+    )
+        .into_response())
+}
+
+#[utoipa::path(get,path="/api/v1/docs/documents/{id}/attachments/{attachment}/preview",tag="docs",
+ params(("id"=Uuid,Path,description="문서 ID"),("attachment"=Uuid,Path,description="첨부 ID")),
+ responses((status=200,content_type="image/webp",description="이미지 미리보기"),(status=404,description="열 수 없는 문서 또는 이미지"),(status=422,description="이미지 변환 실패")))]
+pub async fn preview_image(
+    State(state): State<AppState>,
+    session: AuthenticatedSession,
+    Path((id, attachment)): Path<(Uuid, Uuid)>,
+) -> Result<Response, ApiError> {
+    let data = repository(state, &session.request_id)?
+        .preview_image(access(id, &session.context), attachment)
+        .await
+        .map_err(|err| ApiError::from_domain(err, session.request_id))?;
+    Ok((
+        [
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CONTENT_TYPE, "image/webp"),
         ],
         data,
     )

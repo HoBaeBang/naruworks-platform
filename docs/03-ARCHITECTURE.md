@@ -269,8 +269,15 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 1. [첨부 입력](../web/src/docs/attachments.ts)은 문서 안의 파일 드롭과 블록 메뉴의 파일 선택을 처리한다. [편집기](../web/src/docs/editor.ts)가 직전 입력을 승인받은 뒤 `POST /api/v1/docs/documents/{id}/attachments`에 쿼리 `blockId`·`baseSeq`·`changeId`와 `multipart/form-data`의 `file` 한 개를 보낸다. 다시 보낼 때는 같은 변경 ID를 유지한다. 전송 취소 시 서버가 이미 승인했을 수 있어 현재 상태를 다시 읽는다.
 2. [저장소](../crates/naru-adapters/src/persistence/docs_attachments.rs)는 문서 편집 권한과 기준 순번, 파일명, 크기를 확인한다. ZIP 생성에 필요한 메모리를 고려해 나루닥스 첨부는 1바이트부터 10 MiB까지, 문서 내 고유 원본은 총 32 MiB까지 허용한다. 드라이브 일반 업로드 한도는 그대로다. 원본은 드라이브와 같은 객체 저장소의 문서별 경로에 저장한다. 공개 드라이브 항목은 추가하지 않는다.
 3. SHA-256과 저장한 바이트를 대조한 뒤 다시 문서 잠금을 잡고 권한과 순번을 확인한다. [첨부 테이블](../crates/naru-adapters/migrations/20261213000013_docs_attachments.sql)의 메타데이터와 `docs_blocks.attachment_id`, 승인 기록, 실행 취소 이력을 함께 저장하고 `seq`와 `createdBlockId`를 반환한다. 블록 복제 시 첨부 ID를 공유한다. 이력과 현재 블록에서 모두 사라진 원본과 확정되지 않은 임시 객체는 워커가 정리한다.
-4. `GET /api/v1/docs/documents/{id}/attachments/{attachment}`는 문서 접근 권한과 현재 블록 참조를 확인한다. 원본 다운로드가 금지된 열람자는 받을 수 없다. 크기와 SHA-256을 대조하고 `application/octet-stream`, `attachment`, `nosniff`, `no-store`로 전달한다. 문서 조회 응답에는 이름·크기·MIME·ID·해시만 포함한다.
+4. `GET /api/v1/docs/documents/{id}/attachments/{attachment}`는 문서 접근 권한과 현재 블록 참조를 확인한다. 원본 다운로드가 금지된 열람자는 받을 수 없다. 크기와 SHA-256을 대조하고 `application/octet-stream`, `attachment`, `nosniff`, `no-store`로 전달한다. 문서 조회 응답의 `attachment`에는 이름·크기·MIME·ID·해시를 포함한다.
 5. [패키지 처리기](../crates/naru-adapters/src/persistence/docs_packages.rs)는 `document.json`에 블록별 첨부 ID와 고유 파일 목록을 기록한다. 원본은 ZIP에 한 번씩 포함하고 `manifest.json`의 크기와 SHA-256으로 대조할 수 있게 한다. 원본이 없거나 다르면 새 리비전을 공개하지 않는다. 보존 중인 ZIP은 원본이 정리돼도 독립적으로 읽을 수 있다.
+
+**4.3 이미지 미리보기와 설명**
+
+1. [첨부 저장소](../crates/naru-adapters/src/persistence/docs_attachments.rs)는 새 첨부의 파일 헤더에서 PNG·JPEG·GIF·WebP·BMP를 식별한다. 기존 `attachment` 블록에 [`docs_blocks.image`](../crates/naru-adapters/migrations/20261213000014_docs_images.sql)를 추가하고 이미지에는 `alt`와 `caption`을 빈 문자열로 초기화한다. 기존 첨부와 미지원 형식은 `NULL`로 두고 파일 카드로 표시한다.
+2. [이미지 블록](../web/src/docs/images.ts)은 `GET /api/v1/docs/documents/{id}/attachments/{attachment}/preview`를 요청한다. 서버는 원본과 같은 세션·문서 권한, 현재 이미지 블록 참조, 원본 크기와 SHA-256을 확인한다. [드라이브와 공유하는 변환기](../crates/naru-adapters/src/storage/preview.rs)는 긴 변을 최대 1,280px로 줄이고 정적 WebP를 반환한다. 응답은 `private, no-store`와 `nosniff`를 사용한다. 접근이 불가능하면 404, 디코딩 실패 시 422를 반환한다. 미리보기 실패 시 원본을 자동으로 요청하지 않는다.
+3. 편집자는 `POST /api/v1/docs/documents/{id}/blocks`에 `blockId`·`changeId`·`baseSeq`와 `operation={ "action": "setImage", "alt": "종이배", "caption": "첫 시안" }`을 보낸다. [블록 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 대체 텍스트 500자, 캡션 1,000자까지 허용하고 제어 문자는 거부한다. 기존 승인 순번·재전송·실행 취소 규칙을 적용한다. 설명만 바꿔도 다른 탭에 반영하며 원본을 다시 전송하지 않는다.
+4. 블록을 복제하면 설명은 독립적으로 편집하며 첨부 ID는 공유한다. ZIP은 `document.json`의 블록별 설명과 고유 원본을 보존한다. `document.md`에는 대체 텍스트를 담은 이미지 링크와 캡션, `blocks.csv`에는 설명 JSON을 기록한다.
 
 **4.3 날짜와 페이지 멘션**
 

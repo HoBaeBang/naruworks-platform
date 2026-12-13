@@ -44,6 +44,14 @@ impl PgDocsRepository {
             change_id: upload.change_id,
             base_seq: upload.base_seq,
             operation: BlockOperation::Attach {
+                image: matches!(
+                    image::guess_format(&upload.data),
+                    Ok(image::ImageFormat::Png
+                        | image::ImageFormat::Jpeg
+                        | image::ImageFormat::Gif
+                        | image::ImageFormat::WebP
+                        | image::ImageFormat::Bmp)
+                ),
                 id,
                 name,
                 mime: upload.mime,
@@ -92,6 +100,7 @@ impl PgDocsRepository {
         &self,
         access: DocumentAccess,
         id: Uuid,
+        preview: bool,
     ) -> Result<(String, Vec<u8>), DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         self.authorize(&mut tx, access, false).await?;
@@ -99,10 +108,11 @@ impl PgDocsRepository {
         let row = sqlx::query(
             "SELECT a.name,a.size_bytes,a.sha256,a.object_key FROM docs_attachments a
           WHERE a.document_id=$1 AND a.id=$2 AND EXISTS(
-            SELECT 1 FROM docs_blocks WHERE document_id=$1 AND attachment_id=$2)",
+            SELECT 1 FROM docs_blocks WHERE document_id=$1 AND attachment_id=$2 AND (NOT $3 OR image IS NOT NULL))",
         )
         .bind(access.document_id)
         .bind(id)
+        .bind(preview)
         .fetch_optional(&mut *tx)
         .await
         .map_err(db_error)?

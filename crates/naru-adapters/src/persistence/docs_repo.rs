@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use naru_core::application::docs::inline::{self, InlineMark};
-use naru_core::application::docs::{Attachment, FileUpload, MAX_ATTACHMENT_BYTES};
+use naru_core::application::docs::{
+    Attachment, FileUpload, ImageDescription, MAX_ATTACHMENT_BYTES,
+};
 use naru_core::application::docs::{
     DocsRepository, DocumentAccess, DocumentHead, DocumentSnapshot, Paragraph, ParagraphChange,
     TextRange, resync,
@@ -275,12 +277,23 @@ impl DocsRepository for PgDocsRepository {
     ) -> Result<BlockApproval, DomainError> {
         self.upload_attachment(access, upload).await
     }
+    async fn preview_image(
+        &self,
+        access: DocumentAccess,
+        attachment: Uuid,
+    ) -> Result<Vec<u8>, DomainError> {
+        crate::storage::preview::image_bytes(async {
+            let (_, bytes) = self.download_attachment(access, attachment, true).await?;
+            Ok(bytes)
+        })
+        .await
+    }
     async fn download(
         &self,
         access: DocumentAccess,
         attachment: Uuid,
     ) -> Result<(String, Vec<u8>), DomainError> {
-        self.download_attachment(access, attachment).await
+        self.download_attachment(access, attachment, false).await
     }
     async fn storage(&self, session: &SessionRecord) -> Result<Option<StorageFolder>, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
@@ -430,7 +443,7 @@ impl DocsRepository for PgDocsRepository {
         .map_err(db_error)?;
         let full_snapshot = after.is_none_or(|seq| seq < structure_seq);
         let blocks = sqlx::query(
-            "SELECT b.id, parent_id, kind, language, checked, marks, cells, body, last_seq,
+            "SELECT b.id, parent_id, kind, language, checked, marks, cells, body, last_seq, b.image,
               CASE WHEN a.id IS NOT NULL THEN jsonb_build_object('id',a.id,'name',a.name,'size',a.size_bytes,'mime',a.mime,'sha256',a.sha256) END AS attachment
             FROM docs_blocks b LEFT JOIN docs_attachments a ON a.document_id=b.document_id AND a.id=b.attachment_id
             WHERE b.document_id = $1 AND last_seq > $2 ORDER BY position",
@@ -442,6 +455,7 @@ impl DocsRepository for PgDocsRepository {
         .map_err(db_error)?
         .into_iter()
         .map(|r| Paragraph {
+            image:r.get::<Option<Json<ImageDescription>>,_>("image").map(|j|j.0),
             attachment:r.get::<Option<Json<Attachment>>,_>("attachment").map(|j|j.0),
             marks:r.get::<Json<Vec<InlineMark>>,_>("marks").0, parent_id:r.get("parent_id"),
             kind:r.get("kind"),language:r.get("language"),checked:r.get("checked"),cells:r.get::<Option<Json<TableCells>>,_>("cells").map(|j|j.0),

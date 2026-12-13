@@ -1,3 +1,4 @@
+import { imageView } from './images';
 import { attachmentView } from './attachments';
 import { tableView } from './table';
 import { sourceView, type OpenSource } from './source';
@@ -12,6 +13,7 @@ export function contentBlocks(
   locked: () => boolean,
   openTable: (p: Paragraph, row?: number, col?: number) => void,
   openSource: OpenSource,
+  openImage: (p: Paragraph) => void,
   path: string,
   signal: AbortSignal,
 ) {
@@ -60,6 +62,15 @@ export function contentBlocks(
       const kind = p.row.dataset.kind;
       const old = p.row.querySelector<HTMLElement>('.doc-marker');
       const focused = old && document.activeElement === old;
+      if (kind === 'attachment' && p.image && p.attachment) {
+        const key = JSON.stringify([p.attachment.id, editable]);
+        if (old?.classList.contains('doc-image') && rendered.get(p) === key) {
+          old.querySelector('img')!.alt = p.image.alt;
+          old.querySelector('figcaption')!.textContent = p.image.caption;
+          continue;
+        }
+        rendered.set(p, key);
+      }
       if (isSource(kind)) {
         const key = JSON.stringify([kind, p.text, p.language, editable]);
         if (old?.classList.contains('doc-source') && rendered.get(p) === key) continue;
@@ -69,9 +80,10 @@ export function contentBlocks(
       p.view.dom.hidden = p.leaf;
       let marker: HTMLElement;
       if (isSource(kind)) marker = sourceView(p, kind, editable, openSource);
-      else if (kind === 'attachment' && p.attachment)
-        marker = attachmentView(p.attachment, path, signal);
-      else if (kind === 'table' && p.cells) marker = tableView(p, editable, openTable);
+      else if (kind === 'attachment' && p.attachment) {
+        const download = attachmentView(p.attachment, path, signal, Boolean(p.image));
+        marker = p.image ? imageView(p, path, download, editable, openImage) : download;
+      } else if (kind === 'table' && p.cells) marker = tableView(p, editable, openTable);
       else if (kind === 'checklist') {
         const check = button('', label(`블록 ${i + 1} 완료`, `Complete block ${i + 1}`));
         check.className = 'doc-check';

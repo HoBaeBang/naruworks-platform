@@ -18,6 +18,7 @@ export type Operation =
   | Markdown
   | Paste
   | import('./attachments').Attach
+  | ({ action: 'setImage' } & import('./images').ImageDescription)
   | {
       action: 'formatRanges';
       ranges: { blockId: string; start: number; end: number }[];

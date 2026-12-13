@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import {
   Download,
   Users,
+  Link2,
   Trash2,
   ChevronLeft,
   ChevronRight,
@@ -22,7 +23,7 @@ import { Feedback, Modal } from '../Common';
 import { type Item, type Scope, kind, size, useDriveError } from './model';
 import type { Task } from './FolderDialog';
 
-type View = {
+export type View = {
   renderMode: 'text_preview' | 'image_preview' | 'pdf_preview' | 'metadata_only';
   previewText: string | null;
   previewDataUrl: string | null;
@@ -70,10 +71,6 @@ export function Preview({
   useDriveError(query.error, scope.expire);
   const view = query.isError ? undefined : query.data;
   const pdf = view?.renderMode === 'pdf_preview';
-  const src = view?.previewDataUrl;
-  const converted =
-    (pdf && src?.startsWith('data:image/png;base64,')) ||
-    (view?.renderMode === 'image_preview' && src?.startsWith('data:image/webp;base64,'));
   const status = query.error instanceof ApiError ? query.error.status : 0;
   return (
     <>
@@ -93,19 +90,9 @@ export function Preview({
             retry={() => void query.refetch()}
           />
         </>
-      ) : view?.renderMode === 'text_preview' ? (
-        <>
-          <pre>{view.previewText}</pre>
-          {view.truncated && <small>{t('files.truncated')}</small>}
-        </>
-      ) : converted && src ? (
-        <img alt={item.name} src={src} />
-      ) : (
-        <>
-          <Icon item={item} width={48} />
-          <small>{t('files.unsupported')}</small>
-        </>
-      )}
+      ) : view ? (
+        <PreviewBody view={view} name={item.name} mimeType={item.mimeType} />
+      ) : null}
       {(pdf || page > 1) && (
         <div className="page-controls">
           <button
@@ -155,6 +142,7 @@ export function Details({
   edit,
   remove,
   share,
+  publicLink,
   editText,
 }: {
   scope: Scope;
@@ -163,6 +151,7 @@ export function Details({
   edit: (task: Task) => void;
   remove: () => void;
   share: () => void;
+  publicLink: () => void;
   editText?: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -206,6 +195,10 @@ export function Details({
             <Users size={15} />
             {t('share.title')}
           </button>
+          <button className="drive-btn" onClick={publicLink}>
+            <Link2 size={15} />
+            {t('public.title')}
+          </button>
           {editText && (
             <button className="drive-btn" onClick={editText}>
               <Pencil size={15} />
@@ -231,5 +224,41 @@ export function Details({
       </button>
       {content}
     </aside>
+  );
+}
+
+export function PreviewBody({
+  view,
+  name,
+  mimeType,
+}: {
+  view: View;
+  name: string;
+  mimeType: string | null;
+}) {
+  const { t } = useTranslation();
+  const item = { kind: 'file' as const, name, mimeType };
+  const pdf = view.renderMode === 'pdf_preview';
+  const src = view.previewDataUrl;
+  const converted =
+    (pdf && src?.startsWith('data:image/png;base64,')) ||
+    (view.renderMode === 'image_preview' && src?.startsWith('data:image/webp;base64,'));
+  return (
+    <>
+      {' '}
+      {view.renderMode === 'text_preview' ? (
+        <>
+          <pre>{view.previewText}</pre>
+          {view.truncated && <small>{t('files.truncated')}</small>}
+        </>
+      ) : converted && src ? (
+        <img alt={item.name} src={src} />
+      ) : (
+        <>
+          <Icon item={item} width={48} />
+          <small>{t('files.unsupported')}</small>
+        </>
+      )}
+    </>
   );
 }

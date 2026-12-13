@@ -11,6 +11,7 @@ import { ConfirmTrash, Trash } from './Trash';
 import { UploadDialog } from './UploadDialog';
 import { Shared, TextEditor, supportsEdit } from './Shared';
 import { ShareDialog } from './ShareDialog';
+import { LinkDialog } from './LinkDialog';
 import './drive.css';
 import './sharing.css';
 
@@ -58,7 +59,7 @@ export function Drive({ services, ...scope }: Scope & { services: ReactNode }) {
 function Items({ scope }: { scope: Scope }) {
   const [params] = useSearchParams();
   const { t, i18n } = useTranslation();
-  const [panel, setPanel] = useState<'share' | 'text' | null>(null);
+  const [panel, setPanel] = useState<'share' | 'text' | 'link' | null>(null);
   const [uploading, showUpload] = useState(false);
   const [removing, showRemove] = useState(false);
   const parent = params.get('folder') || null;
@@ -213,6 +214,7 @@ function Items({ scope }: { scope: Scope }) {
                   close={() => select(null)}
                   edit={setTask}
                   share={() => setPanel('share')}
+                  publicLink={() => setPanel('link')}
                   editText={supportsEdit(selected) ? () => setPanel('text') : undefined}
                   remove={() => showRemove(true)}
                 />
@@ -223,6 +225,9 @@ function Items({ scope }: { scope: Scope }) {
       </div>
       {selected && panel === 'share' && (
         <ShareDialog item={selected} scope={scope} close={() => setPanel(null)} />
+      )}
+      {selected && panel === 'link' && (
+        <LinkDialog item={selected} scope={scope} close={() => setPanel(null)} />
       )}
       {selected && panel === 'text' && (
         <TextEditor item={selected} scope={scope} close={() => setPanel(null)} />

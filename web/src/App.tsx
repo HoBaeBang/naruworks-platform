@@ -5,6 +5,7 @@ import { Moon, Sun } from 'lucide-react';
 import { ApiError, googleStart, type Language, type Theme } from './api';
 import { deviceLanguage } from './i18n';
 import { Brand, DocumentContent, Feedback, Footer, LanguageSwitch } from './Common';
+import { PublicViewer } from './PublicViewer';
 import { Home } from './Home';
 import { useSession } from './useSession';
 
@@ -48,6 +49,12 @@ function Login({ expired }: { expired: boolean }) {
 }
 
 export function App() {
+  const { pathname, hash } = useLocation();
+  if (pathname === '/share') return <PublicViewer key={hash} linkKey={hash.slice(1)} />;
+  return <AccountApp />;
+}
+
+function AccountApp() {
   const { i18n, t } = useTranslation();
   const { pathname, search } = useLocation();
   const { query, session, notice, dismiss, change, isPending, expire } = useSession();

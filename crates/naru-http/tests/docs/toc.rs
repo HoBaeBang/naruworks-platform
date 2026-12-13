@@ -86,11 +86,11 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     let snapshot = guest.request(&app, &path, None).await.1;
     let blocks = snapshot["blocks"].as_array().unwrap();
     assert_eq!(blocks.len(), 4);
-    for pair in blocks.chunks_exact(2) {
-        assert_eq!(pair[0]["kind"], "toc");
-        assert_eq!(pair[0]["text"], "");
-        assert_eq!(pair[0]["marks"], json!([]));
-        assert_eq!(pair[1]["text"], "일정");
+    for [toc, heading] in blocks.as_chunks::<2>().0 {
+        assert_eq!(toc["kind"], "toc");
+        assert_eq!(toc["text"], "");
+        assert_eq!(toc["marks"], json!([]));
+        assert_eq!(heading["text"], "일정");
     }
     assert_ne!(blocks[0]["blockId"], blocks[2]["blockId"]);
     assert_ne!(blocks[1]["blockId"], blocks[3]["blockId"]);

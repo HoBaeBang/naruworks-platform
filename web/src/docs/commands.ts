@@ -3,6 +3,13 @@ import { isSource, type SourceKind, type Paragraph } from './paragraph';
 import { blockSelection, button, label, type Batch } from './selection';
 export type Operation =
   | Batch
+  | {
+      action: 'formatRanges';
+      ranges: { blockId: string; start: number; end: number }[];
+      kind: string;
+      value?: string;
+      remove: boolean;
+    }
   | { action: 'setSource'; kind: SourceKind; text: string; language?: string }
   | { action: 'setTable'; cells: string[][] }
   | {
@@ -37,9 +44,10 @@ export function controls(
   mention: (p: Paragraph) => void,
   table: (p: Paragraph) => void,
   source: OpenSource,
+  format: (rows: Paragraph[]) => void,
 ) {
   const visible = () => ordered().filter((p) => !p.row.hidden);
-  const selection = blockSelection(editor, visible, issue, locked);
+  const selection = blockSelection(editor, visible, issue, locked, format);
   let menu: HTMLDivElement | undefined;
   let dragging: Paragraph | undefined;
   function close() {

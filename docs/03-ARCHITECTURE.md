@@ -225,7 +225,9 @@ naruworks-platform/
 2. `POST /api/v1/docs/documents/{id}/blocks`의 `operation`에 `action=format`, `start`, `end`, `kind`, `remove`를 보낸다. 글자색·배경색과 링크를 지정할 때는 `value`를 추가한다. 한 문단 안의 UTF-16 위치를 사용하며 끝 위치는 제외한다. 권한·순번·재전송·실행 취소 규칙은 기존 블록 명령과 같다.
 3. [범위 처리](../crates/naru-core/src/application/docs_inline.rs)는 `bold`, `italic`, `underline`, `strike`, `code`, `color`, `highlight`, `link`를 지원한다. 색상은 `blue`, `red`, `green`, `amber`로 한정한다. 링크는 사용자 정보가 없는 HTTP·HTTPS 절대 주소만 허용하고 정규화 전후 각각 2,048바이트 이내로 제한한다. 같은 속성의 인접 범위를 합치고 문단당 최대 512개를 허용한다.
 4. 부분 편집은 실제 승인 위치에 따라 범위를 보정한다. 양쪽 경계에 덧붙인 글자는 서식을 물려받지 않는다. 문단 분할은 양쪽에 걸친 범위를 잘라 보존하며 본문 전체를 평문으로 교체하는 API는 서식을 비운다. 같은 문단의 서식 변경과 충돌하는 오래된 요청은 자동 병합하지 않는다.
-5. 복원 ZIP의 `document.json`에 서식과 링크를 기록한다. Markdown과 CSV는 기존 평문 표현을 유지한다. 여러 블록에 걸친 선택 서식과 외부 서식 붙여넣기는 후속 범위다.
+5. 복원 ZIP의 `document.json`에 서식과 링크를 기록한다. Markdown과 CSV는 기존 평문 표현을 유지한다. 외부 서식 붙여넣기는 후속 범위다.
+6. [여러 문단 선택](../web/src/docs/ranges.ts)은 문단별 UTF-16 구간으로 나눈다. 둘 이상이면 같은 블록 API에 `action=formatRanges`와 공통 `kind`·`remove`·선택적 `value`를 보낸다. `ranges`에는 각 문단의 `blockId`·`start`·`end`를 문서 순서대로 한 번씩 넣는다. 최상위 `blockId`는 첫 구간과 같아야 한다.
+7. [블록 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 문서 잠금 안에서 대상 ID와 순서, 각 구간과 서식을 검증한 뒤 한 번의 갱신으로 `marks`를 기록한다. 다른 문서의 블록, 중복, 순서 불일치, 표·구분선·원문 블록 또는 잘못된 경계가 포함되면 전체를 거절한다. 성공하면 하나의 순번과 이력을 기록하며 기존 조회·동기화·실행 취소 경로를 사용한다.
 
 **4.3 날짜와 페이지 멘션**
 

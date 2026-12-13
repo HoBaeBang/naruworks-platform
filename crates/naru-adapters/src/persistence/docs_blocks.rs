@@ -97,7 +97,15 @@ impl PgDocsRepository {
                     });
                 }
             }
+            let formatted;
             let copy_text = match &change.operation {
+                BlockOperation::FormatRanges { ranges, .. } => {
+                    if ranges.len() < 2 || ranges[0].block_id != change.block_id {
+                        return Err(invalid());
+                    }
+                    formatted = ranges.iter().map(|r| r.block_id).collect::<Vec<_>>();
+                    &formatted[..]
+                }
                 BlockOperation::SetSource { .. }
                 | BlockOperation::SetTable { .. }
                 | BlockOperation::Mention { .. }
@@ -227,6 +235,55 @@ async fn apply_command(
             )?;
             sqlx::query("UPDATE docs_blocks SET body=$3,marks=$4,last_seq=$5 WHERE document_id=$1 AND id=$2")
                 .bind(id).bind(block_id).bind(&body).bind(Json(next)).bind(seq).execute(&mut **tx).await.map_err(db_error)?;
+        }
+        BlockOperation::FormatRanges {
+            ranges,
+            kind,
+            value,
+            remove,
+        } => {
+            // 같은 문서의 서로 다른 블록을 문서 순서대로 한 번씩만 허용한다.
+            let ids: Vec<_> = ranges.iter().map(|r| r.block_id).collect();
+            let rows=sqlx::query("SELECT id,kind,body,marks FROM docs_blocks WHERE document_id=$1 AND id=ANY($2) ORDER BY position")
+                .bind(id).bind(&ids).fetch_all(&mut **tx).await.map_err(db_error)?;
+            if rows.len() != ranges.len() || matches!(kind.as_str(), "date" | "page") {
+                return Err(invalid());
+            }
+            let mut updates = Vec::with_capacity(ranges.len());
+            for (row, range) in rows.into_iter().zip(ranges) {
+                let block_kind: &str = row.get("kind");
+                if row.get::<Uuid, _>("id") != range.block_id
+                    || is_source(block_kind)
+                    || matches!(block_kind, "divider" | "table")
+                {
+                    return Err(invalid());
+                }
+                let mark = InlineMark {
+                    start: range.start,
+                    end: range.end,
+                    kind: kind.clone(),
+                    value: value.clone(),
+                };
+                let next = inline::format(
+                    row.get("body"),
+                    row.get::<Json<Vec<InlineMark>>, _>("marks").0,
+                    mark,
+                    remove,
+                )?;
+                updates.push(serde_json::json!({"id":range.block_id,"marks":next}));
+            }
+            // 모든 UTF-16 경계와 서식을 확인한 뒤 하나의 승인 순번으로 반영한다.
+            sqlx::query(
+                "UPDATE docs_blocks b SET marks=u.marks,last_seq=$3
+              FROM jsonb_to_recordset($2::jsonb) AS u(id uuid,marks jsonb)
+              WHERE b.document_id=$1 AND b.id=u.id",
+            )
+            .bind(id)
+            .bind(Json(updates))
+            .bind(seq)
+            .execute(&mut **tx)
+            .await
+            .map_err(db_error)?;
         }
         BlockOperation::Format { mark, remove } => {
             let next = inline::format(&body, marks, mark, remove)?;

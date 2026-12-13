@@ -44,6 +44,7 @@ export function blockSelection(
   ordered: () => Paragraph[],
   issue: (p: Paragraph, op: Batch) => void,
   locked: () => boolean,
+  format: (rows: Paragraph[]) => void,
 ) {
   const selected = new Set<Paragraph>();
   const bar = document.createElement('div');
@@ -164,6 +165,19 @@ export function blockSelection(
     const limits = moveLimits(list, selected);
     action('up', '↑', label('선택 블록 위로 이동', 'Move selection up'), limits.up);
     action('down', '↓', label('선택 블록 아래로 이동', 'Move selection down'), limits.down);
+    const paragraphs = chosen.filter((p) => !p.leaf && p.text);
+    if (paragraphs.length) {
+      const style = button(
+        label('서식', 'Style'),
+        label('선택 문단 서식', 'Format selected paragraphs'),
+      );
+      style.onclick = () => {
+        if (locked() || ordered().some((p) => p.composing)) return;
+        reset();
+        format(paragraphs);
+      };
+      bar.append(style);
+    }
     action('duplicate', label('복제', 'Copy'), label('선택 블록 복제', 'Duplicate selection'));
     action(
       'delete',

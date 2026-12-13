@@ -1294,3 +1294,25 @@
     padding: 12px;
   }
 }
+
+::highlight(docs-selection) {
+  background-color: color-mix(in srgb, var(--nw-accent-primary) 23%, transparent);
+}
+.inline-tools strong {
+  flex: none;
+  padding: 0 9px;
+  margin-right: 3px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--nw-accent-text);
+  border-right: 1px solid var(--nw-border-subtle);
+}
+.inline-tools:focus {
+  outline: none;
+}
+@media (max-width: 420px) {
+  .inline-tools strong {
+    font-size: 12px;
+    padding: 0 5px;
+  }
+}

@@ -138,9 +138,14 @@ export class Paragraph {
       this.row.querySelector<HTMLElement>('.doc-divider,.doc-table,.doc-source')?.focus();
       return;
     }
+    this.select(offset, offset);
+  }
+  select(start: number, end: number) {
     const view = this.view;
     view.dispatch(
-      view.state.tr.setSelection(TextSelection.create(view.state.doc, offset + 1)).scrollIntoView(),
+      view.state.tr
+        .setSelection(TextSelection.create(view.state.doc, start + 1, end + 1))
+        .scrollIntoView(),
     );
     view.focus();
   }

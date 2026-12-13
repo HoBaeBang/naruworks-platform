@@ -1,5 +1,6 @@
 import { bookmarkView } from './bookmarks';
 import { pdfView } from './pdf';
+import { mediaView } from './media';
 import { imageView } from './images';
 import { attachmentView } from './attachments';
 import { tableView } from './table';
@@ -15,7 +16,7 @@ export function contentBlocks(
   locked: () => boolean,
   openTable: (p: Paragraph, row?: number, col?: number) => void,
   openSource: OpenSource,
-  openImage: (p: Paragraph) => void,
+  openDescription: (p: Paragraph) => void,
   openBookmark: (p: Paragraph) => void,
   path: string,
   signal: AbortSignal,
@@ -30,6 +31,7 @@ export function contentBlocks(
       const kind = p.row.dataset.kind;
       if (p.depth <= hiddenBelow) hiddenBelow = Infinity;
       p.row.hidden = p.depth > hiddenBelow;
+      if (p.row.hidden && p.media) p.row.querySelector<HTMLMediaElement>('video,audio')?.pause();
       if (kind === 'toggle') {
         const closed = folded.has(p.id);
         if (closed && !p.row.hidden) hiddenBelow = p.depth;
@@ -69,6 +71,14 @@ export function contentBlocks(
         if (old?.classList.contains('doc-pdf') && rendered.get(p) === p.attachment.id) continue;
         rendered.set(p, p.attachment.id);
       }
+      if (kind === 'attachment' && p.media && p.attachment) {
+        const key = JSON.stringify([p.attachment.id, p.media.mime, editable]);
+        if (old?.classList.contains('doc-media') && rendered.get(p) === key) {
+          old.querySelector('figcaption')!.textContent = p.media.description;
+          continue;
+        }
+        rendered.set(p, key);
+      }
       p.preview?.abort();
       p.preview = undefined;
       if (kind === 'attachment' && p.image && p.attachment) {
@@ -97,12 +107,15 @@ export function contentBlocks(
       else if (kind === 'bookmark') marker = bookmarkView(p, editable, openBookmark);
       else if (kind === 'attachment' && p.attachment) {
         const file = p.attachment;
-        if (file.pdf) {
+        if (file.pdf || p.media) {
           p.preview = new AbortController();
-          marker = pdfView(file, path, AbortSignal.any([signal, p.preview.signal]));
+          const lifetime = AbortSignal.any([signal, p.preview.signal]);
+          marker = p.media
+            ? mediaView(p, path, lifetime, editable, openDescription)
+            : pdfView(file, path, lifetime);
         } else {
           const download = attachmentView(file, path, signal, Boolean(p.image));
-          marker = p.image ? imageView(p, path, download, editable, openImage) : download;
+          marker = p.image ? imageView(p, path, download, editable, openDescription) : download;
         }
       } else if (kind === 'table' && p.cells) marker = tableView(p, editable, openTable);
       else if (kind === 'checklist') {

@@ -63,7 +63,7 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium --only-shell
       - name: 나루닥스 두 브라우저와 실제 서버 연동 검사
-        run: cargo test -p naru-http --test docs_sync browser_live -- --ignored --nocapture
+        run: cargo test -p naru-http --test docs_sync browser_live -- --ignored --nocapture --test-threads=1
 
   frontend-quality:
     name: Frontend Quality

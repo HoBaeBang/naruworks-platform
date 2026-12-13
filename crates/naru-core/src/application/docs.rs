@@ -138,6 +138,7 @@ pub struct FormatRange {
 #[derive(serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
+    Replace(inline::Replacement),
     Attach {
         #[serde(skip)]
         id: Uuid,

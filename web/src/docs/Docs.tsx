@@ -18,7 +18,8 @@ import { Feedback } from '../Common';
 import { type Scope, useDriveError, useFolder } from '../drive/model';
 import { FolderDialog, More } from '../drive/FolderDialog';
 import type { HistoryControls } from './history';
-import { mountEditor, type Snapshot, type State } from './editor';
+import { Find } from './Find';
+import { mountEditor, type Snapshot, type State, type FindControls } from './editor';
 import 'prosemirror-view/style/prosemirror.css';
 import './docs.css';
 
@@ -318,10 +319,13 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
   const [state, report] = useState<State>();
   const dirtyTitle = useRef(false);
   const [history, showHistory] = useState<HistoryControls>();
+  const [find, showFind] = useState<FindControls>();
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const client = useQueryClient();
   useEffect(() => {
     let active = true;
     showHistory(undefined);
+    showFind(undefined);
     const stop = mountEditor(
       root.current!,
       id,
@@ -336,6 +340,7 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
         report(s);
         if (s === '연결 종료') {
           opened(undefined);
+          showFind(undefined);
           set('');
         }
       },
@@ -343,6 +348,9 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
       () => dirtyTitle.current,
       (controls) => {
         if (active) showHistory(controls);
+      },
+      (view) => {
+        if (active) showFind(view);
       },
     );
     return () => {
@@ -397,6 +405,9 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
             </button>
           </div>
         )}
+        {doc && find && slot && (
+          <Find key={id} view={find} slot={slot} ready={state === '저장됨'} />
+        )}
         {doc?.isOwner && (
           <PackageDownload
             key={doc.title}
@@ -413,6 +424,7 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
               : t('loading')}
         </output>
       </div>
+      <div className="doc-find-slot" ref={setSlot} />
       {doc && history?.superseded && (
         <p className="history-notice" role="status">
           {label(

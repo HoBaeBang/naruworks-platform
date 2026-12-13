@@ -243,6 +243,13 @@ naruworks-platform/
 3. [서식 검증](../crates/naru-core/src/application/docs_inline.rs)은 이모지 경계, 같은 종류의 서식 중복, 링크·색상, 교체 후 본문 65,536바이트와 서식 512개 한도를 확인한다. 외부 멘션 생성과 표·구분선·원문 블록 편집은 허용하지 않는다. 교체 구간에 걸친 기존 서식은 양쪽으로 나누고 잘린 멘션은 해제한다.
 4. [블록 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 `docs_blocks`의 본문과 서식을 같은 트랜잭션에서 갱신하고 승인 순번과 이력을 하나씩 기록한다. 같은 `changeId`의 재전송은 기존 승인 결과를 반환한다. 다른 탭에서 변경 내용을 조회하고 실행 취소·다시 실행으로 본문과 서식을 함께 복원할 수 있다.
 
+**4.3 문서 내 찾기·바꾸기**
+
+1. [검색창](../web/src/docs/Find.tsx)과 [결과 표시](../web/src/docs/findMatches.ts)는 열린 문서의 문단과 표 셀을 순서대로 훑는다. 검색만 할 때는 서버에 검색어를 전송하지 않는다. 대소문자를 구분하고 서로 겹치지 않는 일치만 센다. 결과 수와 이동은 전체를 기준으로 하며 동시에 강조하는 DOM 범위는 현재 위치 주변 최대 300개다. 표시는 저장 본문에 포함되지 않는다.
+2. 편집 권한이 있고 본문 저장을 마친 상태에서 `POST /api/v1/docs/documents/{id}/blocks`에 `changeId`·`baseSeq`·`blockId`와 `operation`을 보낸다. `action=replace`, `query`, `replacement`, `all`은 필수다. `sources` 기본값은 거짓이며 참일 때만 코드·수식·Mermaid 원문을 포함한다. 한 건은 대상 블록에 대한 UTF-16 시작 위치 `start`를 지정하고, 표라면 0부터 세는 `cell=[행,열]`을 추가한다. 전체 교체는 첫 일치 블록의 ID만 지정하고 `start`·`cell`은 생략한다.
+3. [서버 처리](../crates/naru-adapters/src/persistence/docs_replace.rs)는 문서 잠금과 권한·기준 순번 확인을 거친 뒤 승인된 원본에서 다시 찾는다. [문자열 교체](../crates/naru-core/src/application/docs_replace.rs)는 새 문자열을 다시 검색하지 않는다. 영역을 감싸는 서식과 링크는 보존하고 부분적으로 걸친 서식은 경계에서 자른다. 내용이 바뀐 날짜·페이지 멘션은 연결을 해제한다.
+4. 빈 검색어, 검색어와 같은 대체 문구, 잘못된 위치, 교체 후 본문·셀 크기 초과는 422로 전체를 거부한다. 다른 변경이 먼저 승인되면 409를 반환한다. 자동 재적용하지 않고 최신 결과를 다시 표시한다. 성공 시 변경된 블록을 한 번에 갱신하고 승인 순번과 이력을 하나씩 기록한다. 동일 변경 ID의 재전송은 기존 승인 결과를 반환한다.
+
 **4.3 파일 드롭과 첨부**
 
 1. [첨부 입력](../web/src/docs/attachments.ts)은 문서 안의 파일 드롭과 블록 메뉴의 파일 선택을 처리한다. [편집기](../web/src/docs/editor.ts)가 직전 입력을 승인받은 뒤 `POST /api/v1/docs/documents/{id}/attachments`에 쿼리 `blockId`·`baseSeq`·`changeId`와 `multipart/form-data`의 `file` 한 개를 보낸다. 다시 보낼 때는 같은 변경 ID를 유지한다. 전송 취소 시 서버가 이미 승인했을 수 있어 현재 상태를 다시 읽는다.

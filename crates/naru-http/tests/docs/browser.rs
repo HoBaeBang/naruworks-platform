@@ -25,14 +25,13 @@ async fn run(pool: &PgPool, fixture: Fixture, editor_suite: bool) {
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query(
-        "INSERT INTO member_file_shares(file_id,grantee_member_id,role) VALUES ($1,$2,'edit')",
-    )
-    .bind(file)
-    .bind(guest.member)
-    .execute(pool)
-    .await
-    .unwrap();
+    sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role) VALUES ($1,$2,$3)")
+        .bind(file)
+        .bind(guest.member)
+        .bind(if editor_suite { "view" } else { "edit" })
+        .execute(pool)
+        .await
+        .unwrap();
 
     let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
     let store = LocalObjectStore::new(&root);

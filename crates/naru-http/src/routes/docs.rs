@@ -454,6 +454,15 @@ pub struct FormatRange {
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockCommand {
+    Replace {
+        query: String,
+        replacement: String,
+        all: bool,
+        start: Option<i32>,
+        cell: Option<[usize; 2]>,
+        #[serde(default)]
+        sources: bool,
+    },
     SetSource {
         kind: String,
         language: Option<String>,
@@ -563,6 +572,21 @@ pub async fn edit_block(
 ) -> Result<Json<EditedBlock>, ApiError> {
     use naru_core::application::docs::{BatchAction, BlockChange, BlockOperation};
     let operation = match req.operation {
+        BlockCommand::Replace {
+            query,
+            replacement,
+            all,
+            start,
+            cell,
+            sources,
+        } => BlockOperation::Replace(naru_core::application::docs::inline::Replacement {
+            query,
+            replacement,
+            all,
+            start,
+            cell,
+            sources,
+        }),
         BlockCommand::SetSource {
             kind,
             language,

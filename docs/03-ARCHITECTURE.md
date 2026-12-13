@@ -135,7 +135,7 @@ naruworks-platform/
 
 ### 4.4 나루닥스 문서와 드라이브
 
-다음은 **신규 설계**다. 현재 [편집 서비스](../crates/naru-core/src/application/sharing_service.rs)는 UTF-8 본문 전체를 읽고 저장한다. 일반 파일에는 4.2절을 적용한다. 나루닥스 문서는 전용 변경 경로만 허용해 일반 텍스트 저장으로 구조를 덮어쓸 수 없게 한다.
+다음은 나루닥스의 목표 설계다. 문단 저장과 변경 알림의 구현 범위는 4.4.1에 구분했다. 현재 [편집 서비스](../crates/naru-core/src/application/sharing_service.rs)는 UTF-8 본문 전체를 읽고 저장한다. 일반 파일에는 4.2절을 적용한다. 나루닥스 문서는 전용 변경 경로만 허용해 일반 텍스트 저장으로 구조를 덮어쓸 수 없게 한다.
 
 1. **문서 단위**　드라이브 항목 하나를 루트 문서에 연결한다. 하위 페이지·블록·탭·DB 행은 이름이나 경로와 독립된 ID를 갖는다. 부모와 순서, 본문 서식, 첨부 참조, 스키마 버전을 기록한다. 동기화 블록은 원본 ID를 참조하고 순환 참조를 차단한다. 연결 해제는 허용된 내용을 독립 블록으로 복제한다.
 2. **변경 수신**　실시간 편집과 자동 저장은 동일한 변경 처리기를 사용한다. 기준 버전·클라이언트 변경 ID·대상 ID를 검증하고 권한 확인 후 변경과 증가하는 문서 순번을 한 트랜잭션에 기록한다. 영속화 후 승인하고 허용된 변경만 전파한다. 중복 요청에는 기존 결과를 반환한다.
@@ -165,7 +165,13 @@ naruworks-platform/
 4. 변경 기록과 증가한 순번을 함께 커밋한 뒤 승인한다. 접속자는 마지막 순번 이후의 허용된 변경만 받는다. 권한이 축소되면 기존 구독을 닫고 허용된 새 상태를 구성한다. 복원 파일과 이력에도 같은 제약을 적용한다.
 5. 한글 조합 중에는 해당 편집 영역의 원격 본문 변경을 잠시 대기시킨다. 조합 확정이 입력에 반영되면 대기 변경을 합친다. 접근 회수·로그아웃은 대기하지 않는다.
 
-[두 브라우저 회귀 시험](../web/tests/docs/merge.spec.ts)은 Chromium의 서로 다른 컨텍스트에서 한글 조합, 블록 이동과 삭제 경합, 분리 상태의 입력·역순 전달·중복 재전송과 스냅샷 재열기를 재현한다. 시험 코드가 변경 바이트를 전달한다. 실제 WebSocket 전송, PostgreSQL 트랜잭션, Rust에서의 병합 호환성, 접근 제한과 실기기 IME는 별도 검증한다. 서버에서 검증할 수 없는 병합 데이터를 그대로 저장하거나 중계하지 않는다.
+[두 브라우저 회귀 시험](../web/tests/docs/merge.spec.ts)은 Chromium의 서로 다른 컨텍스트에서 한글 조합, 블록 이동과 삭제 경합, 분리 상태의 입력·역순 전달·중복 재전송과 스냅샷 재열기를 재현한다. 시험 코드가 변경 바이트를 전달한다. Rust에서의 Yjs 병합 호환성, 하위 접근 제한과 실기기 IME는 별도 검증한다. 서버에서 검증할 수 없는 병합 데이터를 그대로 저장하거나 중계하지 않는다.
+
+**4.1 서버에서 검증하는 범위**　[저장소](../crates/naru-adapters/src/persistence/docs_repo.rs)와 [통합 시험](../crates/naru-http/tests/docs_sync.rs)은 기존 문서의 일반 텍스트 문단을 대상으로 한다. 서비스 등록이나 기존 파일 변환은 수행하지 않는다.
+
+- 문서와 연결된 파일 및 상위 폴더가 활성 상태이고, `naru-docs`가 공개된 내장 서비스이며, 유효한 세션과 원문 읽기 권한이 있어야 한다. 보기 전용이면서 다운로드가 금지된 회원에게는 원문을 제공하지 않는다. 일반 파일의 `edit-content`와 리비전 저장 경로에서는 연결된 문서를 제외한다.
+- 변경은 `changeId`, `blockId`, `baseSeq`, `text`로 보낸다. 한 문단은 UTF-8 기준 최대 64 KiB다. 문서 잠금 후 현재 편집 권한을 검사하고, 같은 작성자가 보낸 동일한 변경에는 최초 순번을 반환한다. 변경 ID 재사용, 미래 순번 또는 해당 문단의 최신 순번보다 오래된 입력은 409로 거절한다. 다른 문단의 변경은 유지한다.
+- 같은 출처의 WebSocket에 접속하면 최신 `headSeq`를 보낸다. 연결별로 1초마다 권한과 순번을 다시 조회해 변경된 순번만 알린다. 기기 세션이 사라지거나 권한이 바뀌면 연결을 닫는다. 재접속 시에도 최신 순번을 비교하고 필요하면 문서를 다시 읽는다. 같은 문단의 문자 병합, 변경분만 받는 복구, 장기 이력 정리 및 부하 검증은 남아 있다.
 
 #### 4.4.2 Litpage 내보내기 대조
 
@@ -191,7 +197,7 @@ naruworks-platform/
 
 ## 5. PostgreSQL 핵심 데이터 모델
 
-아래는 목표 모델이다. 나루닥스 테이블 이름은 설계 후보이며 기존 초기 마이그레이션은 수정하지 않는다.
+아래는 목표 모델이다. `docs_documents`·`docs_blocks`·`docs_changes`의 문단 저장 구조는 [추가 마이그레이션](../crates/naru-adapters/migrations/20261213000001_docs.sql)에 있다. 나머지 나루닥스 테이블은 설계 후보다.
 
 | 그룹 | 테이블 | 핵심 역할 및 제약 |
 | --- | --- | --- |
@@ -221,7 +227,7 @@ naruworks-platform/
 
 ## 6. API 계약 개요 (`/api/v1` 및 운영)
 
-[현재 라우터](../crates/naru-http/src/lib.rs)와 구분해 아래에 목표 계약을 적는다. 호버용 `/thumbnail`, 나루닥스와 내장 서비스 노출 제어는 구현 전이다. 실제 연결 가능 여부는 [화면별 준비 상태](04-CHECKLIST.md#화면별-준비-상태)를 따른다.
+[현재 라우터](../crates/naru-http/src/lib.rs)와 구분해 아래에 목표 계약을 적는다. 호버용 `/thumbnail`, 나루닥스 생성·복원과 내장 서비스 노출 제어는 구현 전이다. 실제 연결 가능 여부는 [화면별 준비 상태](04-CHECKLIST.md#화면별-준비-상태)를 따른다.
 
 - **공통 오류 응답**: `{ "code": "ERROR_CODE", "message": "공개 안내", "requestId": "..." }` (`X-Request-Id` 헤더와 동일)
 - **주요 엔드포인트 그룹**:
@@ -231,7 +237,8 @@ naruworks-platform/
   - **Drive**: `GET /drive/items` (breadcrumbs 포함), `GET /drive/shared-with-me`, `POST /drive/folders`, `PATCH /drive/folders/{id}`, `POST /drive/uploads/file`, `POST /drive/uploads/folder` *(+ Cloudflare 예외 시 `/drive/uploads/sessions/*`)*, `GET /drive/files/{id}/download`, `GET /drive/files/{id}/view`, `GET /drive/files/{id}/thumbnail`
   - **Trash**: `DELETE /drive/items/{id}`, `GET /drive/trash`, `POST /drive/trash/{id}/restore`
   - **Sharing & PublicLinks**: `POST /drive/files/{id}/share-recipient-lookup`, `GET/PUT/DELETE /drive/files/{id}/shares[/{memberId}]`, `GET /drive/files/{id}/edit-content`, `POST /drive/files/{id}/revisions`, `GET/PUT/DELETE /drive/files/{id}/link`, `GET /public/links/{linkKey}[/view|/download]`
-  - **나루닥스 제안**　`GET/PUT /docs/storage-folder`, `POST /docs/documents`, `GET /docs/documents/{id}`, `POST /docs/documents/{id}/changes`, `GET /docs/documents/{id}/live`(WebSocket), `POST /docs/documents/{id}/restore`. 드라이브는 파일과 연결된 문서 ID로 연다.
+  - **나루닥스 문단 저장**　`GET /docs/documents/{id}`, `POST /docs/documents/{id}/changes`, `GET /docs/documents/{id}/live`(WebSocket).
+  - **나루닥스 제안**　`GET/PUT /docs/storage-folder`, `POST /docs/documents`, `POST /docs/documents/{id}/restore`. 드라이브는 파일과 연결된 문서 ID로 연다.
   - **추가 설계 대상**　DB·보기·폼·권한·자동화, 댓글·제안·검색·알림, 가져오기·내보내기는 각 단계에서 OpenAPI와 권한별 응답을 먼저 정의한다. 실시간 메시지는 별도로 버전 관리한다.
   - **Admin**: `GET /admin/members` (**20명 고정 페이지네이션**), `PUT /admin/members/{id}/suspension`, `GET /admin/open-sources`, `PUT /admin/open-sources/{id}/visibility`, `GET/POST/PATCH/DELETE /admin/categories[/{id}]`, `GET /admin/service-assignments`, `PUT /admin/services/{id}/category`
   - **서비스 관리 제안**　기존 `/admin/open-sources`는 오픈소스 전용으로 유지한다. `GET /admin/services`와 `PUT /admin/services/{id}/visibility`에서 나루닥스 노출과 감사 기록을 지원한다.

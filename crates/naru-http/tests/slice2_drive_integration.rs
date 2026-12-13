@@ -285,6 +285,7 @@ async fn slice2_drive_and_trash_e2e_flow() {
         account_service: Some(account_service),
         catalog_service: Some(catalog_service),
         drive_service: Some(drive_service),
+        docs_repo: None,
         sharing_service: None,
         admin_service: None,
         cookie_secure: false,

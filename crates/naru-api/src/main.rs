@@ -9,6 +9,7 @@ use naru_adapters::persistence::account_repo::PgAccountRepository;
 use naru_adapters::persistence::admin_repo::PgAdminRepository;
 use naru_adapters::persistence::auth_repo::PgAuthRepository;
 use naru_adapters::persistence::catalog_repo::PgCatalogRepository;
+use naru_adapters::persistence::docs_repo::PgDocsRepository;
 use naru_adapters::persistence::drive_repo::PgDriveRepository;
 use naru_adapters::persistence::sharing_repo::PgSharingRepository;
 use naru_adapters::persistence::{create_pg_pool, run_migrations};
@@ -75,6 +76,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         clock.clone(),
         config.csrf_secret.clone(),
     ));
+    let docs_repo = Arc::new(PgDocsRepository::new(pool.clone(), clock.clone()));
     let admin_service = Arc::new(AdminService::new(admin_repo, clock));
 
     let app = build_router(AppState {
@@ -83,6 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         account_service: Some(account_service),
         catalog_service: Some(catalog_service),
         drive_service: Some(drive_service),
+        docs_repo: Some(docs_repo),
         sharing_service: Some(sharing_service),
         admin_service: Some(admin_service),
         cookie_secure: config.cookie_secure,

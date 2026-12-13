@@ -154,9 +154,11 @@ S-10 콜백 전환과 썸네일 생성·조회는 서버 작업 후 연결한다
 
 - **편집·병합**　`web/`에서 `npm ci`, `npx playwright install chromium --only-shell`, `npm run typecheck`, `npx playwright test tests/docs --repeat-each=10`을 차례로 실행한다. 세 시나리오를 각각 10회 확인한다. `npm test`에도 각 시나리오가 포함된다.
 - **이관 자료**　Node.js 26 환경의 `services/litpage/`에서 `pnpm --filter '@nc/server...' install --frozen-lockfile --ignore-scripts`를 실행한다. 저장소 루트로 돌아와 `node --test web/tests/docs/litpage-export.mjs`로 [합성 문서 대조](03-ARCHITECTURE.md#442-litpage-내보내기-대조)를 확인한다. 이 검사는 별도 실행하며 임시 SQLite와 가상 첨부만 사용한다.
+- **문단 저장과 구독**　테스트용 PostgreSQL에 `DATABASE_URL`을 연결하고 저장소 루트에서 `cargo test -p naru-http --test docs_sync`를 실행한다. DB 연결 설정이 없으면 통합 검사를 건너뛴다.
 
+- [x] 문단 단위 PostgreSQL 저장, 중복 승인, 동시 변경 충돌, 일반 파일 편집 차단, WebSocket 재접속과 공유 회수·기기별 세션 삭제·정지 시 연결 종료를 [통합 시험](../crates/naru-http/tests/docs_sync.rs)으로 확인한다.
 - [ ] `FR-DOC-001`　기존 로그인으로 문서에 진입하고 새 인증 서버 없이 같은 기기의 로그아웃 시 해당 연결만 종료한다. 다른 기기 연결 유지, 정지 후 5분 내 차단, 직접 접근 시 제자리 안내를 확인한다.
-- [ ] 문서·블록·행·첨부 ID, 참조와 스키마 버전, 변경 순번, 접근 규칙, 저장 버전의 계약을 PostgreSQL에 적용한다. 문서 전용 쓰기와 일반 파일 경로를 분리하고 동시 요청·중복 승인·권한 변경을 검증한다.
+- [ ] 문서·문단 저장 구조에 블록 트리·행·첨부 ID, 참조, 하위 접근 규칙과 복원 버전을 추가한다. 같은 문단의 동시 입력 병합과 권한별 변경 전송을 검증한다.
 - [ ] `DOC-C5`　두 브라우저에서 같은 위치 한글 조합, 이동 중 삭제, 분리된 입력의 역순·중복 전달과 재열기를 검증한다.
 - [ ] 실제 서버에 연결해 재접속, 미승인 변경 재시도, 승인 후 서버 재시작과 복원, 권한 회수 직후 구독 종료를 검증한다. 실기기 한글 입력 중에도 확인한다.
 - [ ] `DOC-IO`　Litpage 원본과 내보내기 샘플을 준비하고 블록·속성·보기·관계·댓글·권한·첨부별 변환 및 보존 가능 범위를 기록한다. 누락 데이터와 미지원 타입도 포함한다.

@@ -16,7 +16,7 @@
   - Backend: Rust (`axum`, `tokio`, `sqlx`, `tower-http`, `tracing`, `utoipa`) — `crates/`
   - Frontend: React + Vite + TypeScript + Tailwind CSS — `web/`
   - Database: PostgreSQL
-  - 1차 연동 오픈소스: `services/litpage/` (자체 OIDC RP 연동)
+  - 1차 문서 서비스는 `web/`과 `crates/`에 내장하는 나루닥스(`naru-docs`)다. `services/litpage/`는 기능·형식 호환성 검증에 사용한다.
 
 ---
 

@@ -1,6 +1,6 @@
 # NaruWorks 시스템 아키텍처 & 기술 설계 (`03-ARCHITECTURE`)
 
-> 이 문서는 [01-SPEC.md](01-SPEC.md)의 모든 요구사항(1차 MVP, `DEC-001~135`)을 구현하기 위한 **유일한 최신 기술 설계서**입니다.  
+> [제품 스펙](01-SPEC.md)의 목표 설계다. 구현 상태는 [체크리스트](04-CHECKLIST.md)에서 구분한다.
 > 백엔드는 **Rust (`Axum`)**, 프런트엔드는 **React (`Vite + TypeScript + Tailwind CSS`)**, 데이터베이스는 **PostgreSQL**을 사용하며, 기존 Java·Keycloak·구 Next.js 레거시는 전면 교체합니다.
 
 ---
@@ -14,22 +14,22 @@
 | 기술 / 크레이트 | 분류 | NaruWorks에서의 역할 | 선택 이유 |
 | --- | --- | --- | --- |
 | **Rust** | 언어 | 백엔드 API 서버와 백그라운드 워커 전체 작성 | 메모리 누수·데이터 경합을 컴파일 단계에서 차단하며, 단일 홈서버에서 매우 적은 RAM/CPU로 안정적 운영 가능 |
-| **`tokio`** | 비동기 런타임 | 수많은 HTTP 연결, 1 GiB 파일 스트리밍 디스크 I/O, 백그라운드 주기 작업(만료 삭제·썸네일·백채널 재시도)을 동시에 실행하는 엔진 | Rust 비동기 생태계의 사실상 표준. 스레드 블로킹 없이 동시 접속 20명 + 대용량 스트리밍 처리 |
-| **`axum`** | 웹 프레임워크 | REST API(`/api/v1/*`) 및 OIDC Provider(`/oidc/*`) 라우팅, 요청 파싱, 스트리밍 응답, 의존성 주입(`State`) | Tokio 팀 공식 유지보수. 매크로 마법이 없어 컴파일 오류가 명확하고, 스트리밍 업로드와 미들웨어 조합이 가장 깔끔함 |
+| **`tokio`** | 비동기 런타임 | 수많은 HTTP 연결, 1 GiB 파일 스트리밍 디스크 I/O, 백그라운드 주기 작업(만료 삭제·썸네일·문서 작업 처리)을 동시에 실행하는 엔진 | Rust 비동기 생태계의 사실상 표준. 스레드 블로킹 없이 동시 접속 20명 + 대용량 스트리밍 처리 |
+| **`axum`** | 웹 프레임워크 | REST API(`/api/v1/*`) 및 문서 실시간 연결 라우팅, 요청 파싱, 스트리밍 응답, 의존성 주입(`State`) | Tokio 팀 공식 유지보수. 매크로 마법이 없어 컴파일 오류가 명확하고, 스트리밍 업로드와 미들웨어 조합이 가장 깔끔함 |
 | **`tower` / `tower-http`** | HTTP 미들웨어 | 요청 상관 ID(`X-Request-Id`), 구조화 요청 로그(`TraceLayer`), 타임아웃, 바디 제한, 보안 헤더, 레이트 리밋(공개 링크 보호) | `axum`과 네이티브로 결합되어 모든 라우트에 일관된 보안·관측 정책을 계층적으로 적용 |
-| **`sqlx`** | DB 드라이버 & 마이그레이션 | PostgreSQL 비동기 쿼리 실행, 트랜잭션 제어, `sqlx migrate` 기반 스키마 버전 관리 | ORM 추상화 없이 순수 SQL로 동시성(이름 충돌, 코드 일회성 소비, 정지-갱신 직렬화)과 인덱스를 정밀하게 제어 |
+| **`sqlx`** | DB 드라이버 & 마이그레이션 | PostgreSQL 비동기 쿼리 실행, 트랜잭션 제어, `sqlx migrate` 기반 스키마 버전 관리 | ORM 추상화 없이 순수 SQL로 동시성(이름 충돌, 편집 중복 방지, 정지-갱신 직렬화)과 인덱스를 정밀하게 제어 |
 | **`utoipa`** | OpenAPI 생성기 | Rust 라우트·요청/응답 구조체에서 **OpenAPI 3.1 명세(`openapi.yaml`) 자동 생성** | API 문서와 실제 서버 코드가 어긋나는 문제를 원천 차단하고, 프런트엔드 타입 검증 기준으로 활용 |
 | **`tracing`** | 구조화 로깅·추적 | JSON 형식 구조화 로그 출력, 요청·작업 단위 스팬(span) 추적, 민감 정보(토큰·이메일·링크 키) 마스킹 | 장애 발생 시 `request_id` 하나로 HTTP 요청부터 DB·워커 처리까지 일관되게 추적 |
-| **`openidconnect` / `jsonwebtoken` / `hmac`·`sha2`** | 인증·암호화 | ① Google OIDC 로그인 검증(RP), ② 나루 자체 OIDC Provider(OP)의 `RS256` ID 토큰·JWKS·로그아웃 토큰 서명/검증, ③ 세션 쿠키 다이제스트 및 HMAC CSRF 토큰 검증 | Keycloak과 전용 DB를 완전히 제거하고, 나루 백엔드가 회원 상태·세션·Litpage SSO를 한 DB에서 일관되게 통제 |
+| **`openidconnect` / `hmac`·`sha2`** | 인증·암호화 | Google OIDC 로그인 검증, 세션 다이제스트와 CSRF 검증 | 편집기와 드라이브에 같은 회원·세션 정책 적용 |
 | **`tokio::fs` + `ObjectStore` 트레이트** | 파일 저장소 | 1 GiB 파일 스트리밍을 임시 경로에 기록 후 원자적 확정(실패 시 정리). 1차는 로컬 디스크에 저장하되 내부 인터페이스로 추상화 | 100명·단일 홈서버 규모에서 MinIO/S3 운영 부담을 없애면서도, 향후 S3/MinIO로 코드 수정 최소화해 교체 가능 |
-| **`comrak` / `csv` / `zip`** | 문서 패키징 | Litpage 작업물을 사용자 가독용 Markdown(`.md`)·CSV(`.csv`)로 저장하고, 복원 메타데이터를 ZIP 사이드카(`.naru-meta.zip`)에 담아 무손실 재열기 지원 | 오픈소스를 바꿔도 표준 파일이 드라이브에 남으면서, Litpage 재열기 시 고유 속성 손실 0건 보장 |
+| **`comrak` / `csv` / `zip`** | 문서 패키징 | 나루닥스 문서의 Markdown·CSV와 복원용 ZIP 생성 | 구조화 원본과 읽기용 파일의 버전 일치 검증 |
 | **`image` / `ffmpeg` / `pdf` 렌더러** | 미디어 처리 | 백그라운드 워커에서 대표 썸네일 생성 및 다운로드 금지 공유용 화면 렌더링(원본 미전송) | 무거운 변환 작업을 HTTP 요청에서 분리해 화면 이동 p95 ≤ 2초 유지 |
 
 ### 1.2 프런트엔드 (TypeScript)
 
 | 기술 | 분류 | NaruWorks에서의 역할 | 선택 이유 |
 | --- | --- | --- | --- |
-| **React + TypeScript** | UI 프레임워크 | 로그인·홈·드라이브·공유·프로필·관리자 전 화면(16개)과 공통 헤더·푸터 컴포넌트 구현 | 연동 오픈소스인 **Litpage 역시 React + TypeScript** 기반이라 공통 헤더·푸터·디자인 토큰·아이콘을 가장 자연스럽게 공유 |
+| **React + TypeScript** | UI 프레임워크 | `web/`에 나루닥스 편집기·DB·협업 화면 내장 | 공통 탐색, 계정 언어·테마, 오류 처리 재사용 |
 | **Vite** | 빌드 도구 | 초고속 로컬 개발 서버 및 프로덕션 정적 자산(`dist/`) 번들링 | 로그인 기반 워크스페이스 앱에서 SSR(Next.js)의 서버-세션 복잡도 없이 정적 파일 + 동일 오리진 API 프록시로 단순·고속 배포 |
 | **Tailwind CSS** | 스타일링 | `02-DESIGN.md`의 시맨틱 CSS 변수(라이트/다크·WCAG 2.1 AA)를 반응형 유틸리티로 일관 적용 | Google Stitch 출력 HTML/CSS를 프로덕션 컴포넌트로 이식하기 가장 빠르고 유지보수 쉬움 |
 | **TanStack Query** | 서버 상태 관리 | 드라이브 목록·공유 목록·프로필·관리자 목록 조회 캐싱, 뮤테이션 후 자동 갱신, 세션 만료/CSRF 갱신 연동 | 로딩·오류·빈 상태와 목록 갱신 로직을 선언적으로 통일 |
@@ -40,9 +40,9 @@
 
 | 기술 | 분류 | NaruWorks에서의 역할 | 선택 이유 |
 | --- | --- | --- | --- |
-| **PostgreSQL** | 주 데이터베이스 | 회원·세션·OIDC·카테고리·드라이브 메타데이터·리비전·공유·공개링크·감사 기록·삭제 원장·백그라운드 잡 큐 저장 | 단일 DB 트랜잭션으로 정지-갱신 직렬화, OIDC 코드 일회성 소비, 이름 충돌 해결, 멱등 잡 실행까지 전부 해결(별도 Redis 불필요) |
-| **Docker Compose** | 로컬·운영 실행 | `naru-api`, `naru-worker`, `web`(정적), `litpage`, `postgres` 컨테이너 통합 구동 및 일일 백업 실행 | 홈서버 단일 머신에서 재현 가능한 배포·롤백 환경 제공 |
-| **Cloudflare + Caddy** | 도메인·프록시·HTTPS | 도메인(`CO-01`), 프록시/터널(`CO-02`), TLS 종단, 동일 오리진 경로 분기(`/`, `/api/v1`, `/oidc`, `/litpage`) | 브라우저 동일 오리진 쿠키(`SameSite=Lax`)와 CSRF 보안 계약을 깔끔하게 유지 |
+| **PostgreSQL** | 주 데이터베이스 | 회원·세션·카탈로그·드라이브·공유·문서·DB·편집 이력·감사·작업 큐 | 문서 변경, 버전, 권한과 작업 예약을 트랜잭션으로 처리 |
+| **Docker Compose** | 로컬·운영 실행 | `naru-api`, `naru-worker`, `web`(정적), `postgres` 컨테이너 통합 구동 및 일일 백업 실행 | 홈서버 단일 머신에서 재현 가능한 배포·롤백 환경 제공 |
+| **Cloudflare + Caddy** | 도메인·프록시·HTTPS | 도메인(`CO-01`), 프록시/터널(`CO-02`), TLS 종단, 동일 오리진 경로 분기(`/`, `/api/v1`, 문서 WebSocket) | 브라우저 동일 오리진 쿠키(`SameSite=Lax`)와 CSRF 보안 계약을 깔끔하게 유지 |
 | **GitHub Actions** | CI 게이트 | PR마다 Rust(`fmt`, `clippy`, `test`, `sqlx migrate`) + Frontend(`lint`, `typecheck`, `build`) + Docker 빌드 자동 검증 | 머지 전 회귀 오류와 비밀 값 유출 차단 |
 
 ---
@@ -55,17 +55,16 @@
 flowchart LR
     U["사용자 (회원 · 관리자 · 비회원)"] --> P["Cloudflare / 리버스 프록시 (HTTPS 동일 오리진)"]
     P -->|"/ (정적 웹)"| W["React SPA (web/)"]
-    P -->|"/api/v1/* · /oidc/*"| A["naru-api (Rust Axum)"]
-    P -->|"/litpage/*"| L["Litpage (연동 오픈소스 · 새 OIDC RP)"]
-
-    W -->|"동일 오리진 쿠키 + X-CSRF-Token"| A
+    P -->|"/api/v1/* 및 실시간 연결"| A["naru-api (Rust Axum)"]
+    W --> D["나루닥스 · 블록·DB·협업"]
+    W -->|"나루 세션과 CSRF 보호"| A
+    D -->|"문서 변경과 접속 상태"| A
     A -->|"Google OIDC 로그인"| G["Google OAuth (CO-03)"]
-    A <-->|"SSO B-1 (OP/RP · 백채널 로그아웃 · 자동 저장)"| L
+
     A --> DB["PostgreSQL"]
     A --> FS["로컬 파일 저장소 (ObjectStore 포트)"]
-    J["naru-worker (Rust Tokio)"] --> DB
-    J --> FS
-    J -.->|"백채널 로그아웃 재시도"| L
+    J["naru-worker (Rust Tokio)"] --> FS
+    J -->|"패키징·집계·예약 실행"| DB
 ```
 
 ### 2.2 저장소 디렉토리 구조 (신규 구현 기준)
@@ -76,13 +75,13 @@ naruworks-platform/
   Cargo.toml             # Rust 워크스페이스 루트
   crates/
     naru-core/           # 도메인 모델, 비즈니스 규칙, 유스케이스, 포트(트레이트) — 외부 프레임워크 비의존
-    naru-adapters/       # sqlx PostgreSQL 영속성 + migrations/, Google/OIDC 어댑터, 로컬 FS ObjectStore, 잡 러너
+    naru-adapters/       # sqlx PostgreSQL 영속성 + migrations/, Google 로그인 어댑터, 로컬 FS ObjectStore, 잡 러너
     naru-http/           # Axum 라우터, DTO, utoipa OpenAPI, CSRF/세션/로깅 미들웨어, 오류 매핑
     naru-api/            # HTTP API 서버 실행 바이너리
-    naru-worker/         # 백그라운드 워커 실행 바이너리 (만료 삭제·썸네일·백업·백채널 재시도·경보)
+    naru-worker/         # 백그라운드 워커 실행 바이너리 (만료 삭제·썸네일·백업·문서 작업 처리·경보)
   web/                   # 신규 React + Vite + TypeScript + Tailwind 프런트엔드
-  services/litpage/      # 연동 오픈소스 Litpage (Keycloak RP 제거 → 나루 OP용 새 RP + 공통 셸 부착)
-  docker-compose.yml     # 신규 Rust + React + Litpage + PostgreSQL 실행 구성
+  services/litpage/      # 기능·포맷 호환성 검증용 소스. 내장 편집기의 런타임 의존성에서 제외
+  docker-compose.yml     # Rust + React + PostgreSQL 실행 구성
   _legacy/               # 과거 Java·Next.js·Keycloak·구 문서 아카이브 (작업 시 참조 금지)
 ```
 
@@ -90,7 +89,7 @@ naruworks-platform/
 
 ---
 
-## 3. 인증·세션·정지·Litpage SSO (B-1) 설계
+## 3. 인증·세션·정지·나루닥스 접근 제어
 
 ### 3.1 Google 로그인 & 나루 세션
 1. **Google OIDC RP**: `GET /api/v1/auth/google/start?returnTo=...` → 서버가 일회용 `state`, `nonce`, PKCE `S256` verifier를 생성하고 임시 `HttpOnly` 쿠키에 바인딩 → `GET /api/v1/auth/google/callback`에서 ID 토큰 검증 후 `google_subject`(`sub`)로 회원 식별.
@@ -98,24 +97,20 @@ naruworks-platform/
 3. **CSRF 보호(`X-CSRF-Token`)**: 서버 전용 CSRF 키 + 세션 쿠키 값의 HMAC-SHA-256으로 산출. `GET /api/v1/auth/session` 응답 헤더로 전달해 브라우저 메모리에만 보관하며, 모든 인증 변경 요청에서 상수 시간 비교 검증.
 4. **세션 수명**: `min(last_activity_at + 7일, login_started_at + 30일)` (UTC 경과 시간 기준). 자동 폴링·세션 갱신은 `last_activity_at`을 연장하지 않음.
 5. **정지 회원 5분 상한 차단 (`DEC-098·127·135`)**:
-   - 정지 저장 자체로 열린 세션을 즉시 강제 삭제하지 않되, **재로그인 · 세션 갱신(`POST /api/v1/auth/session/refresh`) · OIDC 인가/토큰/UserInfo · Litpage 진입** 시 DB의 최신 `members.suspended`를 직렬화 조회해 즉시 차단(`403 MEMBER_SUSPENDED`).
-   - 액세스 토큰 및 세션 재판정 주기를 **5분 이내**로 설정해 정지 확정 후 최대 5분 안에 열린 세션의 차단 지점에 반영되도록 보장.
-   - 열린 세션으로 Litpage 직접 진입 차단 시 `WF-10`으로 이동시키지 않고 진입 위치에서 차단 안내 반환.
+   - 정지 저장 자체로 열린 세션을 즉시 강제 삭제하지 않되, **재로그인 · 세션 갱신(`POST /api/v1/auth/session/refresh`) · 나루닥스 진입·저장·실시간 재연결** 시 DB의 최신 `members.suspended`를 직렬화 조회해 즉시 차단(`403 MEMBER_SUSPENDED`).
+   - 열린 세션과 편집 연결의 재판정 주기를 **5분 이내**로 설정해 정지 확정 후 최대 5분 안에 열린 세션의 차단 지점에 반영되도록 보장.
+   - 열린 세션으로 나루닥스 직접 진입 차단 시 `S-10`으로 이동시키지 않고 진입 위치에서 차단 안내 반환.
 
-### 3.2 Litpage SSO (B-1: 나루 얇은 OP + Litpage 새 RP)
-- **OP 엔드포인트**:
-  - `GET /.well-known/openid-configuration` (Discovery)
-  - `GET/POST /oidc/authorize` (PKCE `S256`, 등록 URI 완전 일치, 정지 시 `access_denied`)
-  - `POST /oidc/token` (`client_secret_basic`, 코드 일회성 소비, 리프레시 토큰 회전 — 재사용 감지 시 해당 `family_id` 전체 폐기)
-  - `GET /oidc/jwks` (`RS256` 공개 키, 활성 키 + 정상 회전 유예 키 게시)
-  - `GET/POST /oidc/userinfo` (UserInfo 전용 불투명 Bearer 토큰, `sub` 반환, 정지/만료 시 `401`)
-  - `GET/POST /oidc/end-session` (RP 시작 로그아웃)
-- **수명**: 인가 코드 60초 · ID 토큰 5분 · 액세스 토큰 5분 · 리프레시 토큰 24시간(항상 원본 나루 세션 만료로 상한 클램핑).
-- **현재 기기 통합 로그아웃**: `POST /api/v1/auth/logout` 시 현재 `sessions.id`(`sid`)만 폐기하고 동일 트랜잭션에 `oidc_logout_deliveries` 행을 기록 → `naru-api`/`naru-worker`가 Litpage RP `POST /oidc/backchannel-logout`으로 서명된 `logout_token` 전송 → Litpage가 해당 `sid`의 세션과 WebSocket 연결을 즉시 종료(타 기기 세션은 유지).
+### 3.2 나루닥스 진입과 실시간 연결
+
+- `web/`의 `naru-docs` 화면은 기존 나루 세션을 사용한다. Google 로그인은 유지한다. Litpage 전용 OIDC 제공자·별도 RP·백채널 로그아웃은 이번 구현 범위에서 제외한다.
+- 홈, 직접 주소, 드라이브에서 열기 모두 같은 서버 판정을 거친다. 세션·정지·서비스 노출·휴지통·소유자 탈퇴 상태·문서 공유 범위를 확인한 뒤 하위 데이터의 권한을 적용한다. 비회원은 공개 보기와 승인된 폼 제출만 별도 경로로 허용한다.
+- WebSocket은 동일 출처와 유효한 세션을 확인하고 문서별 구독을 승인한다. 변경 및 재연결마다 권한을 확인한다. `POST /api/v1/auth/logout`은 해당 세션과 연결만 종료한다. 다른 기기의 세션과 연결은 유지한다. 공유 회수·서비스 숨김 시 해당 구독과 쓰기를 즉시 차단하고 화면의 민감한 상태를 비운다.
+- 현재 [카탈로그 시드](../crates/naru-adapters/migrations/20261207000001_init.sql)는 `litpage`를 `oss`로 등록하고 [관리 저장소](../crates/naru-adapters/src/persistence/admin_repo.rs)는 `oss`만 제어한다. 추가 마이그레이션에서 `naru-docs`를 `native`로 등록한다. 서비스 배정·노출 설정을 보존하고 관리자 대상과 감사 동작을 확장한다. 드라이브는 숨김 대상에서 제외한다. 기존 API 호환, 중복 타일 방지와 롤백을 검증한 뒤 전환한다.
 
 ---
 
-## 4. 드라이브·업로드·공유·Litpage 저장 설계
+## 4. 드라이브·업로드·공유·나루닥스 저장 설계
 
 ### 4.1 1 GiB 업로드 및 Cloudflare 예외 분할 업로드 (`DEC-086·090·106~108·122·128`)
 - **기본 경로 (단일 요청 스트리밍)**: `POST /api/v1/drive/uploads/file` (`multipart/form-data`). 서버는 실수신 바이트를 세며 `ObjectStore` 임시 파일에 스트리밍 기록(목표 메모리 증가 ≤ 64 MiB). `0 B`는 `422`, `> 1,073,741,824 B`는 즉시 중단 후 `413` 반환 및 임시 파일 삭제.
@@ -138,55 +133,72 @@ naruworks-platform/
 - 요청 시점에 실시간 만료 판정을 우선 적용하고, `naru-worker`가 매시간 만료 항목을 영구 삭제 + `deletion_events` 삭제 원장에 기록.
 - 휴지통 복원 시 원래 부모 폴더가 삭제/휴지통 상태이면 **내 드라이브 최상위(`parent_id = NULL`)**로 자동 복원.
 
-### 4.4 Litpage 무손실 자동 저장
-- 지정 폴더에 사용자 가독용 **Markdown(`.md`) / 표 CSV(`.csv`)**와 복원용 메타데이터·첨부를 담은 **ZIP 사이드카(`{이름}.naru-meta.zip`)**를 동일 저장 버전 해시(SHA-256)로 함께 기록.
-- 드라이브에서 열 때 사이드카 검증으로 손실 0건 복원하며, 외부에서 `.md`/`.csv`가 수정된 경우 해시 불일치(드리프트)를 감지해 안전하게 처리.
+### 4.4 나루닥스 문서와 드라이브
+
+다음은 **신규 설계**다. 현재 [편집 서비스](../crates/naru-core/src/application/sharing_service.rs)는 UTF-8 본문 전체를 읽고 저장한다. 일반 파일에는 4.2절을 적용한다. 나루닥스 문서는 전용 변경 경로만 허용해 일반 텍스트 저장으로 구조를 덮어쓸 수 없게 한다.
+
+1. **문서 단위**　드라이브 항목 하나를 루트 문서에 연결한다. 하위 페이지·블록·탭·DB 행은 이름이나 경로와 독립된 ID를 갖는다. 부모와 순서, 본문 서식, 첨부 참조, 스키마 버전을 기록한다. 동기화 블록은 원본 ID를 참조하고 순환 참조를 차단한다. 연결 해제는 허용된 내용을 독립 블록으로 복제한다.
+2. **변경 수신**　실시간 편집과 자동 저장은 동일한 변경 처리기를 사용한다. 기준 버전·클라이언트 변경 ID·대상 ID를 검증하고 권한 확인 후 변경과 증가하는 문서 순번을 한 트랜잭션에 기록한다. 영속화 후 승인하고 허용된 변경만 전파한다. 중복 요청에는 기존 결과를 반환한다.
+3. **병합과 복구**　동시 입력에는 문자와 블록 순서를 보존하는 병합 방식이 필요하다. 라이브러리 선정 전 한글 조합, 동일 위치 입력, 이동과 삭제 경합, 접속 중단·순서 역전 시험을 통과시킨다. 마지막 승인 순번부터 누락분을 복구하고 미승인 변경만 재전송한다. 복구할 수 없는 충돌은 4.2절의 충돌 사본으로 분리하며 원본의 하위 접근 제한도 유지한다.
+4. **저장 버전**　편집 변경 기록과 드라이브의 복원 버전을 구분한다. 확정 순번의 구조화 원본에서 Markdown·CSV와 `.naru-meta.zip`을 만든다. 원본 구조·보기·댓글·제안·첨부 목록과 각 파일의 SHA-256을 기록한다. 모든 객체를 검증한 뒤 드라이브 현재 버전을 원자적으로 교체한다. 실패하면 이전 버전과 승인된 변경을 유지하고 재시도한다. 오래된 패키징 작업이 최신 버전을 덮어쓰지 못하게 한다.
+5. **재열기와 복원**　마지막 검증 버전과 이후 승인된 변경을 합친다. 외부 수정·첨부 누락·해시 불일치 시 자동 덮어쓰기를 중단한다. 복원은 새 버전으로 기록하며 현재 권한을 다시 적용한다. 버전은 최근 10개·30일 정책을 따르고 현행 문서와 보존 버전이 참조하는 첨부는 지우지 않는다.
+6. **호환성**　Litpage 원본과 실제 내보내기 파일을 각각 확보해 변환 가능 범위를 기록한다. Markdown·CSV만으로 재구성되지 않는 관계, 보기, 댓글, 제안, 권한과 미지원 블록을 식별한다. 원본 ID 대응표와 첨부 해시를 대조하고 누락 시 성공 처리하지 않는다. 원본은 별도 검증 없이 폐기하지 않는다.
+
+### 4.5 데이터베이스와 협업
+
+- **조회와 계산**　DB 원본·속성·행 페이지와 보기 설정을 분리한다. 동일 원본의 서로 다른 보기에서 같은 행 ID를 쓴다. 관계·수식·롤업의 의존성을 추적해 변경된 값만 다시 계산하고 순환·삭제된 대상을 오류로 표시한다. 지도 공급자나 공동 편집 엔진은 아직 선정하지 않았다.
+- **권한**　서버에서 드라이브 권한과 문서·행·열 규칙의 교집합을 적용한다. 댓글·제안은 보기 사용자에게 명시적으로 허용하는 별도 동작이다. 검색·역링크·집계·관계·동기화 블록·실시간 전송·이력·내보내기도 같은 제한을 따른다. 제한된 사용자는 전체 원본이나 복원 ZIP을 받지 않는다. 다운로드 금지 시 변환한 미디어만 재생하고 변환할 수 없으면 원본 대체를 금지한다.
+- **협업**　댓글·제안은 페이지·블록·텍스트 범위·속성 ID에 연결한다. 변경 후 위치를 재계산하고 사라진 대상은 기록으로 남긴다. 제안 수락·거절은 권한을 확인해 한 번만 반영한다. 접속자·커서는 일시 상태로 관리한다.
+- **폼과 자동화**　폼은 공개한 질문만 조회하고 제출 전용 권한으로 행을 생성한다. DB 버튼·행 변경·반복 일정은 서비스 노출과 실행 주체의 현재 권한을 다시 확인한다. 실행 키로 재시도 중복을 막고 연쇄 실행의 순환을 제한한다. 가져온 자동화는 멈춘 상태로 시작한다. AI, MCP, 웹훅과 외부 실행은 별도 결정까지 연결하지 않는다.
 
 ---
 
-## 5. PostgreSQL 핵심 데이터 모델 (16개 테이블)
+## 5. PostgreSQL 핵심 데이터 모델
+
+아래는 목표 모델이다. 나루닥스 테이블 이름은 설계 후보이며 기존 초기 마이그레이션은 수정하지 않는다.
 
 | 그룹 | 테이블 | 핵심 역할 및 제약 |
 | --- | --- | --- |
 | **회원·세션** | `members` | `id`, `google_subject`(UNIQUE), `google_name`, `google_email`, `photo_url`, `suspended`, `withdrawn_at` |
 | | `member_settings` | `member_id`(PK), `display_name`(UNIQUE, 탈퇴 30일 예약), `language`(`ko`/`en`), `theme`(`system`/`light`/`dark`) |
 | | `sessions` | `id`(PK, `sid`), `member_id`, `credential_digest`(SHA-256), `login_started_at`, `last_activity_at`, `data_restored` |
-| **OIDC OP** | `oidc_clients` | Litpage RP 정적 등록 (`client_id`, HTTPS `redirect_uri`·`post_logout_redirect_uri`·`backchannel_logout_uri`, `client_secret_ref`) |
-| | `oidc_authorization_codes` | 일회용 인가 코드 다이제스트, PKCE `S256`, `nonce`, `session_id`, `consumed_at` |
-| | `oidc_signing_keys` | `kid`, `RS256`, `activated_at`, `deactivated_at`, `key_ref` (키 원문 DB 미저장) |
-| | `oidc_token_grants` | `refresh_token_digest`, `access_token_digest`, `family_id`(재사용 감지 계열 폐기), `session_id`, `revoked_at` |
-| | `oidc_logout_deliveries` | `UNIQUE(client_id, sid)` 현재 기기 백채널 로그아웃 발송·재시도 큐 |
+| **나루닥스 문서** | `docs_documents` · `docs_blocks` · `docs_attachments` | 드라이브 파일과 루트 문서 연결, 블록 계층·순서·참조, 첨부 객체와 해시 |
+| **편집·복원** | `docs_changes` · `docs_snapshots` | 문서별 순번·변경 ID 중복 방지, 드라이브 버전과 복원 시점 대응 |
+| **DB** | `docs_databases` · `docs_properties` · `docs_rows` · `docs_views` | 속성·행 페이지·관계·보기·폼 정의, 개인·공용 구분 |
+| **협업** | `docs_access_rules` · `docs_threads` · `docs_suggestions` · `docs_notifications` | 제한 규칙, 댓글·제안 대상과 상태, 구독·알림 |
+| **업무** | `docs_automations` · `docs_runs` | 반복 템플릿·내부 작업의 조건, 실행 주체·중복 방지 키·결과 |
 | **카탈로그** | `categories` | `id`, `name`(UNIQUE, 규격 길이 제한), `sort_order` (초기 시드: 문서·저장소) |
-| | `services` | `id`, `slug`, `name`, `category_id`(단일 카테고리), `kind`(`native`/`oss`), `visible` (초기 시드: Litpage=문서, 드라이브=저장소) |
+| | `services` | `id`, `slug`, `name`, `category_id`(단일 카테고리), `kind`(`native`/`oss`), `visible` (전환 목표 `naru-docs`와 `drive` 모두 `native`) |
 | **드라이브·공유** | `drive_items` | 폴더·파일 공통 트리(`owner_id`, `parent_id`, `kind`, `name`, `trashed_at`, `original_parent_id`) |
-| | `drive_files` | 파일 메타(`item_id`, `current_revision_id`, `mime_type`, `is_litpage_doc`, `thumbnail_status`, `thumbnail_key`) |
+| | `drive_files` | 파일 메타(`item_id`, `current_revision_id`, `mime_type`, 문서 종류, `thumbnail_status`, `thumbnail_key`) |
 | | `file_revisions` | 버전 이력(`file_id`, `revision_no`, `object_key`, `size_bytes`, `sha256`, `created_at` — 최근 10개·30일 보관) |
-| | `litpage_storage_folders` | 회원별 Litpage 저장 폴더(`member_id` PK, `folder_item_id`) |
+| | `docs_storage_folders` | 회원별 나루닥스 저장 폴더(`member_id` PK, `folder_item_id`) |
 | | `member_file_shares` | 회원 공유(`file_id`, `grantee_member_id`, `role`(`view`/`edit`), `download_allowed`) |
 | | `public_file_links` | 비회원 공개 링크(`file_id` UNIQUE, `link_key_digest` 128비트+, `enabled`, `download_allowed`) |
-| **운영·감사·잡** | `admin_audit_logs` | 관리자 정지/해제·오픈소스 숨김/노출 감사 기록(`actor_id`, `action`, `target_type`, `target_id`, `request_id`, `occurred_at`) |
+| **운영·감사·잡** | `admin_audit_logs` | 관리자 정지/해제·서비스 숨김/노출 감사 기록(`actor_id`, `action`, `target_type`, `target_id`, `request_id`, `occurred_at`) |
 | | `deletion_events` | 백업 복원 후 탈퇴·휴지통 영구 삭제를 재적용하기 위한 삭제 원장(FK 없이 보존) |
 | | `background_jobs` | 썸네일·만료 삭제·임시 파일 정리·백업·경보 등 멱등 잡 상태 테이블 |
 
-*(※ 필요 시 분할 업로드 예외용 `upload_sessions` / `upload_parts` 테이블을 추가합니다.)*
+기존 `oidc_*` 테이블은 별도 의존성 확인 전까지 유지한다. `is_litpage_doc`와 `litpage_storage_folders`는 실제 사용 데이터와 소유권을 조사해 신규 형식과 대응시킨다. 빈 DB 설치와 기존 DB 업그레이드를 모두 검증한다. 분할 업로드는 `upload_sessions`와 `upload_parts`를 사용한다.
 
 ---
 
-## 6. API 계약 개요 (`/api/v1` + `/oidc` + 운영)
+## 6. API 계약 개요 (`/api/v1` 및 운영)
 
-아래 목록은 1차 출시 목표 계약이다. 현재 [HTTP 라우터](../crates/naru-http/src/lib.rs)에는 파일 선택 시 사용하는 `/view`가 등록돼 있다. 호버용 `/thumbnail`, `/litpage/open`, Litpage 저장·진입 API와 나루 OIDC 제공자 경로는 아직 등록되지 않았다. [화면별 준비 상태](04-CHECKLIST.md#화면별-준비-상태)를 기준으로 웹 연동 순서를 정한다.
+[현재 라우터](../crates/naru-http/src/lib.rs)와 구분해 아래에 목표 계약을 적는다. 호버용 `/thumbnail`, 나루닥스와 내장 서비스 노출 제어는 구현 전이다. 실제 연결 가능 여부는 [화면별 준비 상태](04-CHECKLIST.md#화면별-준비-상태)를 따른다.
 
 - **공통 오류 응답**: `{ "code": "ERROR_CODE", "message": "공개 안내", "requestId": "..." }` (`X-Request-Id` 헤더와 동일)
 - **주요 엔드포인트 그룹**:
   - **Auth**: `GET /auth/google/start`, `GET /auth/google/callback`, `GET /auth/session`, `POST /auth/session/refresh`, `POST /auth/logout`
   - **Account**: `GET/PATCH /account/profile`, `DELETE /account`
   - **Catalog & Legal**: `GET /catalog/categories`, `GET /catalog/services`, `GET /legal/{document}` (`terms`/`privacy`/`licenses`, `?lang=ko|en`)
-  - **Drive**: `GET /drive/items` (breadcrumbs 포함), `GET /drive/shared-with-me`, `POST /drive/folders`, `PATCH /drive/folders/{id}`, `POST /drive/uploads/file`, `POST /drive/uploads/folder` *(+ Cloudflare 예외 시 `/drive/uploads/sessions/*`)*, `GET /drive/files/{id}/download`, `GET /drive/files/{id}/view`, `GET /drive/files/{id}/thumbnail`, `POST /drive/files/{id}/litpage/open`
+  - **Drive**: `GET /drive/items` (breadcrumbs 포함), `GET /drive/shared-with-me`, `POST /drive/folders`, `PATCH /drive/folders/{id}`, `POST /drive/uploads/file`, `POST /drive/uploads/folder` *(+ Cloudflare 예외 시 `/drive/uploads/sessions/*`)*, `GET /drive/files/{id}/download`, `GET /drive/files/{id}/view`, `GET /drive/files/{id}/thumbnail`
   - **Trash**: `DELETE /drive/items/{id}`, `GET /drive/trash`, `POST /drive/trash/{id}/restore`
   - **Sharing & PublicLinks**: `POST /drive/files/{id}/share-recipient-lookup`, `GET/PUT/DELETE /drive/files/{id}/shares[/{memberId}]`, `GET /drive/files/{id}/edit-content`, `POST /drive/files/{id}/revisions`, `GET/PUT/DELETE /drive/files/{id}/link`, `GET /public/links/{linkKey}[/view|/download]`
-  - **Litpage**: `POST /litpage/entry`, `GET/PUT /litpage/storage-folder`, `PUT /litpage/results/{resultId}`
+  - **나루닥스 제안**　`GET/PUT /docs/storage-folder`, `POST /docs/documents`, `GET /docs/documents/{id}`, `POST /docs/documents/{id}/changes`, `GET /docs/documents/{id}/live`(WebSocket), `POST /docs/documents/{id}/restore`. 드라이브는 파일과 연결된 문서 ID로 연다.
+  - **추가 설계 대상**　DB·보기·폼·권한·자동화, 댓글·제안·검색·알림, 가져오기·내보내기는 각 단계에서 OpenAPI와 권한별 응답을 먼저 정의한다. 실시간 메시지는 별도로 버전 관리한다.
   - **Admin**: `GET /admin/members` (**20명 고정 페이지네이션**), `PUT /admin/members/{id}/suspension`, `GET /admin/open-sources`, `PUT /admin/open-sources/{id}/visibility`, `GET/POST/PATCH/DELETE /admin/categories[/{id}]`, `GET /admin/service-assignments`, `PUT /admin/services/{id}/category`
-  - **OIDC OP (루트 경로)**: `/.well-known/openid-configuration`, `/oidc/authorize`, `/oidc/token`, `/oidc/jwks`, `/oidc/userinfo`, `/oidc/end-session`
+  - **서비스 관리 제안**　기존 `/admin/open-sources`는 오픈소스 전용으로 유지한다. `GET /admin/services`와 `PUT /admin/services/{id}/visibility`에서 나루닥스 노출과 감사 기록을 지원한다.
   - **Health (운영 전용)**: `GET /livez`, `GET /readyz`
 
 ---
@@ -197,8 +209,8 @@ naruworks-platform/
    - **만료 스위프 (매시간)**: 휴지통 30일 만료 삭제 + 탈퇴 30일 보관 만료 삭제(`Asia/Seoul` 자정 경계) + `deletion_events` 기록
    - **미확정 임시 파일 정리**: 실패·취소된 업로드 임시 파일 및 만료 청크 정리
    - **비동기 썸네일 & 화면용 변환**: 업로드 확정 시 잡 등록, 중복·삭제 원본 건너뜀
-   - **백채널 로그아웃 재시도**: `oidc_logout_deliveries` 미전달 건 지수 백오프 재전송
-   - **일일 백업 (매일 03:00 KST)**: 회원 정보(`members`, `member_settings`) + 드라이브 파일만 백업, 30일 자동 만료. 복원 스크립트는 `deletion_events`를 재적용해 삭제 데이터 부활 방지
+   - **문서 작업**　저장 버전 생성·무결성 확인, 반복 작업·알림, 참조가 끝난 첨부와 이전 변경 기록 정리
+   - **일일 백업 (매일 03:00 KST)**: 회원 정보, 드라이브 파일과 나루닥스 복원 데이터(구조·변경·DB·댓글·제안·첨부·접근 제한)를 백업한다. 공유 허용·공개 링크·개인 설정은 제외하고 복원 시 내부 작업의 재실행을 막는다. 30일 자동 만료. 복원 스크립트는 `deletion_events`를 재적용해 삭제 데이터 부활 방지
    - **운영 경보**: 가입자 80·100명 도달 경보, 전체 저장 용량 임계치 경보(업로드·가입 차단 없음)
    - **로그 30일 만료 & 성공 지표 집계 분리**: 운영 로그 30일 후 삭제, PRD 성공 지표 일별 비식별 집계는 별도 보존
 2. **CI 파이프라인 (GitHub Actions)**:
@@ -210,9 +222,17 @@ naruworks-platform/
 
 ## 8. 수직 슬라이스 구현 로드맵
 
-1. **Slice 0 (기반 + 디자인 확정)**: Google Stitch 톤 선택 → `02-DESIGN.md` 토큰 확정 + Rust 5-크레이트 워크스페이스·PostgreSQL 초기 마이그레이션·CI 부트스트랩 + React/Vite 프로젝트 스캐폴딩
-2. **Slice 1 (인증·공통 셸·프로필·탈퇴)**: Google 로그인, 세션/CSRF, 홈, 공통 헤더·푸터, 프로필(표시 이름·한/영·라이트/다크), 탈퇴·30일 복구 풀스택 완성
-3. **Slice 2 (나루 드라이브 핵심)**: 폴더 CRUD, 1 GiB 업로드(Cloudflare 분할 예외 포함)·폴더 업로드·다운로드, PC 호버 썸네일, 휴지통(30일·복원)
-4. **Slice 3 (공유·비회원 링크·관리자)**: 회원 공유(`공유받은 파일`·충돌 사본·버전), 비회원 링크(화면용 뷰어), 관리자(회원 20명 페이지·정지 5분 차단·오픈소스·카테고리·감사 로그)
-5. **Slice 4 (Litpage OIDC SSO & 무손실 저장)**: 나루 OP ↔ Litpage 새 RP 부착, 백채널 통합 로그아웃(웹소켓 종료), 저장 폴더·Markdown/CSV+ZIP 사이드카 무손실 자동 저장·재열기
-6. **Slice 5 (운영 정비·QA·전면 전환)**: 백업/삭제 원장·경보·로그 마스킹, `04-CHECKLIST.md` 전수 검증, 스테이징 리허설 후 기존 Java·Keycloak에서 전면 전환 오픈
+Slice 0~3의 기반과 드라이브·공유·관리 API를 재사용한다. 웹 1차는 #113으로 반영됐다. 다음 작업은 드라이브 목록·폴더·상세다. 기존 웹 PR 순서와 아래 단계별 검증은 [체크리스트](04-CHECKLIST.md)에서 관리한다.
+
+| 단계 | 선행 조건과 결과 |
+| --- | --- |
+| 4.1 저장과 권한 | 웹 2차와 함께 문서 모델·세션·이관 샘플·권한 계약을 정한다. 실시간 병합을 작게 검증한 뒤 저장 형식을 확정한다. |
+| 4.2 첫 문서 | 폴더 선택 → 빈 문서 생성 → 블록 입력 → 자동 저장 → 드라이브 재열기를 연결한다. |
+| 4.3 편집과 페이지 | 공통 문서 구조 위에 복합 블록, 첨부, 탐색과 문서 관리 기능을 구현한다. |
+| 4.4 DB 원본 | 행 페이지·속성·권한을 먼저 구현하고 관계·계산·연결된 보기를 검증한다. |
+| 4.5 보기와 업무 | 전체 보기, 업무·반복·내부 자동화를 구현한다. 피드 댓글 등 공동 기능은 4.6에서 통합 검증한다. |
+| 4.6 협업 | 실시간 편집과 재연결, 댓글·제안, 알림, 공유·복원을 모든 문서 유형에 적용한다. |
+| 4.7 호환성과 전환 | 원본 대조·복원·권한 회귀·롤백을 통과한 뒤 카탈로그 전환을 준비한다. |
+| 5 출시 검증 | 백업·삭제·성능·접근성·운영 검증과 스테이징 리허설을 거쳐 공개한다. |
+
+AI 및 외부 확장은 별도 후속 단계에서 논의한다.

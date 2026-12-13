@@ -8,7 +8,7 @@
 
 ## 화면별 준비 상태
 
-`develop`의 [#120](https://github.com/HoBaeBang/naruworks-platform/pull/120) 반영 시점(`3852944`)을 기준으로 [실행 서버](../crates/naru-api/src/main.rs), [등록된 라우트](../crates/naru-http/src/lib.rs), [웹 화면](../web/src/App.tsx)을 구분한다. **웹 반영**은 해당 화면이 머지된 상태, **연결 가능**은 필요한 API가 있는 상태다. 실서비스 검증과 신규 나루닥스 작업은 아래에서 별도로 추적한다.
+`develop`의 [#122](https://github.com/HoBaeBang/naruworks-platform/pull/122) 반영 시점(`85c9e2d`)을 기준으로 [실행 서버](../crates/naru-api/src/main.rs), [등록된 라우트](../crates/naru-http/src/lib.rs), [웹 화면](../web/src/App.tsx)을 구분한다. **웹 반영**은 해당 화면이 머지된 상태, **연결 가능**은 필요한 API가 있는 상태다. 실서비스 검증과 신규 나루닥스 작업은 아래에서 별도로 추적한다.
 
 경로는 `/api/v1` 기준이다. `S-05S`는 `S-05`에 딸린 별도 보기다.
 
@@ -26,7 +26,7 @@
 | S-05S 공유받은 파일 | 웹 반영 | `/drive/shared-with-me`의 `effectiveRole`·`canEdit`·`downloadAllowed`에 따라 보기·편집·다운로드를 나눈다. 일반 텍스트는 `/edit-content`와 `/revisions`로 연결한다. 나루닥스는 별도 변경 경로를 사용한다. |
 | S-06 휴지통 | 웹 반영 | `DELETE /drive/items/{itemId}`, `/drive/trash`, `/drive/trash/{itemId}/restore`를 사용한다. 남은 날짜와 원래 위치는 서버 값을 쓴다. 만료 데이터 영구 삭제 배치는 별도다. |
 | S-07 회원 공유 | 웹 반영 | 파일별 `/share-recipient-lookup`·`/shares`로 대상 확인, 목록 조회, 권한 변경과 회수를 처리한다. 변경 후 화면을 유지하고 목록을 다시 읽는다. |
-| S-08 비회원 링크 | 연결 가능 | 소유자의 파일별 `/link`와 비회원의 `/public/links/{linkKey}`·`/view`·`/download`를 분리한다. 원본 다운로드 금지와 동일한 열람 불가 안내를 확인한다. |
+| S-08 비회원 링크 | 웹 반영 | 소유자의 파일별 `/link`와 비회원의 `/public/links/{linkKey}`·`/view`·`/download`를 분리한다. 원본 다운로드 금지와 동일한 열람 불가 안내를 확인한다. |
 | S-09 탈퇴 확인 | 연결 가능 | `DELETE /account` 후 로그인으로 이동한다. 재가입 시 복구 안내는 S-02에 표시한다. 30일 후 물리 삭제는 워커 검증 대상이다. |
 | S-10 로그인 차단 | 부분 가능 | 정지된 회원의 OAuth 콜백은 현재 `403 MEMBER_SUSPENDED` JSON을 반환한다. 직접 브라우저 이동에서 안내 화면으로 전환되는 경로를 서버와 합의하고 검증해야 한다. |
 | S-11 관리 탐색 | 연결 가능 | 세션의 `isAdmin`으로 메뉴를 분기하고 각 관리 API의 권한 거부도 처리한다. 별도 통계 API는 필요하지 않다. |
@@ -53,8 +53,8 @@
 | 2 · [#115 완료](https://github.com/HoBaeBang/naruworks-platform/pull/115) | S-05 목록·폴더·상세 | 빈 폴더와 페이지 추가 조회, 경로 이동, 폴더 생성·수정, 단건 선택과 파일별 미리보기 |
 | 3 · [#117 완료](https://github.com/HoBaeBang/naruworks-platform/pull/117) | S-05 업로드·다운로드, S-06 휴지통 | 폴더 구조·제외 사유·업로드 취소, 삭제 확인, 남은 일수와 원래 경로 복원 |
 | 4 · [#119 완료](https://github.com/HoBaeBang/naruworks-platform/pull/119) | S-05S·07 회원 공유와 일반 텍스트 편집 | 보기·편집 권한, 회수, 다운로드 제한, 편집 충돌과 사본 확인 |
-| **5 · 다음** | S-08 공개 링크와 소유자 링크 설정 | 별도 비로그인 브라우저에서 링크 열기, 다운로드 허용 전환, 비활성화와 복귀 |
-| 6 | S-15·16·09 프로필과 계정 | 변경값 저장 후 재접속, 표시 이름 오류, 탈퇴 확인과 재가입 복구 |
+| 5 · [#121 완료](https://github.com/HoBaeBang/naruworks-platform/pull/121) | S-08 공개 링크와 소유자 링크 설정 | 별도 비로그인 브라우저에서 링크 열기, 다운로드 허용 전환, 비활성화와 복귀 |
+| **6 · 다음** | S-15·16·09 프로필과 계정 | 변경값 저장 후 재접속, 표시 이름 오류, 탈퇴 확인과 재가입 복구 |
 | 7 | S-11~14 관리자(현재 API 범위) | 일반 회원 접근 차단, 정지·해제, 카탈로그 숨김 및 재배정 즉시 반영 |
 
 **실행 순서**　웹 2 → 3 → 4 → 5로 드라이브와 공유를 연결한다. 웹 6·7과 나루닥스 4.1 설계·병합 검증은 웹 2부터 병행할 수 있다. 4.2는 웹 2와 4.1 이후, 첨부는 웹 3 이후, 협업 통합은 웹 4·5 이후에 검증한다. 웹 7의 관리 화면을 확장해 전환 전 나루닥스 숨김과 감사를 검증한다.
@@ -78,6 +78,8 @@ S-10 콜백 전환과 썸네일 생성·조회는 서버 작업 후 연결한다
 ---
 
 ## 1. 인증·세션·공통 셸·프로필·탈퇴 (Slice 1)
+
+- [x] [웹 6차 브라우저 시험](../web/tests/profile.spec.ts)에서 표시 이름 검증·중복 안내, 언어·테마 저장과 재열기, 탈퇴 취소·완료·복구 안내를 모의 API로 확인했다. 실제 계정과 30일 보관 만료는 별도로 검증한다.
 
 로그인·홈 회귀 검사는 `web/`에서 `npm ci` 후 `npx playwright install chromium --only-shell`, `npm test`로 실행한다. 브라우저의 API 응답을 대체하는 검사이므로 실제 Google·PostgreSQL 연동 확인과 구분한다. 푸터의 공개 문의 주소는 웹 빌드 설정 `VITE_SUPPORT_EMAIL`에서 읽는다.
 

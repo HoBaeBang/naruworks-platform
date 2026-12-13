@@ -27,6 +27,7 @@ export function useSession() {
       void client.cancelQueries({ queryKey: sessionKey });
       client.removeQueries({ queryKey: ['catalog'] });
       client.removeQueries({ queryKey: ['drive'] });
+      client.removeQueries({ queryKey: ['account'] });
       client.setQueryData(sessionKey, null);
       if (!reason) navigate('/login', { replace: true });
     },

@@ -28,6 +28,10 @@ function useTheme(theme: Theme) {
 function Login({ expired }: { expired: boolean }) {
   const { t } = useTranslation();
   const { pathname, search } = useLocation();
+  const [withdrawn] = useState(() => sessionStorage.getItem('naru.withdrawn') === 'yes');
+  useEffect(() => {
+    sessionStorage.removeItem('naru.withdrawn');
+  }, []);
   const path =
     pathname === '/login'
       ? (new URLSearchParams(search).get('returnTo') ?? '/')
@@ -38,6 +42,7 @@ function Login({ expired }: { expired: boolean }) {
         <img className="emblem" src="/brand/paperboat.svg" alt="" />
         <strong>NaruWorks</strong>
         <h1>{t('loginTitle')}</h1>
+        {withdrawn && <p role="status">{t('prefs.complete')}</p>}
         {expired && <p role="alert">{t('expired')}</p>}
         <a className="google" href={googleStart(path)}>
           <img width="18" height="18" src="/brand/google.svg" alt="" />

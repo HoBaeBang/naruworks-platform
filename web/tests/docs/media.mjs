@@ -19,18 +19,22 @@ export async function media(page, address, step, reader, restrict) {
   await page.setViewportSize({ width: 1280, height: 1080 });
   await page.goto(address);
   await saved();
-  await page.getByRole('textbox', { name: '문서 제목' }).fill('아침을 여는 소리와 영상');
-  await page.getByRole('button', { name: '제목 저장' }).click();
-  await expect(page.getByRole('button', { name: '제목 저장' })).toHaveCount(0);
-
   async function insert(index, query, accept, fixture, name) {
-    step(query + ' 검색과 첨부');
-    await page.locator('.ProseMirror:visible').nth(index).focus();
-    await page.keyboard.press('/');
+    step(query + ' 슬래시 검색창 열기');
+    const body = page.locator('.ProseMirror:visible').nth(index);
+    await body.click();
+    await expect(body).toBeFocused();
+    await body.press('/');
+    const search = page.getByRole('searchbox', { name: '블록 검색' });
+    await expect(search).toBeFocused();
+    step(query + ' 검색 결과와 첫 항목 선택');
     await page.keyboard.insertText(query);
-    const pick = page.waitForEvent('filechooser');
-    await page.keyboard.press('Enter');
-    const chooser = await pick;
+    const first = page.getByRole('menuitem').first();
+    await expect(first).toHaveAccessibleName(query);
+    await expect(first).toHaveAttribute('data-active', 'true');
+    step(query + ' 파일 선택창 열기');
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), search.press('Enter')]);
+    step(query + ' 첨부 결과 확인');
     expect(await chooser.element().getAttribute('accept')).toBe(accept);
     const buffer = readFileSync('../crates/naru-http/tests/fixtures/' + fixture);
     await chooser.setFiles({ name, buffer, mimeType: 'application/octet-stream' });
@@ -39,6 +43,11 @@ export async function media(page, address, step, reader, restrict) {
   }
   await insert(0, '동영상', 'video/*', 'sunrise.webm', '바다의 아침.webm');
   await insert(1, '오디오', 'audio/*', 'notes.mp3', '시작 알림.mp3');
+  step('첨부 후 문서 제목 저장');
+  await page.getByRole('textbox', { name: '문서 제목' }).fill('아침을 여는 소리와 영상');
+  await page.getByRole('button', { name: '제목 저장' }).click();
+  await expect(page.getByRole('button', { name: '제목 저장' })).toHaveCount(0);
+
   const guest = await reader(track);
   const shared = guest.locator('.doc-media');
   await expect(shared).toHaveCount(2);

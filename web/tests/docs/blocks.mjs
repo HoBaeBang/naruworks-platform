@@ -1,3 +1,4 @@
+import { selection } from './selection.mjs';
 import { expect } from '@playwright/test';
 export async function blocks(page, step) {
   const other = await page.context().newPage();
@@ -128,4 +129,5 @@ export async function blocks(page, step) {
   await expect(text(3)).toHaveText('첫 번째');
   await expect(text(4)).toHaveText('두 번째');
   await page.unroute('**/blocks');
+  await selection(page, step, saved);
 }

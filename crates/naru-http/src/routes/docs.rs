@@ -346,10 +346,30 @@ pub async fn rename_document(
 pub enum BlockCommand {
     Add,
     Duplicate,
-    Split { offset: i32 },
-    Move { position: i32 },
+    Split {
+        offset: i32,
+    },
+    Move {
+        position: i32,
+    },
     Delete,
-    Convert { kind: String },
+    Convert {
+        kind: String,
+    },
+    /// 첫 블록 ID를 포함해 현재 문서 순서로 나열한 선택 목록
+    Batch {
+        ids: Vec<Uuid>,
+        command: BatchCommand,
+    },
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum BatchCommand {
+    Up,
+    Down,
+    Duplicate,
+    Delete,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -372,15 +392,24 @@ pub struct EditedBlock {
  params(("id"=Uuid,Path,description="문서 ID")),request_body=EditBlock,
  responses((status=200,body=EditedBlock,description="승인 순번과 생성된 블록 ID"),
  (status=403,description="편집 권한 또는 CSRF 확인 실패"),(status=404,description="열 수 없는 문서"),
- (status=409,description="기준 순번 충돌 또는 변경 ID 재사용"),(status=422,description="잘못된 위치·종류 또는 마지막 블록 삭제")))]
+ (status=409,description="기준 순번 충돌 또는 변경 ID 재사용"),(status=422,description="잘못된 위치·종류·선택 목록 또는 전체 블록 삭제")))]
 pub async fn edit_block(
     State(state): State<AppState>,
     session: CsrfVerifiedSession,
     Path(id): Path<Uuid>,
     Json(req): Json<EditBlock>,
 ) -> Result<Json<EditedBlock>, ApiError> {
-    use naru_core::application::docs::{BlockChange, BlockOperation};
+    use naru_core::application::docs::{BatchAction, BlockChange, BlockOperation};
     let operation = match req.operation {
+        BlockCommand::Batch { ids, command } => BlockOperation::Batch {
+            ids,
+            command: match command {
+                BatchCommand::Up => BatchAction::Up,
+                BatchCommand::Down => BatchAction::Down,
+                BatchCommand::Duplicate => BatchAction::Duplicate,
+                BatchCommand::Delete => BatchAction::Delete,
+            },
+        },
         BlockCommand::Add => BlockOperation::Add,
         BlockCommand::Duplicate => BlockOperation::Duplicate,
         BlockCommand::Split { offset } => BlockOperation::Split { offset },

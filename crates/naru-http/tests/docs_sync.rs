@@ -551,3 +551,10 @@ mod blocks;
 async fn docs_block_operations() {
     isolated(blocks::verify).await;
 }
+
+#[path = "docs/selection.rs"]
+mod selection;
+#[tokio::test]
+async fn docs_selection_is_atomic() {
+    isolated(selection::verify).await;
+}

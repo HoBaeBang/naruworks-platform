@@ -193,12 +193,14 @@ naruworks-platform/
 4. 새 버전을 발행할 때 현재 버전을 제외하고 최근 10개 또는 30일 범위를 벗어난 이전 패키지를 정리한다. 삭제된 버전과 발행하지 못한 임시 객체는 대기열에서 정리한다. 임시 객체에는 한 시간의 유예를 둔다.
 5. 편집 화면의 `복원 ZIP`은 `GET /api/v1/drive/files/{fileId}/download`를 사용한다. 서비스가 공개 상태이고 최신 승인 순번과 제목이 일치할 때만 소유자에게 `.naru-meta.zip`을 전달한다. 저장 중·보류 중에는 버튼을 비활성화한다. ZIP을 다시 가져와 기존 문서로 복원하는 작업은 후속 범위다.
 
-**4.3 블록 편집 첫 단계**
+**4.3 블록 편집과 다중 선택**
 
 1. [블록 마이그레이션](../crates/naru-adapters/migrations/20261213000006_docs_blocks.sql)은 기존 문단의 `kind`를 `paragraph`로 설정한다. 같은 문서 안에서 위치는 유일하다. `heading1`~`heading4`, `bullet`, `quote`를 지원한다.
 2. [블록 변경 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 서비스 노출과 편집 권한을 확인한다. 같은 사용자가 같은 `changeId`와 같은 내용으로 재시도하면 기존 승인 결과를 돌려준다. 새 구조 변경은 `baseSeq`가 현재 `headSeq`와 일치할 때만 적용한다. 오래된 요청은 409로 보류하고 마지막 블록 삭제와 잘못된 분할 경계는 422로 거부한다.
 3. 구조 변경과 `docs_changes`의 명령·생성 ID 기록, `head_seq`와 `structure_seq` 갱신을 한 트랜잭션으로 묶는다. `afterSeq`가 없거나 `structure_seq`보다 작으면 `fullSnapshot=true`로 전체 순서를 반환한다. 나머지는 `fullSnapshot=false`로 바뀐 문단만 반환한다.
 4. [편집기](../web/src/docs/editor.ts)는 분할 승인 전 새 문단의 입력을 임시로 보관하고 서버가 발급한 ID에 연결한다. 구조 충돌 시 자동 덮어쓰기를 중단한다. 복원 ZIP의 JSON과 CSV는 블록 종류를 보관하고 Markdown은 제목·글머리 목록·인용을 표시한다. 기존 ZIP은 그대로 유지한다.
+5. [다중 선택 처리기](../crates/naru-adapters/src/persistence/docs_selection.rs)는 문서를 잠근 뒤 선택 ID를 현재 순서와 대조한다. 빈 선택, 중복, 문서에 없는 ID, 순서 불일치, 경계를 넘는 이동과 전체 삭제를 거부한다. 선택한 각 묶음은 위·아래로 한 칸씩 이동하고 복제본은 마지막 선택 블록 뒤에 원래 순서대로 삽입한다. 삭제 후 위치는 0부터 다시 매긴다.
+6. 선택을 한 번에 처리하고 한 건의 변경과 승인 순번을 기록한다. 응답 유실 시 같은 명령을 재전송해도 최초 승인 순번을 반환한다. 원격 구조 변경이 도착하면 편집기는 이전 선택을 해제한다.
 
 #### 4.4.2 Litpage 내보내기 대조
 
@@ -265,7 +267,8 @@ naruworks-platform/
   - **Trash**: `DELETE /drive/items/{id}`, `GET /drive/trash`, `POST /drive/trash/{id}/restore`
   - **Sharing & PublicLinks**: `POST /drive/files/{id}/share-recipient-lookup`, `GET/PUT/DELETE /drive/files/{id}/shares[/{memberId}]`, `GET /drive/files/{id}/edit-content`, `POST /drive/files/{id}/revisions`, `GET/PUT/DELETE /drive/files/{id}/link`, `GET /public/links/{linkKey}[/view|/download]`
   - **나루닥스 문단 저장**　`GET /docs/documents/{id}`, `POST /docs/documents/{id}/changes`, `GET /docs/documents/{id}/live`(WebSocket).
-  - **나루닥스 블록 변경**　`POST /docs/documents/{id}/blocks`에 `changeId`, `blockId`, `baseSeq`, `operation`을 보낸다. `operation.action`은 `add`, `duplicate`, `delete`, `split`(UTF-16 단위 `offset`), `move`(0부터 시작하는 `position`), `convert`(`kind`) 중 하나다. 승인 순번 `seq`와 새로 만든 블록의 `createdBlockId`를 반환한다.
+  - **나루닥스 블록 변경**　`POST /docs/documents/{id}/blocks`에 `changeId`, `blockId`, `baseSeq`, `operation`을 보낸다. `operation.action`은 `add`, `duplicate`, `delete`, `split`(UTF-16 단위 `offset`), `move`(0부터 시작하는 `position`), `convert`(`kind`), `batch` 중 하나다. 승인 순번 `seq`를 반환하며 단일 블록 생성 시 `createdBlockId`도 제공한다.
+    - `batch`는 `operation.ids`에 선택한 ID를 문서 순서대로 넣고 첫 ID를 `blockId`로 보낸다. `operation.command`는 `up`, `down`, `duplicate`, `delete`를 지원한다. `createdBlockId`는 `null`이다. 클라이언트는 변경 전 기준 순번으로 전체 블록을 다시 조회해 복제본 ID와 순서를 반영한다.
   - **나루닥스 첫 문서**　`GET/PUT /docs/storage-folder`, `POST /docs/documents`, `PATCH /docs/documents/{id}`. 드라이브는 파일과 연결된 `documentId`로 연다.
   - **복원 제안**　`POST /docs/documents/{id}/restore`.
   - **추가 설계 대상**　DB·보기·폼·권한·자동화, 댓글·제안·검색·알림, 가져오기·내보내기는 각 단계에서 OpenAPI와 권한별 응답을 먼저 정의한다. 실시간 메시지는 별도로 버전 관리한다.

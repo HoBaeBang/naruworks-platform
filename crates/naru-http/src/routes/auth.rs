@@ -103,15 +103,45 @@ pub async fn start_google_login(
         .into_response())
 }
 
+// 브라우저의 최상위 문서 이동에서만 안내 화면을 연다. fetch·iframe·일반 API는 JSON 유지.
+fn is_html_navigation(headers: &HeaderMap) -> bool {
+    headers
+        .get("sec-fetch-mode")
+        .is_some_and(|v| v == "navigate")
+        && headers
+            .get("sec-fetch-dest")
+            .is_some_and(|v| v == "document")
+        && headers
+            .get_all(header::ACCEPT)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .any(|item| {
+                let mut parts = item.split(';').map(str::trim);
+                parts
+                    .next()
+                    .is_some_and(|mime| mime.eq_ignore_ascii_case("text/html"))
+                    && parts
+                        .filter_map(|param| param.split_once('='))
+                        .filter(|(key, _)| key.trim().eq_ignore_ascii_case("q"))
+                        .all(|(_, value)| {
+                            value
+                                .trim()
+                                .parse::<f32>()
+                                .is_ok_and(|q| q > 0.0 && q <= 1.0)
+                        })
+            })
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/auth/google/callback",
     tag = "Auth",
     params(GoogleCallbackQuery),
     responses(
-        (status = 303, description = "로그인 완료 후 복귀 주소 또는 취소 시 로그인 화면으로 이동"),
+        (status = 303, description = "로그인 완료 후 복귀 주소, 취소 시 로그인 화면, 정지 회원의 브라우저 문서 이동 시 차단 안내로 이동"),
         (status = 400, description = "잘못된 콜백 요청", body = crate::error::ErrorBody),
-        (status = 403, description = "정지된 계정", body = crate::error::ErrorBody)
+        (status = 403, description = "정지된 계정 (API 요청)", body = crate::error::ErrorBody)
     )
 )]
 pub async fn complete_google_login(
@@ -185,16 +215,24 @@ pub async fn complete_google_login(
                 .into_response())
         }
         Ok(CompleteLoginOutcome::Suspended { data_restored }) => {
-            let err_resp = ApiError::from_domain(
-                DomainError::Forbidden {
-                    code: "MEMBER_SUSPENDED",
-                    message: "정지된 계정입니다. 관리자에게 문의해 주세요.".to_string(),
-                },
-                &request_id,
-            )
-            .into_response();
+            let response = if is_html_navigation(&headers) {
+                Redirect::to("/login/blocked").into_response()
+            } else {
+                ApiError::from_domain(
+                    DomainError::Forbidden {
+                        code: "MEMBER_SUSPENDED",
+                        message: "정지된 계정입니다. 관리자에게 문의해 주세요.".to_string(),
+                    },
+                    &request_id,
+                )
+                .into_response()
+            };
 
-            let mut resp = (cleared_jar, err_resp).into_response();
+            let mut resp = (cleared_jar, response).into_response();
+            resp.headers_mut().insert(
+                header::REFERRER_POLICY,
+                HeaderValue::from_static("no-referrer"),
+            );
             resp.headers_mut()
                 .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             if data_restored {

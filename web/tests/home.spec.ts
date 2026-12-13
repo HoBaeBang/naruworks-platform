@@ -84,6 +84,55 @@ test('세션 회전 후 최신 CSRF로 로그아웃', async ({ page }) => {
   expect(api.logout).toBe(true);
 });
 
+test('정지 로그인 안내에서 한·영 전환과 키보드 복귀, 모바일과 새로고침', async ({ page }) => {
+  const api = await setup(page);
+  api.signedIn = false;
+  await page.route('**/api/v1/auth/google/start?**', (route) =>
+    route.fulfill({ status: 303, headers: { Location: '/login/blocked' } }),
+  );
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/drive');
+  await page.getByRole('link', { name: 'Google로 로그인' }).click();
+  await expect(page).toHaveURL('/login/blocked');
+  await expect(page.getByRole('alert')).toContainText('정지된 계정');
+  await expect(page.getByRole('banner')).toHaveCount(0);
+  await expect(page.getByRole('contentinfo')).toBeVisible();
+  await page.getByRole('button', { name: 'EN', exact: true }).press('Enter');
+  await expect(page.getByRole('alert')).toContainText('suspended');
+  await page.reload();
+  await expect(page.getByRole('alert')).toContainText('suspended');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('button', { name: '한국어' }).click();
+  await expect(page.getByRole('alert')).toContainText('정지된 계정');
+  await page.getByRole('button', { name: 'EN', exact: true }).press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Back to sign in' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL('/login');
+  await expect(page.getByRole('link', { name: 'Sign in with Google' })).toHaveAttribute(
+    'href',
+    '/api/v1/auth/google/start?returnTo=%2F',
+  );
+});
+
+test('열린 세션에서 정지된 회원의 문서 직접 진입은 해당 주소에서 차단한다', async ({ page }) => {
+  await setup(page);
+  await page.route('**/api/v1/catalog/services', (route) =>
+    route.fulfill({
+      json: { items: [{ id: '1', categoryId: '1', slug: 'naru-docs', name: '나루닥스' }] },
+    }),
+  );
+  await page.route('**/api/v1/docs/documents/*', (route) =>
+    route.fulfill({ status: 403, json: { code: 'MEMBER_SUSPENDED' } }),
+  );
+  const path = '/docs/' + crypto.randomUUID();
+  await page.goto(path);
+  await expect(page.getByRole('alert')).toContainText('문서를 열 수 없습니다');
+  await expect(page).toHaveURL(path);
+  await expect(page.locator('[contenteditable="true"]')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '로그인 화면으로' })).toHaveCount(0);
+});
+
 test('정지 계정은 5분 이내 갱신에서 차단', async ({ page }) => {
   const api = await setup(page);
   await page.clock.install();

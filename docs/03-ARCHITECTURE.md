@@ -97,7 +97,8 @@ naruworks-platform/
 3. **CSRF 보호(`X-CSRF-Token`)**: 서버 전용 CSRF 키 + 세션 쿠키 값의 HMAC-SHA-256으로 산출. `GET /api/v1/auth/session` 응답 헤더로 전달해 브라우저 메모리에만 보관하며, 모든 인증 변경 요청에서 상수 시간 비교 검증.
 4. **세션 수명**: `min(last_activity_at + 7일, login_started_at + 30일)` (UTC 경과 시간 기준). 자동 폴링·세션 갱신은 `last_activity_at`을 연장하지 않음.
 5. **정지 회원 5분 상한 차단 (`DEC-098·127·135`)**:
-   - 정지 저장 자체로 열린 세션을 즉시 강제 삭제하지 않되, **재로그인 · 세션 갱신(`POST /api/v1/auth/session/refresh`) · 나루닥스 진입·저장·실시간 재연결** 시 DB의 최신 `members.suspended`를 직렬화 조회해 즉시 차단(`403 MEMBER_SUSPENDED`).
+   - 정지 저장 자체로 열린 세션을 즉시 강제 삭제하지 않되, **재로그인 · 세션 갱신(`POST /api/v1/auth/session/refresh`) · 나루닥스 진입·저장·실시간 재연결** 시 DB의 최신 `members.suspended`를 직렬화 조회해 즉시 차단한다. API 응답은 `403 MEMBER_SUSPENDED`를 유지한다.
+   - 정지 회원의 Google 콜백에서 최상위 HTML 문서 이동(`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`, `Accept`에 허용된 `text/html`)만 `303 /login/blocked`로 보낸다. 주소에 `returnTo`나 인증 정보를 붙이지 않는다. 두 응답 모두 세션을 발급하지 않고 임시 쿠키를 지우며 `Cache-Control: no-store`와 `Referrer-Policy: no-referrer`를 설정한다. 보관 데이터 복구 시에만 `X-Naru-Data-Restored: true`를 반환한다.
    - 열린 세션과 편집 연결의 재판정 주기를 **5분 이내**로 설정해 정지 확정 후 최대 5분 안에 열린 세션의 차단 지점에 반영되도록 보장.
    - 열린 세션으로 나루닥스 직접 진입 차단 시 `S-10`으로 이동시키지 않고 진입 위치에서 차단 안내 반환.
 

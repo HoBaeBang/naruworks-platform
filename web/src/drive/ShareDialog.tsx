@@ -32,7 +32,7 @@ export function ShareDialog({
   item: Item;
   close: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const cache = useQueryClient();
   const [email, setEmail] = useState('');
   const [draft, setDraft] = useState<Grant | null>(null);
@@ -121,6 +121,13 @@ export function ShareDialog({
           <Icon item={item} />
           {item.name}
         </div>
+        {item.documentId && (
+          <p>
+            {i18n.language === 'en'
+              ? 'Naru Docs currently requires edit or download permission to open a document.'
+              : '현재 나루닥스 문서는 편집 또는 다운로드 권한이 있어야 열 수 있습니다.'}
+          </p>
+        )}
         {list.isPending ? (
           <Feedback text={t('loading')} />
         ) : list.isError ? (

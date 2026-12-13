@@ -49,10 +49,10 @@ impl AccountRepository for PgAccountRepository {
 
         let drive_used_bytes: i64 = sqlx::query_scalar(
             r#"
-            SELECT COALESCE(SUM(fr.size_bytes), 0)::BIGINT
+            SELECT COALESCE(SUM(COALESCE(doc.size_bytes,fr.size_bytes)), 0)::BIGINT
             FROM drive_items di
             JOIN drive_files df ON df.item_id = di.id
-            JOIN file_revisions fr ON fr.id = df.current_revision_id
+            LEFT JOIN file_revisions fr ON fr.id = df.current_revision_id LEFT JOIN docs_drive_entries doc ON doc.file_id = di.id
             WHERE di.owner_id = $1
             "#,
         )

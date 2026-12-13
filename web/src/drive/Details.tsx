@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -46,7 +47,8 @@ export function Icon({
     return <FileSpreadsheet {...props} className="sheet-icon" />;
   if (mime.includes('pdf')) return <FileText {...props} className="pdf-icon" />;
   if (mime.includes('zip')) return <FileArchive {...props} className="archive-icon" />;
-  if (mime.startsWith('text/')) return <FileText {...props} className="text-icon" />;
+  if (mime === 'application/vnd.naruworks.document' || mime.startsWith('text/'))
+    return <FileText {...props} className="text-icon" />;
   return <File {...props} />;
 }
 
@@ -166,7 +168,15 @@ export function Details({
   const content = (
     <div className="drive-detail">
       <div className="drive-preview">
-        {folder ? <Icon item={item} width={62} /> : <Preview scope={scope} item={item} />}
+        {item.documentId ? (
+          <Link className="drive-btn" to={'/docs/' + item.documentId}>
+            {i18n.language === 'en' ? 'Open in Naru Docs' : '나루닥스로 열기'}
+          </Link>
+        ) : folder ? (
+          <Icon item={item} width={62} />
+        ) : (
+          <Preview scope={scope} item={item} />
+        )}
       </div>
       <h2>{item.name}</h2>
       <dl>
@@ -195,11 +205,13 @@ export function Details({
             <Users size={15} />
             {t('share.title')}
           </button>
-          <button className="drive-btn" onClick={publicLink}>
-            <Link2 size={15} />
-            {t('public.title')}
-          </button>
-          {editText && (
+          {!item.documentId && (
+            <button className="drive-btn" onClick={publicLink}>
+              <Link2 size={15} />
+              {t('public.title')}
+            </button>
+          )}
+          {!item.documentId && editText && (
             <button className="drive-btn" onClick={editText}>
               <Pencil size={15} />
               {t('share.edit')}

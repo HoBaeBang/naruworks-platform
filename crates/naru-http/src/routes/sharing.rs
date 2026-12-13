@@ -118,6 +118,7 @@ pub struct ListSharedWithMeQuery {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedWithMeItemDto {
+    pub document_id: Option<Uuid>,
     pub file_id: Uuid,
     pub name: String,
     pub mime_type: String,
@@ -140,6 +141,7 @@ impl From<SharedWithMeItem> for SharedWithMeItemDto {
             name: i.name,
             mime_type: i.mime_type,
             size_bytes: i.size_bytes,
+            document_id: i.document_id,
             is_litpage_doc: i.is_litpage_doc,
             thumbnail_status: i.thumbnail_status,
             owner_name: i.owner_name,

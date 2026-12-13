@@ -4,7 +4,6 @@ import { createServer } from 'vite';
 
 const input = JSON.parse(readFileSync(0, 'utf8'));
 const vite = await createServer({
-  configFile: false,
   logLevel: 'silent',
   envFile: false,
   server: {
@@ -29,6 +28,7 @@ async function open(cookie) {
   const [name, value] = cookie.split('=');
   await context.addCookies([{ name, value, url, httpOnly: true, sameSite: 'Lax' }]);
   const page = await context.newPage();
+  page.setDefaultTimeout(12000);
   await page.goto(url + '/tests/docs/live.html#' + input.doc);
   await expect(page.locator('output')).toHaveText('저장됨', { timeout: 12000 });
   return page;
@@ -124,6 +124,84 @@ try {
   await expect(guest.locator('output')).toHaveText('연결 종료', { timeout: 10000 });
   await expect(block(guest)).toHaveCount(0);
   await expect(block(owner)).toHaveText('먼저 저장한 문장');
+  stage = '홈에서 첫 문서 만들기 취소';
+  await owner.goto(url + '/');
+  const link = (name) => owner.getByRole('link', { name, exact: true });
+  const click = (name) => owner.getByRole('button', { name, exact: true }).click();
+  const shot = async (name) => {
+    if (process.env.DOCS_ENTRY_SCREENSHOTS)
+      await owner.screenshot({
+        path: process.env.DOCS_ENTRY_SCREENSHOTS + '/' + name + '.png',
+        fullPage: true,
+      });
+  };
+  await link('나루닥스').click();
+  await link('취소').click();
+  const folder = async () => (await owner.request.get(url + '/api/v1/docs/storage-folder')).json();
+  expect((await folder()).folderId).toBeNull();
+  stage = '기본 폴더에 새 문서 생성';
+  await link('나루닥스').click();
+  const title = owner.getByRole('textbox', { name: '문서 제목' });
+  await title.fill('주간 회의');
+  await shot('create');
+  await click('문서 만들기');
+  await expect(owner.locator('output')).toHaveText('저장됨');
+  const address = owner.url();
+  const original = (await folder()).folderId;
+  expect(original).toBeTruthy();
+  stage = '제목 저장과 본문 줄바꿈';
+  await title.fill('주간 회의 노트');
+  await click('제목 저장');
+  await expect(owner.getByRole('button', { name: '제목 저장' })).toHaveCount(0);
+  const body = owner.locator('.ProseMirror');
+  await body.click();
+  await owner.keyboard.insertText('이번 주에는 첫 문서를 함께 작성합니다.');
+  await owner.keyboard.press('Enter');
+  await owner.keyboard.insertText('금요일까지 각자 맡은 내용을 채워 주세요.');
+  await expect(owner.locator('output')).toHaveText('저장됨');
+  const snapshot = async () =>
+    (await owner.request.get(url + '/api/v1/docs/documents/' + address.split('/').pop())).json();
+  const saved = await snapshot();
+  expect(saved.blocks[0].text).toBe(
+    '이번 주에는 첫 문서를 함께 작성합니다.\n금요일까지 각자 맡은 내용을 채워 주세요.',
+  );
+  await shot('editor');
+  stage = '새 폴더 생성과 기본 위치 변경';
+  await owner.goto(url + '/docs');
+  await owner.locator('.doc-location').click();
+  await click('새 폴더');
+  await owner.getByRole('textbox', { name: '폴더 이름' }).fill('프로젝트');
+  await click('만들기');
+  await click('프로젝트');
+  await click('이 폴더 사용');
+  await expect(title).toBeVisible();
+  expect((await folder()).folderId).not.toBe(original);
+  await title.fill('두 번째 문서');
+  await click('문서 만들기');
+  await expect(owner.locator('output')).toHaveText('저장됨');
+  stage = '드라이브에서 기존 위치의 같은 문서 재열기';
+  await link('내 드라이브').click();
+  await link('naru-docs').click();
+  await link('주간 회의 노트').click();
+  await expect(owner).toHaveURL(address);
+  await expect(title).toHaveValue(saved.title);
+  await expect(body).toHaveText(saved.blocks[0].text);
+  expect(await snapshot()).toEqual(saved);
+  await owner.setViewportSize({ width: 390, height: 844 });
+  await expect(owner.locator('output')).toHaveText('저장됨');
+  expect(await owner.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await shot('mobile');
+  stage = '열린 문서에서 테마와 언어 변경';
+  await click('회원 메뉴');
+  await click('어둡게');
+  await expect(owner.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await click('EN');
+  await expect(owner.locator('output')).toHaveText('Saved');
+  await expect(body).toHaveText(saved.blocks[0].text);
+  await owner.reload();
+  await expect(owner.locator('output')).toHaveText('Saved');
+  await expect(owner.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(body).toHaveText(saved.blocks[0].text);
 } catch (error) {
   console.error('실패한 단계', stage, error.name);
   process.exitCode = 1;

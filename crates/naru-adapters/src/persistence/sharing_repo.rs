@@ -363,7 +363,7 @@ impl SharingRepository for PgSharingRepository {
                 df.mime_type,
                 df.is_litpage_doc,
                 df.thumbnail_status,
-                fr.size_bytes,
+                doc.document_id, COALESCE(doc.size_bytes,fr.size_bytes) AS size_bytes,
                 mfs.role,
                 mfs.download_allowed,
                 owner.withdrawn_at AS owner_withdrawn_at,
@@ -372,10 +372,11 @@ impl SharingRepository for PgSharingRepository {
             FROM member_file_shares mfs
             JOIN drive_items di ON di.id = mfs.file_id
             JOIN drive_files df ON df.item_id = di.id
-            JOIN file_revisions fr ON fr.id = df.current_revision_id
+            LEFT JOIN file_revisions fr ON fr.id = df.current_revision_id
+            LEFT JOIN docs_drive_entries doc ON doc.file_id=di.id
             JOIN members owner ON owner.id = di.owner_id
             LEFT JOIN member_settings owner_ms ON owner_ms.member_id = owner.id
-            WHERE mfs.grantee_member_id = $1
+            WHERE mfs.grantee_member_id = $1 AND (fr.id IS NOT NULL OR doc.document_id IS NOT NULL)
               AND di.kind = 'file'
               AND di.trashed_at IS NULL
             ORDER BY di.updated_at DESC, di.id ASC
@@ -417,6 +418,7 @@ impl SharingRepository for PgSharingRepository {
                 !owner_withdrawn && (stored_role == ShareRole::Edit || stored_download);
 
             active_items.push(SharedWithMeItem {
+                document_id: row.get("document_id"),
                 file_id,
                 name: row.get("name"),
                 mime_type: row.get("mime_type"),
@@ -755,6 +757,7 @@ impl SharingRepository for PgSharingRepository {
 
             Ok(SaveRevisionOutcome::Updated {
                 file: DriveItemSummary {
+                    document_id: None,
                     id: cmd.file_id,
                     parent_id,
                     kind: DriveItemKind::File,
@@ -876,6 +879,7 @@ impl SharingRepository for PgSharingRepository {
 
             Ok(SaveRevisionOutcome::ConflictCopyCreated {
                 conflict_copy: DriveItemSummary {
+                    document_id: None,
                     id: copy_item_id,
                     parent_id,
                     kind: DriveItemKind::File,
@@ -1026,6 +1030,20 @@ impl SharingRepository for PgSharingRepository {
     ) -> Result<RawPublicLinkRow, DomainError> {
         self.verify_owned_active_file(owner_id, file_id).await?;
 
+        if enabled
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM docs_documents WHERE file_id=$1)",
+            )
+            .bind(file_id)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|_| DomainError::Internal("문서 확인 실패".into()))?
+        {
+            return Err(DomainError::Forbidden {
+                code: "DOCUMENT_LINK_UNAVAILABLE",
+                message: "나루닥스 문서는 아직 공개 링크를 지원하지 않습니다.".into(),
+            });
+        }
         let row = sqlx::query(
             r#"
             INSERT INTO public_file_links (file_id, link_key_digest, link_key_sealed, enabled, download_allowed, created_at, updated_at)

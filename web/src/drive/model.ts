@@ -5,6 +5,7 @@ import { ApiError, get } from '../api';
 export type Scope = { sessionId: string; expire: () => void };
 export type Crumb = { id: string; name: string };
 export type Item = Crumb & {
+  documentId?: string | null;
   parentId: string | null;
   kind: 'folder' | 'file';
   sizeBytes: number | null;
@@ -53,7 +54,8 @@ export function size(bytes: number | null, language: string) {
     ['B', 'KB', 'MB', 'GB'][unit]
   );
 }
-export function kind(item: Pick<Item, 'isLitpageDoc' | 'name' | 'mimeType'>) {
+export function kind(item: Pick<Item, 'documentId' | 'isLitpageDoc' | 'name' | 'mimeType'>) {
+  if (item.documentId) return 'Naru Docs';
   if (item.isLitpageDoc) return 'Litpage';
   const ext = /\.([a-z\d]{1,8})$/i.exec(item.name);
   return ext?.[1].toUpperCase() ?? item.mimeType;

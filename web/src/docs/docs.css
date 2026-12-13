@@ -1,0 +1,137 @@
+.doc-start,
+.doc-paper {
+  background: var(--nw-bg-surface);
+  box-shadow: var(--lift);
+  border: 1px solid var(--nw-border-subtle);
+  border-radius: 24px;
+  padding: clamp(22px, 4vw, 46px);
+  width: min(100%, 520px);
+  font-size: 14px;
+}
+.doc-start form,
+.doc-folders {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.doc-brand,
+.doc-tools,
+.doc-tools a,
+.doc-location,
+.doc-paper form {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.doc-brand {
+  font-weight: 600;
+  color: var(--nw-accent-text);
+  margin-bottom: 8px;
+}
+.doc-start h1 {
+  font-size: 30px;
+  text-align: left;
+  margin: 0;
+}
+.doc-start input,
+.doc-location {
+  width: 100%;
+  margin-top: 8px;
+  border: 1px solid var(--nw-border-subtle);
+  border-radius: 12px;
+  padding: 13px;
+  font-size: 16px;
+  text-align: left;
+}
+.doc-location {
+  color: var(--nw-accent-text);
+  font-size: 14px;
+  background: var(--nw-bg-sidebar);
+}
+.doc-location span {
+  flex: 1;
+  overflow-wrap: anywhere;
+  color: var(--nw-text-primary);
+  font-size: 15px;
+}
+.doc-start p,
+.doc-tools {
+  color: var(--nw-text-muted);
+  font-size: 13px;
+}
+.doc-start form p {
+  margin-top: -10px;
+}
+.doc-start .drive-controls {
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+.doc-start .drive-btn {
+  padding: 10px 17px;
+}
+.doc-start [role='alert'],
+.doc-paper [role='alert'] {
+  margin-top: 16px;
+  color: var(--nw-text-primary);
+  border-left: 3px solid var(--nw-status-danger);
+  padding-left: 12px;
+}
+.doc-paper {
+  width: min(100%, 940px);
+  min-height: 65vh;
+  align-self: start;
+}
+.doc-tools {
+  justify-content: space-between;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--nw-border-subtle);
+}
+.doc-paper form {
+  margin: clamp(20px, 4vw, 48px) auto 12px;
+  max-width: 720px;
+  flex-wrap: wrap;
+}
+.doc-paper input {
+  font-size: clamp(24px, 4vw, 38px);
+  letter-spacing: -0.04em;
+  font-weight: 700;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+.doc-body {
+  max-width: 720px;
+  margin: auto;
+  font-size: 17px;
+  line-height: 1.9;
+  word-break: break-word;
+}
+.doc-body .ProseMirror {
+  padding: 4px 0;
+  outline: none;
+  caret-color: var(--nw-accent-text);
+}
+.doc-body .ProseMirror:only-child {
+  min-height: 34vh;
+}
+.doc-body
+  .ProseMirror[contenteditable='true']:has(p:only-child > br:only-child):not(:focus)::before {
+  content: '글을 작성해 보세요';
+  position: absolute;
+  color: var(--nw-text-muted);
+  pointer-events: none;
+}
+:lang(en).ProseMirror[contenteditable='true']:has(p:only-child > br:only-child):not(
+    :focus
+  )::before {
+  content: 'Start writing';
+}
+@media (max-width: 600px) {
+  .doc-paper,
+  .doc-start {
+    border-radius: 16px;
+    padding: 20px;
+  }
+  .doc-start .drive-btn {
+    padding-inline: 11px;
+  }
+}

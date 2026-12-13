@@ -146,7 +146,7 @@ naruworks-platform/
 
 #### 4.4.1 공동 편집 시험과 저장 계약
 
-**4.1의 기술 선택**　첫 문서 구현에는 ProseMirror를 본문 편집기로, Yjs와 y-prosemirror를 동시 입력 병합 후보로 사용한다. 문단 단위 서식과 브라우저 입력을 ProseMirror가 처리하고, 브라우저 간 독립 시험에서는 Yjs가 같은 텍스트의 변경을 병합한다. 실제 서버와의 연동 시험에서는 문단의 변경 범위와 입력 문자열을 보내고 서버가 위치를 보정한다. 문서 트리·DB·권한은 나루닥스가 관리한다. 현재 [시험 화면](../web/tests/docs/probe.ts)은 `web/tests/`에서만 실행하며 운영 번들에 편집기를 추가하지 않는다.
+**4.1의 기술 선택**　첫 문서 구현에는 ProseMirror를 본문 편집기로, Yjs와 y-prosemirror를 동시 입력 병합 후보로 사용한다. 문단 단위 서식과 브라우저 입력을 ProseMirror가 처리하고, 브라우저 간 독립 시험에서는 Yjs가 같은 텍스트의 변경을 병합한다. 실제 서버와의 연동 시험에서는 문단의 변경 범위와 입력 문자열을 보내고 서버가 위치를 보정한다. 문서 트리·DB·권한은 나루닥스가 관리한다. Yjs [시험 화면](../web/tests/docs/probe.ts)은 테스트 전용이다. [나루닥스 화면](../web/src/docs/Docs.tsx)은 진입할 때 ProseMirror를 불러오고, 실제 서버 시험과 [저장 처리](../web/src/docs/editor.ts)를 공유한다.
 
 | 단위 | 저장할 값과 불변 조건 |
 | --- | --- |
@@ -178,6 +178,13 @@ naruworks-platform/
 - [ProseMirror 시험 편집기](../web/tests/docs/live.ts)는 한글 조합이 끝나면 문단의 이전 값과 입력에서 달라진 범위를 찾는다. 제출한 변경 ID와 내용을 승인 확인까지 메모리에 유지한다. WebSocket 재접속 시 승인 순번을 비교하고 누락된 문단을 다시 읽는다. 응답만 유실된 경우 최초 요청을 그대로 재전송한다.
 - 겹친 수정은 미승인 입력을 보존하고 자동 저장을 멈춘다. 권한 회수 시에는 미승인 입력도 화면에서 제거한다. 탭을 닫으면 메모리의 미승인 입력이 사라진다. 운영 UI, 장기 오프라인 복구, Yjs 형식의 서버 호환성, 서식·트리 병합, 충돌 사본 저장, 이력 정리와 부하 검증은 남아 있다.
 
+**4.2 첫 문서 구현 범위**
+
+- `naru-docs`를 기본 숨김 상태로 등록한다. 공개된 경우 홈에서 Litpage 준비 타일 대신 나루닥스를 표시한다. 기존 파일과 서비스 설정은 보존한다. 관리자 노출 제어와 전환은 별도 작업이다.
+- 새 문서 화면은 회원별 저장 위치를 조회한다. 미설정 또는 휴지통에 든 위치는 `null`을 반환한다. 생성 요청에 활성 폴더 ID를 보내면 본인 소유인지 확인한다. `null`이면 루트의 `naru-docs` 폴더를 재사용하거나 만든다. 선택 위치, 드라이브 항목, 파일, 문서, 첫 문단을 한 트랜잭션으로 저장한다. 위치 설정만 바꾸면 기존 파일은 이동하지 않는다.
+- 제목은 드라이브 항목 이름으로 관리한다. 소유자만 `expectedTitle`과 현재 이름이 일치할 때 변경할 수 있다. 본문은 줄바꿈을 포함한 일반 텍스트 한 문단(UTF-8 64 KiB)으로 시작한다. `headSeq`는 본문의 승인 순번이다. 재열기와 용량 계산은 PostgreSQL의 문단을 사용한다.
+- 복원 패키지 생성 전에는 파일의 `current_revision_id`가 비어 있다. 일반 파일 미리보기·다운로드와 공개 링크 생성을 제공하지 않는다. 공유받은 문서는 편집 또는 원문 읽기 권한이 있는 경우에만 열린다.
+
 #### 4.4.2 Litpage 내보내기 대조
 
 [합성 문서 시험](../web/tests/docs/litpage-export.mjs)에서 저장소의 [내보내기 코드](../services/litpage/apps/server/src/content/render.ts)를 임시 DB에 실행했다. 이 결과는 해당 샘플에 한정한다.
@@ -202,7 +209,7 @@ naruworks-platform/
 
 ## 5. PostgreSQL 핵심 데이터 모델
 
-아래는 목표 모델이다. `docs_documents`·`docs_blocks`·`docs_changes`의 문단 저장 구조는 [추가 마이그레이션](../crates/naru-adapters/migrations/20261213000001_docs.sql)에 있다. 나머지 나루닥스 테이블은 설계 후보다.
+아래는 목표 모델이다. `docs_documents`·`docs_blocks`·`docs_changes`의 문단 저장 구조는 [추가 마이그레이션](../crates/naru-adapters/migrations/20261213000001_docs.sql)에 있다. 회원별 `docs_storage_folders`와 용량 조회 뷰 `docs_drive_entries`는 [첫 문서 마이그레이션](../crates/naru-adapters/migrations/20261213000003_docs_entry.sql)에 있다. 나머지 나루닥스 테이블은 설계 후보다.
 
 | 그룹 | 테이블 | 핵심 역할 및 제약 |
 | --- | --- | --- |
@@ -232,7 +239,7 @@ naruworks-platform/
 
 ## 6. API 계약 개요 (`/api/v1` 및 운영)
 
-[현재 라우터](../crates/naru-http/src/lib.rs)와 구분해 아래에 목표 계약을 적는다. 호버용 `/thumbnail`, 나루닥스 생성·복원과 내장 서비스 노출 제어는 구현 전이다. 실제 연결 가능 여부는 [화면별 준비 상태](04-CHECKLIST.md#화면별-준비-상태)를 따른다.
+[현재 라우터](../crates/naru-http/src/lib.rs)와 구분해 아래에 목표 계약을 적는다. 호버용 `/thumbnail`, 나루닥스 복원과 내장 서비스 노출 제어는 구현 전이다. 실제 연결 가능 여부는 [화면별 준비 상태](04-CHECKLIST.md#화면별-준비-상태)를 따른다.
 
 - **공통 오류 응답**: `{ "code": "ERROR_CODE", "message": "공개 안내", "requestId": "..." }` (`X-Request-Id` 헤더와 동일)
 - **주요 엔드포인트 그룹**:
@@ -243,7 +250,8 @@ naruworks-platform/
   - **Trash**: `DELETE /drive/items/{id}`, `GET /drive/trash`, `POST /drive/trash/{id}/restore`
   - **Sharing & PublicLinks**: `POST /drive/files/{id}/share-recipient-lookup`, `GET/PUT/DELETE /drive/files/{id}/shares[/{memberId}]`, `GET /drive/files/{id}/edit-content`, `POST /drive/files/{id}/revisions`, `GET/PUT/DELETE /drive/files/{id}/link`, `GET /public/links/{linkKey}[/view|/download]`
   - **나루닥스 문단 저장**　`GET /docs/documents/{id}`, `POST /docs/documents/{id}/changes`, `GET /docs/documents/{id}/live`(WebSocket).
-  - **나루닥스 제안**　`GET/PUT /docs/storage-folder`, `POST /docs/documents`, `POST /docs/documents/{id}/restore`. 드라이브는 파일과 연결된 문서 ID로 연다.
+  - **나루닥스 첫 문서**　`GET/PUT /docs/storage-folder`, `POST /docs/documents`, `PATCH /docs/documents/{id}`. 드라이브는 파일과 연결된 `documentId`로 연다.
+  - **복원 제안**　`POST /docs/documents/{id}/restore`.
   - **추가 설계 대상**　DB·보기·폼·권한·자동화, 댓글·제안·검색·알림, 가져오기·내보내기는 각 단계에서 OpenAPI와 권한별 응답을 먼저 정의한다. 실시간 메시지는 별도로 버전 관리한다.
   - **Admin**: `GET /admin/members` (**20명 고정 페이지네이션**), `PUT /admin/members/{id}/suspension`, `GET /admin/open-sources`, `PUT /admin/open-sources/{id}/visibility`, `GET/POST/PATCH/DELETE /admin/categories[/{id}]`, `GET /admin/service-assignments`, `PUT /admin/services/{id}/category`
   - **서비스 관리 제안**　기존 `/admin/open-sources`는 오픈소스 전용으로 유지한다. `GET /admin/services`와 `PUT /admin/services/{id}/visibility`에서 나루닥스 노출과 감사 기록을 지원한다.

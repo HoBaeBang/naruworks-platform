@@ -160,10 +160,10 @@ function Items({ scope }: { scope: Scope }) {
                       return (
                         <tr key={item.id} data-active={active} onClick={show}>
                           <td>
-                            {folder ? (
+                            {folder || item.documentId ? (
                               <Link
                                 className="item-name"
-                                to={path(item.id)}
+                                to={item.documentId ? '/docs/' + item.documentId : path(item.id)}
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 {name}

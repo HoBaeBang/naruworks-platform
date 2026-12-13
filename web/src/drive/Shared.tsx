@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -29,6 +30,7 @@ function asItem(file: Received): Item {
 }
 export function supportsEdit(file: Item) {
   return (
+    !file.documentId &&
     !file.isLitpageDoc &&
     (file.sizeBytes ?? 0) < 2 * 1024 * 1024 &&
     /^(text\/|application\/(json|xml)(;|$))/i.test(file.mimeType ?? '')
@@ -45,6 +47,7 @@ function editable(file: Received) {
 
 export function Shared({ scope }: { scope: Scope }) {
   const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
   const [id, select] = useState<string | null>(null);
   const query = useInfiniteQuery({
     queryKey: ['drive', scope.sessionId, 'received'],
@@ -105,7 +108,9 @@ export function Shared({ scope }: { scope: Scope }) {
                 return (
                   <tr
                     key={file.fileId}
-                    onClick={() => select(file.fileId)}
+                    onClick={() =>
+                      file.documentId ? navigate('/docs/' + file.documentId) : select(file.fileId)
+                    }
                     data-active={file.fileId === id}
                   >
                     <td>

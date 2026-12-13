@@ -1,3 +1,4 @@
+use crate::domain::auth::SessionRecord;
 use crate::domain::error::DomainError;
 use async_trait::async_trait;
 use uuid::Uuid;
@@ -15,7 +16,14 @@ pub struct DocumentHead {
     pub can_edit: bool,
 }
 
+pub struct StorageFolder {
+    pub id: Uuid,
+    pub name: String,
+}
+
 pub struct DocumentSnapshot {
+    pub title: String,
+    pub is_owner: bool,
     pub head: DocumentHead,
     pub file_id: Uuid,
     pub blocks: Vec<Paragraph>,
@@ -112,6 +120,24 @@ impl TextRange {
 
 #[async_trait]
 pub trait DocsRepository: Send + Sync {
+    async fn storage(&self, session: &SessionRecord) -> Result<Option<StorageFolder>, DomainError>;
+    async fn set_storage(
+        &self,
+        session: &SessionRecord,
+        folder: Option<Uuid>,
+    ) -> Result<StorageFolder, DomainError>;
+    async fn create(
+        &self,
+        session: &SessionRecord,
+        folder: Option<Uuid>,
+        title: &str,
+    ) -> Result<Uuid, DomainError>;
+    async fn rename(
+        &self,
+        access: DocumentAccess,
+        old: &str,
+        title: &str,
+    ) -> Result<String, DomainError>;
     async fn head(&self, access: DocumentAccess) -> Result<DocumentHead, DomainError>;
     async fn snapshot(
         &self,

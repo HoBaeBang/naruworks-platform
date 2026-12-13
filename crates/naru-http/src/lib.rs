@@ -97,7 +97,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/legal/{document}", get(get_legal_document))
         .route(
             "/api/v1/docs/documents/{id}",
-            get(routes::docs::get_document),
+            get(routes::docs::get_document).patch(routes::docs::rename_document),
+        )
+        .route(
+            "/api/v1/docs/storage-folder",
+            get(routes::docs::storage_folder).put(routes::docs::set_storage_folder),
+        )
+        .route(
+            "/api/v1/docs/documents",
+            post(routes::docs::create_document),
         )
         .route(
             "/api/v1/docs/documents/{id}/changes",

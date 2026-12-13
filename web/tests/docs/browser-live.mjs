@@ -165,6 +165,23 @@ try {
   expect(saved.blocks[0].text).toBe(
     '이번 주에는 첫 문서를 함께 작성합니다.\n금요일까지 각자 맡은 내용을 채워 주세요.',
   );
+  stage = '승인된 문서 복원 ZIP 받기';
+  const backup = owner.getByRole('button', { name: '복원 ZIP' });
+  await expect(backup).toBeEnabled();
+  await expect
+    .poll(
+      async () => {
+        const response = await owner.request.get(
+          url + '/api/v1/drive/files/' + saved.driveFileId + '/download',
+        );
+        return response.status();
+      },
+      { timeout: 12000 },
+    )
+    .toBe(200);
+  const [download] = await Promise.all([owner.waitForEvent('download'), backup.click()]);
+  expect(download.suggestedFilename()).toBe('주간 회의 노트.naru-meta.zip');
+  expect(await download.failure()).toBeNull();
   await shot('editor');
   stage = '새 폴더 생성과 기본 위치 변경';
   await owner.goto(url + '/docs');
@@ -202,6 +219,34 @@ try {
   await expect(owner.locator('output')).toHaveText('Saved');
   await expect(owner.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(body).toHaveText(saved.blocks[0].text);
+  stage = '실제 편집 화면의 저장 중 표시와 응답 유실 복구';
+  const resend = [];
+  let firstRequest;
+  await owner.route('**/changes', async (route) => {
+    resend.push(route.request().postDataJSON().changeId);
+    if (resend.length === 1) firstRequest = route;
+    else await route.continue();
+  });
+  await body.fill('자동 재시도 후에도 한 번만 저장합니다.');
+  await expect.poll(() => Boolean(firstRequest)).toBe(true);
+  await expect(owner.locator('output')).toHaveText('Saving');
+  await expect(owner.getByRole('button', { name: 'Backup ZIP' })).toBeDisabled();
+  expect((await firstRequest.fetch()).ok()).toBe(true);
+  await firstRequest.abort('failed');
+  await expect(owner.locator('output')).toHaveText('Saved', { timeout: 10000 });
+  expect(resend).toHaveLength(2);
+  expect(resend[1]).toBe(resend[0]);
+  expect((await snapshot()).headSeq).toBe(saved.headSeq + 1);
+  await owner.unroute('**/changes');
+  stage = '편집 화면의 충돌 보류 중 복원 ZIP 비활성화';
+  await owner.route('**/changes', (r) =>
+    r.fulfill({ status: 409, json: { code: 'DOC_RESYNC_REQUIRED' } }),
+  );
+  await body.fill('저장 보류 중 원문');
+  await expect(owner.locator('output')).toHaveText('Save paused');
+  await expect(owner.getByRole('button', { name: 'Backup ZIP' })).toBeDisabled();
+  await expect(body).toHaveText('저장 보류 중 원문');
+  expect((await snapshot()).headSeq).toBe(saved.headSeq + 1);
 } catch (error) {
   console.error('실패한 단계', stage, error.name);
   process.exitCode = 1;

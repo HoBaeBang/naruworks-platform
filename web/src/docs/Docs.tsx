@@ -2,7 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
-import { Folder, FolderPlus, ChevronRight, ArrowRight, FileText, HardDrive } from 'lucide-react';
+import {
+  Download,
+  Folder,
+  FolderPlus,
+  ChevronRight,
+  ArrowRight,
+  FileText,
+  HardDrive,
+} from 'lucide-react';
 import { change, get } from '../api';
 import { Feedback } from '../Common';
 import { type Scope, useDriveError, useFolder } from '../drive/model';
@@ -242,10 +250,67 @@ const english: Record<State, string> = {
   '재연결 중': 'Reconnecting',
   '보기 전용': 'Read only',
 };
+function PackageDownload({
+  file,
+  title,
+  disabled,
+}: {
+  file: string;
+  title: string;
+  disabled: boolean;
+}) {
+  const { label } = useLabels();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState(false);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
+  async function download() {
+    if (busy || disabled) return;
+    setBusy(true);
+    setProblem(false);
+    const controller = new AbortController();
+    active.current = controller;
+    try {
+      const response = await fetch(
+        '/api/v1/drive/files/' + encodeURIComponent(file) + '/download',
+        { signal: controller.signal, cache: 'no-store' },
+      );
+      if (!response.ok || response.headers.get('content-type') !== 'application/zip')
+        throw new Error();
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = title + '.naru-meta.zip';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch {
+      if (!controller.signal.aborted) setProblem(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="package-download">
+      <button type="button" disabled={busy || disabled} onClick={download}>
+        <Download size={15} />
+        {label('복원 ZIP', 'Backup ZIP')}
+      </button>
+      {problem && (
+        <p role="alert">
+          {label(
+            '최신 복원 파일을 받을 수 없습니다. 잠시 후 다시 시도해 주세요.',
+            'Latest backup unavailable. Please try again shortly.',
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
 function Editor({ scope, id }: { scope: Scope; id: string }) {
   const { t, label, title } = useLabels();
   const root = useRef<HTMLDivElement>(null);
-  const [doc, opened] = useState<Pick<Snapshot, 'title' | 'isOwner'>>();
+  const [doc, opened] = useState<Pick<Snapshot, 'title' | 'isOwner' | 'driveFileId'>>();
   const [draft, set] = useState('');
   const [state, report] = useState<State>();
   const dirtyTitle = useRef(false);
@@ -256,9 +321,9 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
       root.current!,
       id,
       scope.sessionId,
-      ({ title, isOwner }) => {
+      ({ title, isOwner, driveFileId }) => {
         dirtyTitle.current = false;
-        opened({ title, isOwner });
+        opened({ title, isOwner, driveFileId });
         set(title);
       },
       (s) => {
@@ -298,6 +363,14 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
           <HardDrive size={17} />
           {t('files.my')}
         </Link>
+        {doc?.isOwner && (
+          <PackageDownload
+            key={doc.title}
+            title={doc.title}
+            file={doc.driveFileId}
+            disabled={draft.trim() !== doc.title || state !== '저장됨'}
+          />
+        )}
         <output>
           {state === '저장됨' && doc && draft.trim() !== doc.title
             ? label('제목 미저장', 'Unsaved title')

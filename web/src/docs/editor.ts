@@ -2,6 +2,7 @@ import { ApiError, change, get, getSession } from '../api';
 import { difference, Paragraph } from './paragraph';
 
 export type Snapshot = {
+  driveFileId: string;
   title: string;
   isOwner: boolean;
   headSeq: number;

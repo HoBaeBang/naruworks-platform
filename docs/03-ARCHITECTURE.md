@@ -183,7 +183,15 @@ naruworks-platform/
 - `naru-docs`를 기본 숨김 상태로 등록한다. 공개된 경우 홈에서 Litpage 준비 타일 대신 나루닥스를 표시한다. 기존 파일과 서비스 설정은 보존한다. 관리자 노출 제어와 전환은 별도 작업이다.
 - 새 문서 화면은 회원별 저장 위치를 조회한다. 미설정 또는 휴지통에 든 위치는 `null`을 반환한다. 생성 요청에 활성 폴더 ID를 보내면 본인 소유인지 확인한다. `null`이면 루트의 `naru-docs` 폴더를 재사용하거나 만든다. 선택 위치, 드라이브 항목, 파일, 문서, 첫 문단을 한 트랜잭션으로 저장한다. 위치 설정만 바꾸면 기존 파일은 이동하지 않는다.
 - 제목은 드라이브 항목 이름으로 관리한다. 소유자만 `expectedTitle`과 현재 이름이 일치할 때 변경할 수 있다. 본문은 줄바꿈을 포함한 일반 텍스트 한 문단(UTF-8 64 KiB)으로 시작한다. `headSeq`는 본문의 승인 순번이다. 재열기와 용량 계산은 PostgreSQL의 문단을 사용한다.
-- 복원 패키지 생성 전에는 파일의 `current_revision_id`가 비어 있다. 일반 파일 미리보기·다운로드와 공개 링크 생성을 제공하지 않는다. 공유받은 문서는 편집 또는 원문 읽기 권한이 있는 경우에만 열린다.
+- 패키지 생성 전에는 `current_revision_id`가 비어 있다. 일반 파일 미리보기와 공개 링크는 제공하지 않는다. 공유받은 문서는 편집 또는 원문 읽기 권한이 있는 경우에만 열린다.
+
+**4.2 문단 복원 버전**
+
+1. `naru-worker`는 API와 같은 PostgreSQL과 파일 저장소를 사용한다. 10초마다 현재 드라이브 버전과 문서의 승인 순번 또는 제목이 다른 문서를 최대 32개 고른다. 문서와 파일을 잠시 잠가 같은 시점의 문단을 읽고 잠금을 해제한다.
+2. [패키지 처리기](../crates/naru-adapters/src/persistence/docs_packages.rs)는 `document.json`에 문서·드라이브·문단 ID, 순서, 제목, 본문과 승인 순번을 보관한다. `document.md`는 읽기용이고 `blocks.csv`는 문단 목록이다. 수식으로 해석될 수 있는 CSV 셀은 이스케이프한다. `manifest.json`에 각 파일의 SHA-256과 크기를 기록한다. 아직 DB 표나 첨부가 포함되지 않는다.
+3. 새 ZIP을 독립된 키에 쓴 뒤 저장된 바이트를 다시 읽어 비교한다. 승인 순번·제목·기존 리비전과 파일 활성 상태가 그대로일 때만 드라이브 리비전, 복원 버전, 현재 버전 포인터를 한 트랜잭션으로 변경한다. 실패 시 기존 버전과 승인 본문은 유지된다. 다음 주기에 다시 시도하며 이미 최신인 경우 건너뛴다.
+4. 새 버전을 발행할 때 현재 버전을 제외하고 최근 10개 또는 30일 범위를 벗어난 이전 패키지를 정리한다. 삭제된 버전과 발행하지 못한 임시 객체는 대기열에서 정리한다. 임시 객체에는 한 시간의 유예를 둔다.
+5. 편집 화면의 `복원 ZIP`은 `GET /api/v1/drive/files/{fileId}/download`를 사용한다. 서비스가 공개 상태이고 최신 승인 순번과 제목이 일치할 때만 소유자에게 `.naru-meta.zip`을 전달한다. 저장 중·보류 중에는 버튼을 비활성화한다. ZIP을 다시 가져와 기존 문서로 복원하는 작업은 후속 범위다.
 
 #### 4.4.2 Litpage 내보내기 대조
 
@@ -209,7 +217,7 @@ naruworks-platform/
 
 ## 5. PostgreSQL 핵심 데이터 모델
 
-아래는 목표 모델이다. `docs_documents`·`docs_blocks`·`docs_changes`의 문단 저장 구조는 [추가 마이그레이션](../crates/naru-adapters/migrations/20261213000001_docs.sql)에 있다. 회원별 `docs_storage_folders`와 용량 조회 뷰 `docs_drive_entries`는 [첫 문서 마이그레이션](../crates/naru-adapters/migrations/20261213000003_docs_entry.sql)에 있다. 나머지 나루닥스 테이블은 설계 후보다.
+아래는 목표 모델이다. `docs_documents`·`docs_blocks`·`docs_changes`의 문단 저장 구조는 [추가 마이그레이션](../crates/naru-adapters/migrations/20261213000001_docs.sql)에 있다. 회원별 `docs_storage_folders`와 용량 조회 뷰 `docs_drive_entries`는 [첫 문서 마이그레이션](../crates/naru-adapters/migrations/20261213000003_docs_entry.sql)에 있다. 복원 버전의 `docs_packages`와 파일 정리 대기열 `docs_package_cleanup`은 [패키지 마이그레이션](../crates/naru-adapters/migrations/20261213000005_docs_packages.sql)에 있다. 나머지 나루닥스 테이블은 설계 후보다.
 
 | 그룹 | 테이블 | 핵심 역할 및 제약 |
 | --- | --- | --- |

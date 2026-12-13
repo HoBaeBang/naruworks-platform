@@ -1,0 +1,263 @@
+//! 승인된 문단을 한 시점에 읽고 검증한 ZIP만 드라이브 버전으로 공개한다.
+use super::sharing_repo::PgSharingRepository;
+use bytes::Bytes;
+use naru_core::application::ports::ObjectStore;
+use naru_core::domain::{
+    error::DomainError,
+    sharing::{FILE_REVISION_RETENTION_DAYS, MAX_FILE_REVISIONS},
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::{PgPool, Row};
+use std::io::{Cursor, Write};
+use uuid::Uuid;
+use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+fn failed<T>(_: T) -> DomainError {
+    DomainError::Internal("나루닥스 복원 파일 처리 실패".into())
+}
+fn hash(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct Block {
+    id: Uuid,
+    position: i32,
+    last_seq: i64,
+    text: String,
+}
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct Document {
+    schema_version: i32,
+    document_id: Uuid,
+    drive_file_id: Uuid,
+    title: String,
+    snapshot_seq: i64,
+    blocks: Vec<Block>,
+}
+
+pub struct Candidate {
+    doc: Document,
+    previous: Option<Uuid>,
+}
+
+fn archive(doc: &Document) -> Result<Bytes, DomainError> {
+    let json = serde_json::to_vec(doc).map_err(failed)?;
+    // 현재 지원하는 일반 텍스트는 실행 가능한 HTML과 링크로 해석하지 않는다.
+    let mut markdown = format!(
+        "# {}\n\n",
+        doc.title
+            .chars()
+            .flat_map(|c| if c.is_ascii_punctuation() {
+                vec!['\\', c]
+            } else {
+                vec![c]
+            })
+            .collect::<String>()
+    );
+    let mut csv = String::from("position,blockId,lastSeq,text\r\n");
+    for b in &doc.blocks {
+        for line in b.text.split('\n') {
+            markdown.push_str("    ");
+            markdown.push_str(line);
+            markdown.push('\n');
+        }
+        markdown.push('\n');
+        // 스프레드시트 수식 실행을 막고 원문은 문서 JSON에 보존한다.
+        let prefix = if b.text.trim_start().starts_with(['=', '+', '-', '@'])
+            || b.text.starts_with(['\t', '\r', '\n'])
+        {
+            "'"
+        } else {
+            ""
+        };
+        csv.push_str(&format!(
+            "{},{},{},\"{}{}\"\r\n",
+            b.position,
+            b.id,
+            b.last_seq,
+            prefix,
+            b.text.replace('"', "\"\"")
+        ));
+    }
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let mut files = serde_json::Map::new();
+    for (name, content) in [
+        ("document.json", json.as_slice()),
+        ("document.md", markdown.as_bytes()),
+        ("blocks.csv", csv.as_bytes()),
+    ] {
+        zip.start_file(name, opts).map_err(failed)?;
+        zip.write_all(content).map_err(failed)?;
+        files.insert(
+            name.to_owned(),
+            serde_json::json!({"sha256":hash(content),"size":content.len()}),
+        );
+    }
+    zip.start_file("manifest.json", opts).map_err(failed)?;
+    serde_json::to_writer(&mut zip,&serde_json::json!({"formatVersion":1,"documentId":doc.document_id,"snapshotSeq":doc.snapshot_seq,"files":files})).map_err(failed)?;
+    Ok(zip.finish().map_err(failed)?.into_inner().into())
+}
+
+// 제목과 본문이 모두 같은 리비전만 완료 상태다. 실패한 항목이 다른 문서를 가로막지 않게 순환한다.
+pub async fn pending(pool: &PgPool) -> Result<Vec<Uuid>, DomainError> {
+    sqlx::query_scalar("WITH selected AS (
+        SELECT d.id FROM docs_documents d
+        JOIN drive_items i ON i.id=d.file_id
+        JOIN drive_files f ON f.item_id=i.id
+        LEFT JOIN docs_packages p ON p.revision_id=f.current_revision_id
+        WHERE d.schema_version=1 AND i.trashed_at IS NULL
+          AND (p.snapshot_seq IS DISTINCT FROM d.head_seq OR p.title IS DISTINCT FROM i.name)
+        ORDER BY d.package_attempt_at NULLS FIRST,d.id LIMIT 32 FOR UPDATE OF d SKIP LOCKED
+    ) UPDATE docs_documents d SET package_attempt_at=now() FROM selected s WHERE s.id=d.id RETURNING d.id")
+        .fetch_all(pool).await.map_err(failed)
+}
+
+pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, DomainError> {
+    let mut tx = pool.begin().await.map_err(failed)?;
+    let Some(row) = sqlx::query(
+        "SELECT d.file_id,d.head_seq,i.name,f.current_revision_id FROM docs_documents d
+        JOIN drive_items i ON i.id=d.file_id JOIN drive_files f ON f.item_id=i.id
+        LEFT JOIN docs_packages p ON p.revision_id=f.current_revision_id
+        WHERE d.id=$1 AND d.schema_version=1 AND i.trashed_at IS NULL
+          AND (p.snapshot_seq IS DISTINCT FROM d.head_seq OR p.title IS DISTINCT FROM i.name)
+        FOR SHARE OF d,i,f",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(failed)?
+    else {
+        return Ok(None);
+    };
+    let file = row.get("file_id");
+    if !PgSharingRepository::is_item_active_chain_tx(&mut tx, file).await? {
+        return Ok(None);
+    }
+    let blocks = sqlx::query(
+        "SELECT id,position,last_seq,body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(failed)?
+    .into_iter()
+    .map(|r| Block {
+        id: r.get("id"),
+        position: r.get("position"),
+        last_seq: r.get("last_seq"),
+        text: r.get("body"),
+    })
+    .collect();
+    tx.commit().await.map_err(failed)?;
+    Ok(Some(Candidate {
+        previous: row.get("current_revision_id"),
+        doc: Document {
+            schema_version: 1,
+            document_id: id,
+            drive_file_id: file,
+            title: row.get("name"),
+            snapshot_seq: row.get("head_seq"),
+            blocks,
+        },
+    }))
+}
+
+impl Candidate {
+    // 늦게 완료되었거나 중복 실행된 작업은 현재 버전을 바꾸지 않는다.
+    pub async fn publish(
+        self,
+        pool: &PgPool,
+        store: &dyn ObjectStore,
+    ) -> Result<bool, DomainError> {
+        let doc = self.doc;
+        let data = archive(&doc)?;
+        let digest = hash(&data);
+        let rev = Uuid::new_v4();
+        let key = format!("docs-packages/{}/{rev}.naru-meta.zip", doc.document_id);
+        sqlx::query("INSERT INTO docs_package_cleanup(object_key,due_at) VALUES ($1,now()+interval '1 hour')")
+            .bind(&key).execute(pool).await.map_err(failed)?;
+        if store.put_bytes(&key, data.clone()).await? != digest
+            || store.get_bytes(&key).await? != data
+        {
+            return Err(failed(()));
+        }
+        let mut tx = pool.begin().await.map_err(failed)?;
+        let claimed =
+            sqlx::query("DELETE FROM docs_package_cleanup WHERE object_key=$1 AND due_at>now()")
+                .bind(&key)
+                .execute(&mut *tx)
+                .await
+                .map_err(failed)?
+                .rows_affected();
+        let current=sqlx::query("SELECT 1 FROM docs_documents d JOIN drive_items i ON i.id=d.file_id JOIN drive_files f ON f.item_id=i.id
+         WHERE d.id=$1 AND d.file_id=$2 AND d.head_seq=$3 AND i.name=$4 AND i.trashed_at IS NULL AND d.schema_version=1
+         AND f.current_revision_id IS NOT DISTINCT FROM $5 FOR UPDATE OF d,i,f")
+         .bind(doc.document_id).bind(doc.drive_file_id).bind(doc.snapshot_seq).bind(&doc.title).bind(self.previous)
+         .fetch_optional(&mut *tx).await.map_err(failed)?;
+        if claimed != 1
+            || current.is_none()
+            || !PgSharingRepository::is_item_active_chain_tx(&mut tx, doc.drive_file_id).await?
+        {
+            tx.rollback().await.map_err(failed)?;
+            return Ok(false);
+        }
+        sqlx::query("INSERT INTO file_revisions(id,file_id,revision_no,object_key,size_bytes,sha256)
+           SELECT $1,$2,COALESCE(MAX(revision_no),0)+1,$3,$4,$5 FROM file_revisions WHERE file_id=$2")
+           .bind(rev).bind(doc.drive_file_id).bind(key).bind(data.len() as i64).bind(digest).execute(&mut *tx).await.map_err(failed)?;
+        sqlx::query("INSERT INTO docs_packages(revision_id,document_id,snapshot_seq,title) VALUES ($1,$2,$3,$4)")
+           .bind(rev).bind(doc.document_id).bind(doc.snapshot_seq).bind(doc.title).execute(&mut *tx).await.map_err(failed)?;
+        sqlx::query("UPDATE drive_files SET current_revision_id=$1 WHERE item_id=$2")
+            .bind(rev)
+            .bind(doc.drive_file_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(failed)?;
+        sqlx::query("WITH ranked AS (SELECT r.id,r.created_at,ROW_NUMBER() OVER(ORDER BY r.revision_no DESC) AS rn
+           FROM file_revisions r JOIN docs_packages p ON p.revision_id=r.id WHERE r.file_id=$1)
+           DELETE FROM file_revisions r USING ranked k WHERE r.id=k.id AND r.id<>$2
+           AND (k.rn>$3 OR k.created_at<now()-make_interval(days=>$4))")
+           .bind(doc.drive_file_id).bind(rev).bind(MAX_FILE_REVISIONS as i64).bind(FILE_REVISION_RETENTION_DAYS as i32)
+           .execute(&mut *tx).await.map_err(failed)?;
+        tx.commit().await.map_err(failed)?;
+        Ok(true)
+    }
+}
+
+pub async fn cleanup(pool: &PgPool, store: &dyn ObjectStore) -> Result<(), DomainError> {
+    let keys: Vec<String> = sqlx::query_scalar(
+        "SELECT object_key FROM docs_package_cleanup WHERE due_at<=now() ORDER BY due_at LIMIT 64",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(failed)?;
+    for key in keys {
+        if key.starts_with("docs-packages/") && store.delete_if_exists(&key).await.is_ok() {
+            sqlx::query("DELETE FROM docs_package_cleanup WHERE object_key=$1")
+                .bind(key)
+                .execute(pool)
+                .await
+                .map_err(failed)?;
+        }
+    }
+    Ok(())
+}
+pub async fn tick(pool: &PgPool, store: &dyn ObjectStore) -> Result<(), DomainError> {
+    cleanup(pool, store).await?;
+    for id in pending(pool).await? {
+        match capture(pool, id).await {
+            Ok(Some(job)) => {
+                if job.publish(pool, store).await.is_err() {
+                    tracing::warn!("나루닥스 복원 파일 발행 재시도 예정");
+                }
+            }
+            Ok(None) => {}
+            Err(_) => tracing::warn!("나루닥스 문서 조회 재시도 예정"),
+        }
+    }
+    Ok(())
+}

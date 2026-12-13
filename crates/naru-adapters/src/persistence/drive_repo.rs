@@ -679,8 +679,8 @@ impl DriveRepository for PgDriveRepository {
             SELECT
                 di.id AS file_id,
                 di.owner_id,
-                di.name,
-                df.mime_type,
+                CASE WHEN d.id IS NULL THEN di.name ELSE di.name || '.naru-meta.zip' END AS name,
+                CASE WHEN d.id IS NULL THEN df.mime_type ELSE 'application/zip' END AS mime_type,
                 fr.size_bytes,
                 fr.object_key,
                 m.withdrawn_at AS owner_withdrawn_at,
@@ -690,10 +690,14 @@ impl DriveRepository for PgDriveRepository {
             FROM drive_items di
             JOIN drive_files df ON df.item_id = di.id
             JOIN file_revisions fr ON fr.id = df.current_revision_id
+            LEFT JOIN docs_documents d ON d.file_id=di.id
+            LEFT JOIN docs_packages p ON p.revision_id=fr.id AND p.document_id=d.id
             JOIN members m ON m.id = di.owner_id
             LEFT JOIN member_file_shares mfs
                 ON mfs.file_id = di.id AND mfs.grantee_member_id = $2
             WHERE di.id = $1 AND di.kind = 'file'
+              AND (d.id IS NULL OR (di.owner_id=$2 AND p.snapshot_seq=d.head_seq AND p.title=di.name
+                  AND EXISTS(SELECT 1 FROM services WHERE slug='naru-docs' AND kind='native' AND visible)))
             "#,
         )
         .bind(file_id)

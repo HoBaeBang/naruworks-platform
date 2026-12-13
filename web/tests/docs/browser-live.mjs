@@ -15,7 +15,7 @@ import { createServer } from 'vite';
 const input = JSON.parse(readFileSync(0, 'utf8'));
 const vite = await createServer({
   logLevel: 'silent',
-  cacheDir: input.markdown ? 'node_modules/.vite-markdown' : undefined,
+  cacheDir: input.editorSuite ? 'node_modules/.vite-editor' : undefined,
   envFile: false,
   server: {
     host: '127.0.0.1',
@@ -234,30 +234,6 @@ async function run() {
   await mentions(owner, (label) => {
     stage = label;
   });
-  stage = '일반 표 검증 문서 만들기';
-  await owner.goto(url + '/docs');
-  await title.fill('출시 전 점검표');
-  await click('문서 만들기');
-  await expect(owner.locator('output')).toHaveText('저장됨');
-  await tables(owner, (label) => {
-    stage = label;
-  });
-  stage = '원문 검증 문서 만들기';
-  await owner.goto(url + '/docs');
-  await title.fill('출시 준비 · 진행률 계산과 검토 절차');
-  await click('문서 만들기');
-  await expect(owner.locator('output')).toHaveText('저장됨');
-  await sources(owner, (label) => {
-    stage = label;
-  });
-  stage = '다중 서식 검증 문서 만들기';
-  await owner.goto(url + '/docs');
-  await title.fill('첫 화면 개편 회의록');
-  await click('문서 만들기');
-  await expect(owner.locator('output')).toHaveText('저장됨');
-  await ranges(owner, (label) => {
-    stage = label;
-  });
   stage = '드라이브에서 기존 위치의 같은 문서 재열기';
   await link('내 드라이브').click();
   await link('naru-docs').click();
@@ -311,11 +287,24 @@ async function run() {
   expect((await snapshot()).headSeq).toBe(saved.headSeq + 1);
 }
 try {
-  if (input.markdown) {
+  if (input.editorSuite) {
     const owner = await open(input.owner);
     const step = (label) => {
       stage = label;
     };
+    // 기존 두 브라우저 시나리오와 실행 시간을 나눈다. 각 검사는 새 문서에서 시작한다.
+    for (const [name, verify] of [
+      ['출시 전 점검표', tables],
+      ['출시 준비 · 진행률 계산과 검토 절차', sources],
+      ['첫 화면 개편 회의록', ranges],
+    ]) {
+      step(name + ' 검증 문서 만들기');
+      await owner.goto(url + '/docs');
+      await owner.getByRole('textbox', { name: '문서 제목' }).fill(name);
+      await owner.getByRole('button', { name: '문서 만들기', exact: true }).click();
+      await expect(owner.locator('output')).toHaveText('저장됨');
+      await verify(owner, step);
+    }
     await markdown(owner, url, step);
     await paste(owner, url, step);
     await attachments(owner, url, step);

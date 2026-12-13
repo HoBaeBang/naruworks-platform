@@ -8,11 +8,11 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, false).await;
 }
 
-pub(super) async fn verify_markdown(pool: &PgPool, fixture: Fixture) {
+pub(super) async fn verify_editor(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, true).await;
 }
 
-async fn run(pool: &PgPool, fixture: Fixture, markdown: bool) {
+async fn run(pool: &PgPool, fixture: Fixture, editor_suite: bool) {
     let Fixture {
         key,
         owner,
@@ -61,7 +61,7 @@ async fn run(pool: &PgPool, fixture: Fixture, markdown: bool) {
         .expect("Node.js 실행 실패");
     let config = json!({
         "origin": format!("http://{addr}"),"doc":doc,"file":file,"member":guest.member,
-        "owner":owner.cookie,"guest":guest.cookie,"markdown":markdown
+        "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite
     });
     child
         .stdin
@@ -81,7 +81,7 @@ async fn run(pool: &PgPool, fixture: Fixture, markdown: bool) {
         std::fs::remove_dir_all(root).unwrap();
     }
     assert!(status.success(), "나루닥스 브라우저 통합 검사 실패");
-    if markdown {
+    if editor_suite {
         let found: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM docs_blocks WHERE kind='checklist' AND checked)",
         )

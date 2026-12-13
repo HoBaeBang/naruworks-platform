@@ -498,12 +498,12 @@ async fn browser_live() {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
-async fn browser_live_markdown_paste_and_attachments() {
+async fn browser_live_editor() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
         "테스트용 PostgreSQL이 필요합니다."
     );
-    isolated(browser::verify_markdown).await;
+    isolated(browser::verify_editor).await;
 }
 
 #[path = "docs/browser.rs"]

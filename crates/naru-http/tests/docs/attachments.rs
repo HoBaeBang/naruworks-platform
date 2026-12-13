@@ -4,7 +4,7 @@ use naru_core::application::ports::ObjectStore;
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read};
 
-async fn upload(
+pub(super) async fn upload(
     app: &Router,
     client: &Client,
     path: &str,

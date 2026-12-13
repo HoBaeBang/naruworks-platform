@@ -193,11 +193,19 @@ naruworks-platform/
 4. 새 버전을 발행할 때 현재 버전을 제외하고 최근 10개 또는 30일 범위를 벗어난 이전 패키지를 정리한다. 삭제된 버전과 발행하지 못한 임시 객체는 대기열에서 정리한다. 임시 객체에는 한 시간의 유예를 둔다.
 5. 편집 화면의 `복원 ZIP`은 `GET /api/v1/drive/files/{fileId}/download`를 사용한다. 서비스가 공개 상태이고 최신 승인 순번과 제목이 일치할 때만 소유자에게 `.naru-meta.zip`을 전달한다. 저장 중·보류 중에는 버튼을 비활성화한다. ZIP을 다시 가져와 기존 문서로 복원하는 작업은 후속 범위다.
 
+**4.3 하위 페이지와 경로**
+
+1. [마이그레이션](../crates/naru-adapters/migrations/20261214000004_docs_pages.sql)은 드라이브 항목과 문서 ID를 그대로 둔다. 루트는 문서 자체다. 하위 페이지만 `docs_pages`에 ID·부모·형제 순서·제목으로 저장한다. 기존 `docs_blocks`, `docs_changes`, `docs_edit_history`의 새 열 `page_id`는 루트에서 NULL이다. 위치 제약에 `NULLS NOT DISTINCT`를 적용해 루트의 블록과 직속 하위 페이지도 각각 위치 중복을 막는다.
+2. [트리와 경로](../web/src/docs/PageTree.tsx)는 `/docs/{id}`와 `/docs/{id}/pages/{pageId}`로 연결한다. `GET /api/v1/docs/documents/{id}`의 선택 쿼리 `pageId`가 없으면 루트를 연다. `pages`는 문서 전체의 하위 페이지 목록이다. `blocks`와 실행 취소·다시 실행 대상은 현재 페이지만 반환한다. 다른 문서의 페이지나 읽을 수 없는 문서는 404다.
+3. `POST /api/v1/docs/documents/{id}/changes`와 `/blocks`는 JSON 본문, `/attachments` 업로드는 쿼리에 선택 값 `pageId`를 받는다. [페이지 명령](../crates/naru-adapters/src/persistence/docs_pages.rs)은 `/blocks`에 현재 페이지의 기준 블록 ID·변경 ID·기준 순번과 함께 보낸다. `createPage`는 클라이언트가 만든 UUID인 `id`와 `title`로 마지막 자식과 빈 첫 문단을 함께 만든다. `renamePage`는 한 줄 제목 1~200자를 받는다. `movePage`는 대상 `parentId`(루트는 null)와 이동 후 0부터 세는 `position`을 받는다. 루트 이동·개명, 잘못된 부모와 자기·자손 아래로의 이동은 422다. 루트 개명에는 기존 소유자 전용 문서 PATCH를 쓴다.
+4. 변경은 문서 잠금과 원문·편집 권한을 확인하고 같은 `headSeq`와 변경 ID 공간을 쓴다. 동일 재전송에 최초 승인 순번을 반환하며 다른 페이지로 같은 변경 ID를 보내거나 오래된 순번의 구조 명령을 보내면 409다. 페이지 명령은 본문 실행 취소 내역에 섞지 않는다. 문서 WebSocket으로 순번을 알리면 트리와 열린 페이지를 다시 읽는다. 일괄 선택·이동·찾기와 바꾸기·이력 복원은 한 페이지로 한정한다.
+5. [복원 ZIP](../crates/naru-adapters/src/persistence/docs_packages.rs)은 같은 문서 잠금 안에서 트리·블록·첨부 참조를 읽는다. `schemaVersion=1`에서 하위 페이지가 없으면 이전 형식을 유지한다. 하위 페이지가 있으면 `document.json`에 `pages`를 추가하고 하위 블록에만 `pageId`를 쓴다. 두 필드가 없는 이전 자료는 루트 한 장으로 읽는다. JSON·Markdown·CSV는 루트 다음으로 부모와 자식을 형제 순서대로 깊이 우선 나열한다. Markdown은 페이지별 제목과 ID·부모·순서 주석, CSV는 페이지 ID·부모·순서·제목 열을 추가한다. 첨부 원본은 한 번씩 담는다. ZIP 재가져오기는 후속 범위다.
+
 **4.3 블록 편집·다중 선택·중첩**
 
 [슬래시 검색](../web/src/docs/slash.ts)은 [명령 메뉴](../web/src/docs/commands.ts)의 한국어·영어 이름과 별칭에서 공백과 대소문자를 구분하지 않고 검색한다. 완전 일치, 앞부분 일치, 포함 순으로 표시하고 같은 순위는 메뉴 순서를 유지한다. 방향키는 실행할 수 있는 항목만 순환한다. 검색어와 선택 상태는 본문·저장 이력에 남기지 않는다. 선택 후 기존 블록 명령과 편집 창을 그대로 사용한다.
 
-1. [블록 마이그레이션](../crates/naru-adapters/migrations/20261213000006_docs_blocks.sql)은 기존 문단의 `kind`를 `paragraph`로 설정한다. 같은 문서 안에서 위치는 유일하다. `heading1`~`heading4`, `bullet`, `quote`를 지원한다.
+1. [블록 마이그레이션](../crates/naru-adapters/migrations/20261213000006_docs_blocks.sql)은 기존 문단의 `kind`를 `paragraph`로 설정한다. 같은 페이지 안에서 위치는 유일하다. `heading1`~`heading4`, `bullet`, `quote`를 지원한다.
 2. [블록 변경 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 서비스 노출과 편집 권한을 확인한다. 같은 사용자가 같은 `changeId`와 같은 내용으로 재시도하면 기존 승인 결과를 돌려준다. 새 구조 변경은 `baseSeq`가 현재 `headSeq`와 일치할 때만 적용한다. 오래된 요청은 409로 보류하고 마지막 블록 삭제와 잘못된 분할 경계는 422로 거부한다.
 3. 구조 변경과 `docs_changes`의 명령·생성 ID 기록, `head_seq`와 `structure_seq` 갱신을 한 트랜잭션으로 묶는다. `afterSeq`가 없거나 `structure_seq`보다 작으면 `fullSnapshot=true`로 전체 순서를 반환한다. 나머지는 `fullSnapshot=false`로 바뀐 문단만 반환한다.
 4. [편집기](../web/src/docs/editor.ts)는 분할 승인 전 새 문단의 입력을 임시로 보관하고 서버가 발급한 ID에 연결한다. 구조 충돌 시 자동 덮어쓰기를 중단한다. 복원 ZIP의 JSON과 CSV는 블록 종류를 보관하고 Markdown은 제목·글머리 목록·인용을 표시한다. 기존 ZIP은 그대로 유지한다.

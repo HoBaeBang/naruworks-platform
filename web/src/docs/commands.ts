@@ -13,7 +13,12 @@ export type Replace = {
   cell?: [number, number];
   sources: boolean;
 };
+export type PageOperation =
+  | { action: 'createPage'; id: string; title: string }
+  | { action: 'renamePage'; title: string }
+  | { action: 'movePage'; parentId: string | null; position: number };
 export type Operation =
+  | PageOperation
   | { action: 'setBookmark'; title: string; url: string }
   | Replace
   | Batch

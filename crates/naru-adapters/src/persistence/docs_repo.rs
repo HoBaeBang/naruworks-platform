@@ -28,6 +28,8 @@ use naru_core::application::docs::{BlockApproval, BlockChange, BlockOperation, M
 mod blocks;
 #[path = "docs_history.rs"]
 mod history;
+#[path = "docs_pages.rs"]
+pub(crate) mod pages;
 use super::drive_repo::PgDriveRepository;
 use super::sharing_repo::PgSharingRepository;
 use naru_core::application::docs::StorageFolder;
@@ -159,10 +161,12 @@ impl PgDocsRepository {
         if last_seq <= change.base_seq {
             return Ok(range);
         }
+        // 페이지 명령은 기준 블록의 본문과 무관하므로 문자 좌표를 보정할 때 제외한다.
         const MAX_HISTORY: usize = 256;
         let rows = sqlx::query(
             "SELECT seq, previous_block_seq, applied_start, input_end - input_start AS removed, inserted_units
              FROM docs_changes WHERE document_id=$1 AND block_id=$2 AND seq>$3
+               AND (block_operation IS NULL OR block_operation::jsonb->>'action' NOT IN ('createPage','renamePage','movePage'))
              ORDER BY seq LIMIT $4"
         )
         .bind(id)
@@ -221,6 +225,7 @@ impl PgDocsRepository {
              JOIN members m ON m.id = s.member_id
              JOIN services svc ON svc.slug = 'naru-docs' AND svc.kind = 'native'
              WHERE d.id = $1 AND d.schema_version = 1 AND svc.visible
+                AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM docs_pages WHERE document_id=d.id AND id=$4))
                 AND m.withdrawn_at IS NULL AND NOT m.suspended AND owner.withdrawn_at IS NULL
                 AND i.trashed_at IS NULL AND i.kind = 'file'
              {lock} FOR SHARE OF s, m, owner, svc"
@@ -228,6 +233,7 @@ impl PgDocsRepository {
         .bind(access.document_id)
         .bind(access.session_id)
         .bind(access.member_id)
+        .bind(access.page_id)
         .fetch_optional(&mut **tx)
         .await
         .map_err(db_error)?
@@ -464,15 +470,16 @@ impl DocsRepository for PgDocsRepository {
         .fetch_one(&mut *tx)
         .await
         .map_err(db_error)?;
+        let pages = pages::list(&mut tx, access.document_id).await?;
         let full_snapshot = after.is_none_or(|seq| seq < structure_seq);
         let blocks = sqlx::query(
             "SELECT b.id, parent_id, kind, language, checked, marks, cells, body, last_seq, b.image,
               CASE WHEN a.id IS NOT NULL THEN jsonb_build_object('pdf',a.pdf,'id',a.id,'name',a.name,'size',a.size_bytes,'mime',a.mime,'sha256',a.sha256) END AS attachment
             FROM docs_blocks b LEFT JOIN docs_attachments a ON a.document_id=b.document_id AND a.id=b.attachment_id
-            WHERE b.document_id = $1 AND last_seq > $2 ORDER BY position",
+            WHERE b.document_id = $1 AND last_seq > $2 AND b.page_id IS NOT DISTINCT FROM $3 ORDER BY position",
         )
         .bind(access.document_id)
-        .bind(if full_snapshot{-1}else{after.unwrap_or(-1)})
+        .bind(if full_snapshot{-1}else{after.unwrap_or(-1)}).bind(access.page_id)
         .fetch_all(&mut *tx)
         .await
         .map_err(db_error)?
@@ -494,6 +501,7 @@ impl DocsRepository for PgDocsRepository {
         };
         tx.commit().await.map_err(db_error)?;
         Ok(DocumentSnapshot {
+            pages,
             undo,
             redo,
             full_snapshot,
@@ -524,7 +532,7 @@ impl DocsRepository for PgDocsRepository {
         let id = access.document_id;
         let digest = Sha256::digest(change.text.as_bytes()).to_vec();
         if let Some(row) = sqlx::query(
-            "SELECT seq, block_id, base_seq, input_start, input_end,block_operation,
+            "SELECT seq, page_id, block_id, base_seq, input_start, input_end,block_operation,
                     COALESCE(inserted_sha256,body_sha256) AS request_hash FROM docs_changes
              WHERE document_id = $1 AND actor_id = $2 AND change_id = $3",
         )
@@ -535,7 +543,8 @@ impl DocsRepository for PgDocsRepository {
         .await
         .map_err(db_error)?
         {
-            if row.get::<Option<String>, _>("block_operation").is_some()
+            if row.get::<Option<Uuid>, _>("page_id") != access.page_id
+                || row.get::<Option<String>, _>("block_operation").is_some()
                 || row.get::<Uuid, _>("block_id") != change.block_id
                 || row.get::<i64, _>("base_seq") != change.base_seq
                 || row.get::<Option<i32>, _>("input_start") != change.range.map(|r| r.start)
@@ -554,9 +563,9 @@ impl DocsRepository for PgDocsRepository {
             return Err(resync());
         }
         let block =
-            sqlx::query("SELECT last_seq,body,kind,checked,marks,position,parent_id FROM docs_blocks WHERE document_id=$1 AND id=$2")
+            sqlx::query("SELECT last_seq,body,kind,checked,marks,position,parent_id FROM docs_blocks WHERE document_id=$1 AND id=$2 AND page_id IS NOT DISTINCT FROM $3")
                 .bind(id)
-                .bind(change.block_id)
+                .bind(change.block_id).bind(access.page_id)
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(db_error)?
@@ -637,8 +646,8 @@ impl DocsRepository for PgDocsRepository {
         sqlx::query(
             "INSERT INTO docs_changes
              (document_id, seq, actor_id, change_id, block_id, base_seq, body, body_sha256,
-              input_start, input_end, applied_start, inserted_units, inserted_sha256, previous_block_seq)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)"
+              input_start, input_end, applied_start, inserted_units, inserted_sha256, previous_block_seq,page_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)"
         )
         .bind(id)
         .bind(seq)
@@ -653,7 +662,7 @@ impl DocsRepository for PgDocsRepository {
         .bind(applied_start)
         .bind(change.range.map(|_|change.text.encode_utf16().count() as i32))
         .bind(change.range.map(|_|digest))
-        .bind(change.range.map(|_|last_seq))
+        .bind(change.range.map(|_|last_seq)).bind(access.page_id)
         .execute(&mut *tx).await.map_err(db_error)?;
         history::record(
             &mut tx,

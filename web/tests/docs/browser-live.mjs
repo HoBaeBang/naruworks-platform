@@ -1,3 +1,4 @@
+import { pages } from './pages.mjs';
 import { bookmarks } from './bookmarks.mjs';
 import { pdf } from './pdf.mjs';
 import { images } from './images.mjs';
@@ -297,7 +298,19 @@ async function run() {
   expect((await snapshot()).headSeq).toBe(saved.headSeq + 1);
 }
 try {
-  if (input.editorSuite) {
+  if (input.pagesSuite) {
+    await pages(
+      await open(input.owner),
+      url + '/docs/' + input.doc,
+      (label) => {
+        stage = label;
+      },
+      () => open(input.guest, true),
+      input.file,
+      input.member,
+      () => open(input.owner),
+    );
+  } else if (input.editorSuite) {
     const owner = await open(input.owner);
     const step = (label) => {
       stage = label;
@@ -335,7 +348,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
+      /(?:pages|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

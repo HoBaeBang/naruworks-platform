@@ -40,7 +40,29 @@ pub struct DocumentSnapshot {
 
 #[path = "docs_inline.rs"]
 pub mod inline;
+pub type TableCells = Vec<Vec<String>>;
+
+pub fn validate_table(cells: &[Vec<String>]) -> Result<(), DomainError> {
+    let width = cells.first().map_or(0, Vec::len);
+    let valid = (1..=100).contains(&cells.len())
+        && (1..=20).contains(&width)
+        && cells.iter().all(|row| row.len() == width)
+        && cells
+            .iter()
+            .flatten()
+            .all(|s| s.len() <= 2048 && !s.contains(['\0', '\n', '\r']))
+        && cells.iter().flatten().map(String::len).sum::<usize>() <= 65536;
+    if !valid {
+        return Err(DomainError::Unprocessable {
+            code: "INVALID_TABLE",
+            message: "표 크기와 셀 내용을 확인해 주세요.".into(),
+        });
+    }
+    Ok(())
+}
+
 pub struct Paragraph {
+    pub cells: Option<TableCells>,
     pub marks: Vec<inline::InlineMark>,
     pub checked: bool,
     pub parent_id: Option<Uuid>,
@@ -53,6 +75,9 @@ pub struct Paragraph {
 #[derive(serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
+    SetTable {
+        cells: TableCells,
+    },
     Mention {
         start: i32,
         end: i32,

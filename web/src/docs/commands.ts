@@ -2,6 +2,7 @@ import type { Paragraph } from './paragraph';
 import { blockSelection, button, label, type Batch } from './selection';
 export type Operation =
   | Batch
+  | { action: 'setTable'; cells: string[][] }
   | {
       action: 'mention';
       start: number;
@@ -32,6 +33,7 @@ export function controls(
   issue: (p: Paragraph, op: Operation) => void,
   locked: () => boolean,
   mention: (p: Paragraph) => void,
+  table: (p: Paragraph) => void,
 ) {
   const visible = () => ordered().filter((p) => !p.row.hidden);
   const selection = blockSelection(editor, visible, issue, locked);
@@ -67,7 +69,7 @@ export function controls(
     function option(
       icon: string,
       name: string,
-      op: Operation | 'select' | 'mention',
+      op: Operation | 'select' | 'mention' | 'table',
       disabled = false,
     ) {
       const el = button('', name);
@@ -76,7 +78,19 @@ export function controls(
       marker.setAttribute('aria-hidden', 'true');
       el.append(marker, name);
       el.setAttribute('role', 'menuitem');
-      el.disabled = disabled;
+      const populated =
+        typeof op !== 'string' && op.action === 'convert' && p.cells?.some((r) => r.some(Boolean));
+      el.disabled = disabled || !!populated;
+      if (populated)
+        el.title = label(
+          '내용이 있는 표는 변환할 수 없습니다.',
+          'Clear the table before converting.',
+        );
+      if (op === 'table' && disabled)
+        el.title = label(
+          '하위 블록이 없는 빈 본문에서만 표를 만들 수 있습니다.',
+          'Use an empty paragraph without children.',
+        );
       if (disabled && typeof op !== 'string' && op.action === 'convert' && op.kind === 'divider') {
         el.title = label(
           '하위 블록이 없는 빈 문단에서만 사용할 수 있습니다.',
@@ -87,9 +101,10 @@ export function controls(
         el.dataset.selected = 'true';
       el.onclick = () => {
         close();
+        if (op === 'table') return table(p);
         if (op === 'mention') return mention(p);
         if (op === 'select') return selection.toggle(p);
-        if (p.row.dataset.kind === 'divider') p.focus(0);
+        if (p.leaf) p.focus(0);
         else p.view.focus();
         issue(p, op);
       };
@@ -103,6 +118,13 @@ export function controls(
     option('1.', label('번호 목록', 'Numbered list'), { action: 'convert', kind: 'numbered' });
     option('☑', label('체크리스트', 'Checklist'), { action: 'convert', kind: 'checklist' });
     option('▸', label('토글', 'Toggle'), { action: 'convert', kind: 'toggle' });
+    option(
+      '▦',
+      label('일반 표', 'Simple table'),
+      'table',
+      !p.cells &&
+        (p.row.dataset.kind !== 'paragraph' || !!p.text || list[index + 1]?.parentId === p.id),
+    );
     option('ⓘ', label('콜아웃', 'Callout'), { action: 'convert', kind: 'callout' });
     option(
       '―',
@@ -113,24 +135,14 @@ export function controls(
     const actions = document.createElement('strong');
     actions.textContent = label('블록 편집', 'Edit block');
     box.append(actions);
-    option(
-      '@',
-      label('날짜·페이지 멘션', 'Date or page mention'),
-      'mention',
-      p.row.dataset.kind === 'divider',
-    );
+    option('@', label('날짜·페이지 멘션', 'Date or page mention'), 'mention', p.leaf);
     option('+', label('아래에 추가', 'Add below'), { action: 'add' });
     option('⧉', label('복제', 'Duplicate'), { action: 'duplicate' });
     const up = neighbor(list, index, -1),
       down = neighbor(list, index, 1);
     option('↑', label('위로 이동', 'Move up'), { action: 'move', position: up }, up < 0);
     option('↓', label('아래로 이동', 'Move down'), { action: 'move', position: down }, down < 0);
-    option(
-      '→',
-      label('들여쓰기', 'Indent'),
-      { action: 'indent' },
-      up < 0 || list[up].row.dataset.kind === 'divider',
-    );
+    option('→', label('들여쓰기', 'Indent'), { action: 'indent' }, up < 0 || list[up].leaf);
     option('←', label('내어쓰기', 'Outdent'), { action: 'outdent' }, !p.parentId);
     option('−', label('삭제', 'Delete'), { action: 'delete' }, list.length === 1);
     option('☑', label('여러 블록 선택', 'Select blocks'), 'select');
@@ -139,7 +151,7 @@ export function controls(
       const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
       if (e.key === 'Escape') {
         close();
-        if (p.row.dataset.kind === 'divider') p.focus(0);
+        if (p.leaf) p.focus(0);
         else p.view.focus();
         e.preventDefault();
       }
@@ -234,7 +246,7 @@ export function controls(
       (e) => {
         if (
           (!p.view.dom.contains(e.target as Node) &&
-            !(e.target instanceof Element && e.target.matches('.doc-divider'))) ||
+            !(e.target instanceof Element && e.target.matches('.doc-divider,.doc-table'))) ||
           !p.view.editable ||
           e.isComposing ||
           p.composing ||
@@ -251,17 +263,16 @@ export function controls(
         if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey && !locked()) {
           const list = ordered(),
             prev = neighbor(list, index, -1);
-          if (
-            e.shiftKey
-              ? p.parentId !== null
-              : prev >= 0 && list[prev].row.dataset.kind !== 'divider'
-          ) {
+          if (e.shiftKey ? p.parentId !== null : prev >= 0 && !list[prev].leaf) {
             consume();
             issue(p, { action: e.shiftKey ? 'outdent' : 'indent' });
           }
         } else if (e.key === '/' && !p.text && !e.metaKey && !e.ctrlKey && !locked()) {
           consume();
           open(p, handle);
+        } else if (e.key === 'Enter' && p.cells) {
+          consume();
+          table(p);
         } else if (e.key === 'Enter' && p.row.dataset.kind === 'divider') {
           consume();
           issue(p, { action: 'add' });
@@ -282,7 +293,7 @@ export function controls(
         } else if (e.key === 'Enter' && !e.shiftKey && selection.empty) {
           consume();
           issue(p, { action: 'split', offset: selection.from - 1 });
-        } else if (e.key === 'Backspace' && !p.text && index > 0 && !locked()) {
+        } else if (e.key === 'Backspace' && !p.cells && !p.text && index > 0 && !locked()) {
           consume();
           issue(p, { action: 'delete' });
         } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {

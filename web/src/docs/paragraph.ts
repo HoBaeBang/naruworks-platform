@@ -112,6 +112,10 @@ export class Paragraph {
   parentId: string | null = null;
   depth = 0;
   checked = false;
+  cells?: string[][];
+  get leaf() {
+    return this.row.dataset.kind === 'divider' || this.row.dataset.kind === 'table';
+  }
   nest(parentId: string | null, depth: number) {
     this.parentId = parentId;
     this.depth = depth;
@@ -121,8 +125,8 @@ export class Paragraph {
   readonly view: EditorView;
   readonly row = document.createElement('div');
   focus(offset: number) {
-    if (this.row.dataset.kind === 'divider') {
-      this.row.querySelector<HTMLElement>('.doc-divider')?.focus();
+    if (this.leaf) {
+      this.row.querySelector<HTMLElement>('.doc-divider,.doc-table')?.focus();
       return;
     }
     const view = this.view;

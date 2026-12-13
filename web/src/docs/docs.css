@@ -927,3 +927,205 @@
   margin-right: 5px;
   vertical-align: -0.04em;
 }
+
+.doc-table {
+  margin: 12px 0;
+  border-radius: 12px;
+  font-size: 15px;
+  line-height: 1.55;
+}
+.table-scroll {
+  border: 1px solid var(--nw-border-strong);
+  border-radius: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--nw-bg-surface);
+}
+.table-scroll table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+}
+.table-scroll :is(td, th) {
+  border-inline-end: 1px solid var(--nw-border-subtle);
+  border-block-end: 1px solid var(--nw-border-subtle);
+}
+.table-scroll tr:last-child > * {
+  border-block-end: 0;
+}
+.table-scroll tr > *:last-child {
+  border-inline-end: 0;
+}
+.doc-table :is(td, th) {
+  min-width: 110px;
+  height: 45px;
+  max-width: 340px;
+  text-align: start;
+  padding: 10px 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.doc-table th,
+.table-editor tr:first-child td {
+  background: var(--nw-bg-selected);
+  color: var(--nw-accent-text);
+  font-size: 14px;
+  font-weight: 650;
+}
+.doc-table[tabindex] :is(td, th):hover {
+  background: var(--nw-bg-accent-soft);
+  cursor: text;
+}
+.table-caption,
+.table-heading,
+.table-actions,
+.table-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.table-caption {
+  justify-content: flex-end;
+  margin-top: 6px;
+  color: var(--nw-text-muted);
+  font-size: 13px;
+}
+.table-caption button {
+  padding: 6px 11px;
+  border-radius: 8px;
+  color: var(--nw-accent-text);
+  font-weight: 600;
+}
+.table-caption button:hover,
+.table-editor button:enabled:hover {
+  background: var(--nw-bg-selected);
+}
+.table-editor {
+  width: min(740px, calc(100vw - 24px));
+  max-height: 90dvh;
+  padding: clamp(16px, 3vw, 26px);
+  border: 1px solid var(--nw-border-subtle);
+}
+.table-editor[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.table-heading h2 {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+.table-heading span {
+  background: var(--nw-bg-sidebar);
+  color: var(--nw-text-secondary);
+  font-size: 13px;
+  padding: 4px 10px;
+  border-radius: 20px;
+}
+.table-editor button {
+  font-weight: 600;
+  font-size: 14px;
+  white-space: nowrap;
+  padding: 0 12px;
+  min-height: 38px;
+  border: 1px solid var(--nw-border-subtle);
+  border-radius: 9px;
+}
+.table-editor button:disabled {
+  opacity: 0.45;
+}
+.table-controls {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.table-controls button:nth-child(-n + 2) {
+  color: var(--nw-accent-text);
+}
+.table-controls button:nth-child(3) {
+  margin-inline-start: auto;
+}
+.table-controls button:nth-child(n + 3) {
+  color: var(--nw-text-secondary);
+  border-color: transparent;
+}
+.table-controls button:nth-child(n + 3):enabled:hover {
+  color: var(--nw-status-danger);
+}
+.table-editor .table-scroll {
+  min-height: 80px;
+}
+.table-editor .row-number {
+  position: sticky;
+  left: 0;
+  background: var(--nw-bg-sidebar);
+  font-size: 13px;
+  padding: 0 10px;
+  font-weight: 500;
+  text-align: center;
+  color: var(--nw-text-muted);
+}
+.table-editor td {
+  min-width: 155px;
+  padding: 0;
+}
+.table-editor input {
+  width: 100%;
+  height: 46px;
+  padding: 0 12px;
+  background: transparent;
+  color: inherit;
+  outline: none;
+  font: inherit;
+}
+.table-editor input.current {
+  box-shadow: inset 0 0 0 2px var(--nw-accent-primary);
+  background: var(--nw-bg-hover);
+}
+.table-actions {
+  justify-content: flex-end;
+  margin-top: 3px;
+}
+.table-actions button {
+  height: 42px;
+  min-width: 76px;
+}
+.table-actions button:last-child {
+  background: var(--nw-accent-primary);
+  color: var(--nw-text-on-accent);
+  border-color: transparent;
+}
+.table-actions button:last-child:enabled:hover {
+  background: var(--nw-accent-hover);
+}
+.table-editor p {
+  font-size: 13px;
+  color: var(--nw-text-secondary);
+  word-break: keep-all;
+  line-height: 1.55;
+}
+.table-editor [role='alert'] {
+  color: var(--nw-status-danger);
+}
+.table-editor [role='alert']:empty {
+  display: none;
+}
+@media (max-width: 600px) {
+  .table-editor[open] {
+    gap: 11px;
+  }
+  .table-controls button {
+    padding: 0 8px;
+    font-size: 13px;
+  }
+  .table-editor td {
+    min-width: 128px;
+    font-size: 16px;
+  }
+  .doc-table :is(td, th) {
+    padding: 9px 11px;
+    min-width: 94px;
+  }
+}

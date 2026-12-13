@@ -1,3 +1,4 @@
+import { tableView } from './table';
 import type { Paragraph } from './paragraph';
 import type { Operation } from './commands';
 import { button, label } from './selection';
@@ -7,6 +8,7 @@ export function contentBlocks(
   ordered: () => Paragraph[],
   issue: (p: Paragraph, op: Operation) => void,
   locked: () => boolean,
+  openTable: (p: Paragraph, row?: number, col?: number) => void,
 ) {
   const folded = new Set<string>();
   function layout() {
@@ -53,9 +55,10 @@ export function contentBlocks(
       const old = p.row.querySelector<HTMLElement>('.doc-marker');
       const focused = old && document.activeElement === old;
       old?.remove();
-      p.view.dom.hidden = kind === 'divider';
+      p.view.dom.hidden = p.leaf;
       let marker: HTMLElement;
-      if (kind === 'checklist') {
+      if (kind === 'table' && p.cells) marker = tableView(p, editable, openTable);
+      else if (kind === 'checklist') {
         const check = button('', label(`블록 ${i + 1} 완료`, `Complete block ${i + 1}`));
         check.className = 'doc-check';
         check.setAttribute('role', 'checkbox');

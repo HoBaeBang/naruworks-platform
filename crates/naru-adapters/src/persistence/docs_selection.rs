@@ -177,15 +177,15 @@ pub(super) async fn apply(
         BlockOperation::Delete => Some((vec![first], BatchAction::Delete)),
         op => {
             if let Some(parent) = relocate(&rows, &mut children, first, op)? {
-                let divider: bool = sqlx::query_scalar(
-                    "SELECT kind='divider' FROM docs_blocks WHERE document_id=$1 AND id=$2",
+                let leaf: bool = sqlx::query_scalar(
+                    "SELECT kind IN ('divider','table') FROM docs_blocks WHERE document_id=$1 AND id=$2",
                 )
                 .bind(document)
                 .bind(parent)
                 .fetch_one(&mut **tx)
                 .await
                 .map_err(db_error)?;
-                if divider {
+                if leaf {
                     return Err(invalid());
                 }
             }
@@ -225,8 +225,8 @@ pub(super) async fn apply(
                 }
                 let (sources, targets): (Vec<_>, Vec<_>) = copies.into_iter().unzip();
                 sqlx::query(
-                    "INSERT INTO docs_blocks(document_id,id,position,body,kind,checked,marks,last_seq)
-                     SELECT b.document_id,c.target,b.position+$4,b.body,b.kind,b.checked,b.marks,$5
+                    "INSERT INTO docs_blocks(document_id,id,position,body,kind,checked,marks,cells,last_seq)
+                     SELECT b.document_id,c.target,b.position+$4,b.body,b.kind,b.checked,b.marks,b.cells,$5
                      FROM docs_blocks b JOIN unnest($2::uuid[],$3::uuid[]) c(source,target) ON b.id=c.source
                      WHERE b.document_id=$1"
                 ).bind(document).bind(sources).bind(targets).bind(rows.len() as i32).bind(seq)

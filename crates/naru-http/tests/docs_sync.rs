@@ -593,3 +593,10 @@ mod mentions;
 async fn docs_date_and_page_mentions() {
     isolated(mentions::verify).await;
 }
+
+#[path = "docs/table.rs"]
+mod table;
+#[tokio::test]
+async fn docs_table_permissions_history_and_export() {
+    isolated(table::verify).await;
+}

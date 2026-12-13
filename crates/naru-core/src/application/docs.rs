@@ -21,7 +21,15 @@ pub struct StorageFolder {
     pub name: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct HistoryTarget {
+    pub seq: i64,
+    pub block_id: Uuid,
+}
+
 pub struct DocumentSnapshot {
+    pub undo: Option<HistoryTarget>,
+    pub redo: Option<HistoryTarget>,
     pub full_snapshot: bool,
     pub title: String,
     pub is_owner: bool,
@@ -41,6 +49,14 @@ pub struct Paragraph {
 #[derive(serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
+    Undo {
+        #[serde(rename = "targetSeq")]
+        target_seq: i64,
+    },
+    Redo {
+        #[serde(rename = "targetSeq")]
+        target_seq: i64,
+    },
     Indent,
     Outdent,
     Add,

@@ -1,3 +1,4 @@
+import { history } from './history.mjs';
 import { nesting } from './nesting.mjs';
 import { selection } from './selection.mjs';
 import { expect } from '@playwright/test';
@@ -132,4 +133,5 @@ export async function blocks(page, step) {
   await page.unroute('**/blocks');
   await selection(page, step, saved);
   await nesting(page, step, saved);
+  await history(page, step, saved);
 }

@@ -51,87 +51,48 @@ impl PgDocsRepository {
         if change.base_seq != head.head_seq {
             return Err(resync());
         }
-        let row=sqlx::query(
-            "SELECT position,body,kind,parent_id,
-                    EXISTS(SELECT 1 FROM docs_blocks WHERE document_id=$1 AND parent_id=$2) AS has_children
-             FROM docs_blocks WHERE document_id=$1 AND id=$2",
-        )
-        .bind(id)
-        .bind(change.block_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_error)?
-        .ok_or_else(resync)?;
-        let position: i32 = row.get("position");
-        let body: String = row.get("body");
-        let kind: String = row.get("kind");
         let seq = head.head_seq + 1;
-        let mut created_block_id = None;
-        match change.operation {
-            BlockOperation::Add | BlockOperation::Split { .. } => {
-                // 바로 다음 줄은 하위 블록이 있으면 첫 자식, 없으면 다음 형제다.
-                let parent: Option<Uuid> = if row.get::<bool, _>("has_children") {
-                    Some(change.block_id)
-                } else {
-                    row.get("parent_id")
-                };
-                let (new_kind, text) = match change.operation {
-                    BlockOperation::Split { offset } => {
-                        let left = TextRange {
-                            start: offset,
-                            end: body.encode_utf16().count() as i32,
-                        }
-                        .splice(body.clone(), "")?;
-                        let right = TextRange {
-                            start: 0,
-                            end: offset,
-                        }
-                        .splice(body.clone(), "")?;
-                        sqlx::query("UPDATE docs_blocks SET body=$3,last_seq=$4 WHERE document_id=$1 AND id=$2")
-                            .bind(id).bind(change.block_id).bind(left).bind(seq).execute(&mut *tx).await.map_err(db_error)?;
-                        (
-                            if kind == "bullet" {
-                                "bullet"
-                            } else {
-                                "paragraph"
-                            },
-                            right,
-                        )
-                    }
-                    _ => ("paragraph", String::new()),
-                };
-                let new_id = Uuid::new_v4();
-                sqlx::query("UPDATE docs_blocks SET position=position+1 WHERE document_id=$1 AND position>$2")
-                    .bind(id).bind(position).execute(&mut *tx).await.map_err(db_error)?;
-                sqlx::query("INSERT INTO docs_blocks(document_id,id,position,body,kind,last_seq,parent_id) VALUES($1,$2,$3,$4,$5,$6,$7)")
-                    .bind(id).bind(new_id).bind(position+1).bind(text).bind(new_kind).bind(seq).bind(parent)
-                    .execute(&mut *tx).await.map_err(db_error)?;
-                created_block_id = Some(new_id);
-            }
-            BlockOperation::Convert { kind: next } => {
-                if !matches!(
-                    next.as_str(),
-                    "paragraph"
-                        | "heading1"
-                        | "heading2"
-                        | "heading3"
-                        | "heading4"
-                        | "bullet"
-                        | "quote"
-                ) {
-                    return Err(invalid());
-                }
-                sqlx::query("UPDATE docs_blocks SET kind=$3 WHERE document_id=$1 AND id=$2")
+        let created_block_id;
+        let mut previous = None;
+        let body: String;
+        if let BlockOperation::Undo { target_seq } | BlockOperation::Redo { target_seq } =
+            &change.operation
+        {
+            created_block_id = None;
+            let target = naru_core::application::docs::HistoryTarget {
+                seq: *target_seq,
+                block_id: change.block_id,
+            };
+            history::restore(
+                &mut tx,
+                access,
+                seq,
+                target,
+                matches!(change.operation, BlockOperation::Redo { .. }),
+            )
+            .await?;
+            body =
+                sqlx::query_scalar("SELECT body FROM docs_blocks WHERE document_id=$1 AND id=$2")
                     .bind(id)
                     .bind(change.block_id)
-                    .bind(next)
-                    .execute(&mut *tx)
+                    .fetch_optional(&mut *tx)
                     .await
-                    .map_err(db_error)?;
-            }
-            op => {
-                created_block_id = selection::apply(&mut tx, id, seq, change.block_id, op).await?;
-            }
+                    .map_err(db_error)?
+                    .unwrap_or_default();
+        } else {
+            let copy_text = match &change.operation {
+                BlockOperation::Split { .. } | BlockOperation::Delete => {
+                    std::slice::from_ref(&change.block_id)
+                }
+                BlockOperation::Batch {
+                    ids,
+                    command: BatchAction::Delete,
+                } => ids.as_slice(),
+                _ => &[],
+            };
+            previous = Some(history::capture(&mut tx, id, copy_text, seq).await?);
+            (body, created_block_id) =
+                apply_command(&mut tx, id, seq, change.block_id, change.operation).await?;
         }
         sqlx::query("UPDATE docs_documents SET head_seq=$2,structure_seq=$2 WHERE id=$1")
             .bind(id)
@@ -144,6 +105,10 @@ impl PgDocsRepository {
             .bind(id).bind(seq).bind(access.member_id).bind(change.change_id).bind(change.block_id)
             .bind(change.base_seq).bind(&body).bind(Sha256::digest(body.as_bytes()).to_vec())
             .bind(operation).bind(created_block_id).execute(&mut *tx).await.map_err(db_error)?;
+        if let Some(before) = previous {
+            let after = history::capture(&mut tx, id, &[], seq).await?;
+            history::record(&mut tx, access, seq, before, after).await?;
+        }
         sqlx::query("UPDATE drive_items SET updated_at=now() WHERE id=$1")
             .bind(file)
             .execute(&mut *tx)
@@ -155,4 +120,111 @@ impl PgDocsRepository {
             created_block_id,
         })
     }
+}
+
+async fn apply_command(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    seq: i64,
+    block_id: Uuid,
+    operation: BlockOperation,
+) -> Result<(String, Option<Uuid>), DomainError> {
+    let mut created_block_id = None;
+    let row = sqlx::query(
+            "SELECT position,body,kind,parent_id,
+                    EXISTS(SELECT 1 FROM docs_blocks WHERE document_id=$1 AND parent_id=$2) AS has_children
+             FROM docs_blocks WHERE document_id=$1 AND id=$2",
+        )
+        .bind(id)
+        .bind(block_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(resync)?;
+    let position: i32 = row.get("position");
+    let body: String = row.get("body");
+    let kind: String = row.get("kind");
+
+    match operation {
+        BlockOperation::Add | BlockOperation::Split { .. } => {
+            // 바로 다음 줄은 하위 블록이 있으면 첫 자식, 없으면 다음 형제다.
+            let parent: Option<Uuid> = if row.get::<bool, _>("has_children") {
+                Some(block_id)
+            } else {
+                row.get("parent_id")
+            };
+            let (new_kind, text) = match operation {
+                BlockOperation::Split { offset } => {
+                    let left = TextRange {
+                        start: offset,
+                        end: body.encode_utf16().count() as i32,
+                    }
+                    .splice(body.clone(), "")?;
+                    let right = TextRange {
+                        start: 0,
+                        end: offset,
+                    }
+                    .splice(body.clone(), "")?;
+                    sqlx::query(
+                        "UPDATE docs_blocks SET body=$3,last_seq=$4 WHERE document_id=$1 AND id=$2",
+                    )
+                    .bind(id)
+                    .bind(block_id)
+                    .bind(left)
+                    .bind(seq)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(db_error)?;
+                    (
+                        if kind == "bullet" {
+                            "bullet"
+                        } else {
+                            "paragraph"
+                        },
+                        right,
+                    )
+                }
+                _ => ("paragraph", String::new()),
+            };
+            let new_id = Uuid::new_v4();
+            sqlx::query(
+                "UPDATE docs_blocks SET position=position+1 WHERE document_id=$1 AND position>$2",
+            )
+            .bind(id)
+            .bind(position)
+            .execute(&mut **tx)
+            .await
+            .map_err(db_error)?;
+            sqlx::query("INSERT INTO docs_blocks(document_id,id,position,body,kind,last_seq,parent_id) VALUES($1,$2,$3,$4,$5,$6,$7)")
+                    .bind(id).bind(new_id).bind(position+1).bind(text).bind(new_kind).bind(seq).bind(parent)
+                    .execute(&mut **tx).await.map_err(db_error)?;
+            created_block_id = Some(new_id);
+        }
+        BlockOperation::Convert { kind: next } => {
+            if !matches!(
+                next.as_str(),
+                "paragraph"
+                    | "heading1"
+                    | "heading2"
+                    | "heading3"
+                    | "heading4"
+                    | "bullet"
+                    | "quote"
+            ) {
+                return Err(invalid());
+            }
+            sqlx::query("UPDATE docs_blocks SET kind=$3 WHERE document_id=$1 AND id=$2")
+                .bind(id)
+                .bind(block_id)
+                .bind(next)
+                .execute(&mut **tx)
+                .await
+                .map_err(db_error)?;
+        }
+        op => {
+            created_block_id = selection::apply(tx, id, seq, block_id, op).await?;
+        }
+    }
+
+    Ok((body, created_block_id))
 }

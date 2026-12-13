@@ -460,3 +460,47 @@
     inset-inline-start: -35px;
   }
 }
+
+.doc-history {
+  display: flex;
+  align-items: center;
+  border-inline-start: 1px solid var(--nw-border-subtle);
+  padding-inline-start: 8px;
+  gap: 2px;
+}
+.doc-history button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 32px;
+  color: var(--nw-text-secondary);
+  border-radius: 8px;
+}
+.doc-history button:enabled:is(:hover, :focus-visible) {
+  color: var(--nw-accent-text);
+  background: var(--nw-bg-selected);
+}
+.doc-history button:disabled {
+  opacity: 0.36;
+}
+@media (max-width: 600px) {
+  .doc-tools:has(.doc-history) {
+    gap: 4px;
+  }
+  .doc-history {
+    padding-inline-start: 3px;
+  }
+  .doc-history button {
+    width: 32px;
+    height: 40px;
+  }
+}
+
+.history-notice {
+  background: var(--nw-bg-selected);
+  color: var(--nw-accent-text);
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  line-height: 1.6;
+}

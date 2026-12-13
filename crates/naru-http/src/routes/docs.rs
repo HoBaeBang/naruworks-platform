@@ -30,7 +30,16 @@ pub struct Block {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct HistoryTarget {
+    seq: i64,
+    block_id: Uuid,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    undo: Option<HistoryTarget>,
+    redo: Option<HistoryTarget>,
     full_snapshot: bool,
     document_id: Uuid,
     drive_file_id: Uuid,
@@ -112,6 +121,14 @@ pub async fn get_document(
         .await
         .map_err(|e| ApiError::from_domain(e, session.request_id))?;
     let snapshot = Snapshot {
+        undo: doc.undo.map(|t| HistoryTarget {
+            seq: t.seq,
+            block_id: t.block_id,
+        }),
+        redo: doc.redo.map(|t| HistoryTarget {
+            seq: t.seq,
+            block_id: t.block_id,
+        }),
         full_snapshot: doc.full_snapshot,
         document_id: id,
         drive_file_id: doc.file_id,
@@ -346,6 +363,14 @@ pub async fn rename_document(
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockCommand {
+    Undo {
+        #[serde(rename = "targetSeq")]
+        target_seq: i64,
+    },
+    Redo {
+        #[serde(rename = "targetSeq")]
+        target_seq: i64,
+    },
     Indent,
     Outdent,
     Add,
@@ -414,6 +439,8 @@ pub async fn edit_block(
                 BatchCommand::Delete => BatchAction::Delete,
             },
         },
+        BlockCommand::Undo { target_seq } => BlockOperation::Undo { target_seq },
+        BlockCommand::Redo { target_seq } => BlockOperation::Redo { target_seq },
         BlockCommand::Indent => BlockOperation::Indent,
         BlockCommand::Outdent => BlockOperation::Outdent,
         BlockCommand::Add => BlockOperation::Add,

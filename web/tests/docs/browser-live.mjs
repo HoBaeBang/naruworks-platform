@@ -256,7 +256,7 @@ try {
     '실패한 단계',
     stage,
     error.name,
-    error.stack?.match(/(?:blocks|browser-live)\.mjs:\d+/g),
+    error.stack?.match(/(?:history|nesting|selection|blocks|browser-live)\.mjs:\d+/g),
   );
   process.exitCode = 1;
 } finally {

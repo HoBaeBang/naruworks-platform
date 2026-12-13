@@ -1,3 +1,9 @@
+import {
+  bindHistory,
+  type HistoryAction,
+  type HistoryControls,
+  type HistoryTarget,
+} from './history';
 import { controls, type Operation } from './commands';
 import { ApiError, change, get, getSession } from '../api';
 import { difference, Paragraph } from './paragraph';
@@ -9,13 +15,16 @@ export type Snapshot = {
   headSeq: number;
   canEdit: boolean;
   fullSnapshot: boolean;
+  undo: HistoryTarget | null;
+  redo: HistoryTarget | null;
   blocks: { blockId: string; parentId: string | null; kind: string; text: string }[];
 };
 type Pending = { paragraph: Paragraph; after: string; payload: string; approved?: number };
 
 type StructuralEdit = {
   source: Paragraph;
-  operation: Operation;
+  operation: Operation | { action: HistoryAction; targetSeq: number };
+  history?: HistoryTarget;
   sourceText: string;
   draft?: Paragraph;
   deleting?: Map<Paragraph, string>;
@@ -32,6 +41,7 @@ export function mountEditor(
   report: (state: State) => void,
   onRemote?: (target: number) => void,
   dirtyTitle?: () => boolean,
+  showHistory?: (state: HistoryControls) => void,
 ) {
   const path = '/docs/documents/' + encodeURIComponent(id);
   const abort = new AbortController();
@@ -47,13 +57,98 @@ export function mountEditor(
   let pending: Pending | undefined;
   let task: StructuralEdit | undefined;
   const queued: StructuralEdit[] = [];
+  let history: Pick<Snapshot, 'undo' | 'redo'> = { undo: null, redo: null };
+  let undoAfterSave = false;
+  let refresh = false;
+  let superseded = false;
   const drafts = () => [task, ...queued].flatMap((op) => (op?.draft ? [op.draft] : []));
   const ordered = () => [...paragraphs.values()];
-  const tools = controls(editor, ordered, issue, () => stopped || conflict || Boolean(task));
+  const tools = controls(
+    editor,
+    ordered,
+    issue,
+    () => stopped || conflict || refresh || undoAfterSave || Boolean(task),
+  );
+  let lastControls: HistoryControls | undefined;
+  function publishHistory() {
+    if (stopped || !canEdit) return;
+    const waiting = Boolean(task || pending || ordered().some((p) => p.dirty));
+    const ready = !conflict && !refresh && !task?.history && !undoAfterSave;
+    const controls = {
+      superseded,
+      undo: ready && (waiting || Boolean(history.undo)),
+      redo: ready && !waiting && Boolean(history.redo),
+      run: requestHistory,
+    };
+    if (
+      lastControls?.undo === controls.undo &&
+      lastControls.redo === controls.redo &&
+      lastControls.superseded === controls.superseded
+    )
+      return;
+    lastControls = controls;
+    showHistory?.(controls);
+  }
+  function pauseHistory() {
+    tools.close();
+    for (const p of [...ordered(), ...drafts()]) p.view.setProps({ editable: () => false });
+  }
+  function requestHistory(action: HistoryAction) {
+    const list = ordered();
+    if (
+      stopped ||
+      !canEdit ||
+      conflict ||
+      refresh ||
+      task?.history ||
+      undoAfterSave ||
+      !list.length ||
+      [...list, ...drafts()].some((p) => p.composing)
+    )
+      return;
+    if (task || pending || list.some((p) => p.dirty)) {
+      // 확정 전의 입력을 먼저 저장하고 그 승인 건에 대해서만 실행 취소를 보낸다.
+      if (action === 'undo') {
+        undoAfterSave = true;
+        pauseHistory();
+        publishHistory();
+        schedule(0);
+      }
+      return;
+    }
+    const item = history[action];
+    if (!item || busy || head < target) return;
+    beginHistory(action, item);
+  }
+  function beginHistory(action: HistoryAction, item: HistoryTarget) {
+    superseded = false;
+    const list = ordered();
+    const source = paragraphs.get(item.blockId) ?? list[0];
+    task = {
+      source,
+      sourceText: source.text,
+      operation: { action, targetSeq: item.seq },
+      history: item,
+    };
+    pauseHistory();
+    publishHistory();
+    report('저장 중');
+    schedule(0);
+  }
+  bindHistory(editor, requestHistory, abort.signal);
+  function resumeHistory(blockId?: string) {
+    for (const p of ordered()) p.view.setProps({ editable: () => canEdit });
+    if (blockId) {
+      const focus = paragraphs.get(blockId) ?? ordered()[0];
+      focus?.focus(focus.text.length);
+    }
+  }
   function paragraph(id: string, text: string, seq: number) {
     const p = new Paragraph(editor, id, text, seq, canEdit, () => {
       if (!stopped && !conflict) {
+        superseded = false;
         report('저장 중');
+        publishHistory();
         schedule();
       }
     });
@@ -71,6 +166,8 @@ export function mountEditor(
     if (
       stopped ||
       conflict ||
+      refresh ||
+      undoAfterSave ||
       !canEdit ||
       (!follow && (task || !paragraphs.has(source.id))) ||
       ordered().some((p) => p.composing)
@@ -79,6 +176,7 @@ export function mountEditor(
     const kind = source.row.dataset.kind;
     if (operation.action === 'convert' && kind === operation.kind) return;
     tools.close();
+    superseded = false;
     const edit: StructuralEdit = { source, operation, sourceText: source.text };
     if (operation.action === 'batch' && operation.command === 'delete') {
       const ids = new Set(operation.ids);
@@ -127,6 +225,7 @@ export function mountEditor(
     if (operation.action === 'delete' || operation.action === 'split')
       source.view.setProps({ editable: () => false });
     report('저장 중');
+    publishHistory();
     schedule(0);
   }
   function rebuild(snapshot: Snapshot, applied?: StructuralEdit) {
@@ -177,7 +276,7 @@ export function mountEditor(
           : `블록 ${i + 1}, ${p.depth + 1}단계`,
       );
     }
-    if (applied?.operation.action === 'split' && keep.has(applied.source.id))
+    if (!undoAfterSave && applied?.operation.action === 'split' && keep.has(applied.source.id))
       applied.source.view.setProps({ editable: () => true });
     if (deletedIndex >= 0) {
       const neighbor = ordered()[Math.min(paragraphs.size - 1, Math.max(0, deletedIndex - 1))];
@@ -233,6 +332,7 @@ export function mountEditor(
 
   function hold() {
     conflict = true;
+    publishHistory();
     tools.close();
     for (const draft of drafts()) draft.view.setProps({ editable: () => false });
     report('저장 보류');
@@ -289,7 +389,7 @@ export function mountEditor(
           }
           edit.payload = JSON.stringify({
             changeId: crypto.randomUUID(),
-            blockId: edit.source.id,
+            blockId: edit.history?.blockId ?? edit.source.id,
             baseSeq: head,
             operation: edit.operation,
           });
@@ -302,7 +402,7 @@ export function mountEditor(
         });
         edit.receipt = await response.json();
       }
-      if (op || edit || head < target) {
+      if (op || edit || head < target || refresh) {
         const snapshot = await read(head);
         if (stopped || drafts().some((d) => d.composing) || blocks.some((p) => p.composing)) return;
         if (
@@ -345,6 +445,20 @@ export function mountEditor(
         if (conflict) return;
         if (edit) task = queued.shift();
         head = snapshot.headSeq;
+        history = { undo: snapshot.undo, redo: snapshot.redo };
+        if (refresh) superseded = true;
+        if (edit?.history || refresh) resumeHistory(edit?.history?.blockId);
+        refresh = false;
+        if (undoAfterSave && !pending && !task && !ordered().some((p) => p.dirty)) {
+          undoAfterSave = false;
+          const approved = op?.approved ?? edit?.receipt?.seq;
+          if (approved && approved === head && history.undo?.seq === approved) {
+            beginHistory('undo', history.undo);
+          } else {
+            superseded = approved !== head;
+            resumeHistory();
+          }
+        }
       }
       report(
         task || ordered().some((p) => p.dirty)
@@ -359,7 +473,18 @@ export function mountEditor(
     } catch (error) {
       if (stopped) return;
       if (fatal(error)) deny();
-      else if (error instanceof ApiError && error.status < 500) hold();
+      else if (
+        error instanceof ApiError &&
+        error.status === 409 &&
+        task?.history &&
+        !task.receipt
+      ) {
+        // 다른 탭의 후속 변경을 대상으로 실행 취소를 자동 재시도하지 않는다.
+        task = undefined;
+        refresh = true;
+        report('재연결 중');
+        delay = 0;
+      } else if (error instanceof ApiError && error.status < 500) hold();
       else {
         report('재연결 중');
         delay = retry;
@@ -367,7 +492,11 @@ export function mountEditor(
       }
     } finally {
       busy = false;
-      if (!stopped && (task || pending || head < target || ordered().some((p) => p.dirty)))
+      publishHistory();
+      if (
+        !stopped &&
+        (refresh || task || pending || head < target || ordered().some((p) => p.dirty))
+      )
         schedule(delay);
     }
   }
@@ -412,6 +541,8 @@ export function mountEditor(
       head = target = doc.headSeq;
       canEdit = doc.canEdit;
       rebuild(doc);
+      history = { undo: doc.undo, redo: doc.redo };
+      publishHistory();
       connect();
     } catch {
       deny();

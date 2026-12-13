@@ -61,7 +61,39 @@ pub fn validate_table(cells: &[Vec<String>]) -> Result<(), DomainError> {
     Ok(())
 }
 
+pub fn is_source(kind: &str) -> bool {
+    matches!(kind, "code" | "math" | "mermaid")
+}
+
+pub fn validate_source(kind: &str, language: Option<&str>, text: &str) -> Result<(), DomainError> {
+    let valid = match kind {
+        "code" => matches!(
+            language,
+            Some(
+                "plaintext"
+                    | "typescript"
+                    | "javascript"
+                    | "python"
+                    | "rust"
+                    | "sql"
+                    | "json"
+                    | "bash"
+            )
+        ),
+        "math" | "mermaid" => language.is_none(),
+        _ => false,
+    };
+    if !valid || text.len() > 65536 || text.contains('\0') {
+        return Err(DomainError::Unprocessable {
+            code: "INVALID_SOURCE",
+            message: "원문 종류, 언어와 크기를 확인해 주세요.".into(),
+        });
+    }
+    Ok(())
+}
+
 pub struct Paragraph {
+    pub language: Option<String>,
     pub cells: Option<TableCells>,
     pub marks: Vec<inline::InlineMark>,
     pub checked: bool,
@@ -75,6 +107,11 @@ pub struct Paragraph {
 #[derive(serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
+    SetSource {
+        kind: String,
+        language: Option<String>,
+        text: String,
+    },
     SetTable {
         cells: TableCells,
     },

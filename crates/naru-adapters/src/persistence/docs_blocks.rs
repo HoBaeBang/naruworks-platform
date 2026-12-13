@@ -98,7 +98,8 @@ impl PgDocsRepository {
                 }
             }
             let copy_text = match &change.operation {
-                BlockOperation::SetTable { .. }
+                BlockOperation::SetSource { .. }
+                | BlockOperation::SetTable { .. }
                 | BlockOperation::Mention { .. }
                 | BlockOperation::Format { .. }
                 | BlockOperation::Split { .. }
@@ -167,7 +168,33 @@ async fn apply_command(
     let kind: String = row.get("kind");
 
     let marks = row.get::<Json<Vec<InlineMark>>, _>("marks").0;
+    // 원문 블록은 한 번에 저장하며 인라인 서식·멘션·분할 명령으로 덮어쓸 수 없다.
+    if is_source(&kind)
+        && matches!(
+            operation,
+            BlockOperation::Format { .. }
+                | BlockOperation::Mention { .. }
+                | BlockOperation::Split { .. }
+        )
+    {
+        return Err(invalid());
+    }
     match operation {
+        BlockOperation::SetSource {
+            kind: next,
+            language,
+            text,
+        } => {
+            validate_source(&next, language.as_deref(), &text)?;
+            if (kind != next && !(kind == "paragraph" && body.is_empty()))
+                || row.get::<bool, _>("has_children")
+            {
+                return Err(invalid());
+            }
+            body = text;
+            sqlx::query("UPDATE docs_blocks SET kind=$3,language=$4,body=$5,last_seq=$6 WHERE document_id=$1 AND id=$2")
+                .bind(id).bind(block_id).bind(next).bind(language).bind(&body).bind(seq).execute(&mut **tx).await.map_err(db_error)?;
+        }
         BlockOperation::SetTable { cells } => {
             if !matches!(kind.as_str(), "paragraph" | "table")
                 || !body.is_empty()
@@ -285,6 +312,9 @@ async fn apply_command(
                 .map_err(db_error)?;
         }
         BlockOperation::Convert { kind: next } => {
+            if is_source(&kind) && next != "paragraph" {
+                return Err(invalid());
+            }
             if kind == "table"
                 && row
                     .get::<Json<TableCells>, _>("cells")
@@ -315,7 +345,7 @@ async fn apply_command(
             ) {
                 return Err(invalid());
             }
-            sqlx::query("UPDATE docs_blocks SET kind=$3,cells=NULL,checked=(checked AND $3='checklist') WHERE document_id=$1 AND id=$2")
+            sqlx::query("UPDATE docs_blocks SET kind=$3,language=NULL,cells=NULL,checked=(checked AND $3='checklist') WHERE document_id=$1 AND id=$2")
                 .bind(id)
                 .bind(block_id)
                 .bind(next)

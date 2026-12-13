@@ -1,3 +1,4 @@
+import { sources } from './source.mjs';
 import { tables } from './table.mjs';
 import { mentions } from './mentions.mjs';
 import { inline } from './inline.mjs';
@@ -236,6 +237,14 @@ try {
   await tables(owner, (label) => {
     stage = label;
   });
+  stage = '원문 검증 문서 만들기';
+  await owner.goto(url + '/docs');
+  await title.fill('출시 준비 · 진행률 계산과 검토 절차');
+  await click('문서 만들기');
+  await expect(owner.locator('output')).toHaveText('저장됨');
+  await sources(owner, (label) => {
+    stage = label;
+  });
   stage = '드라이브에서 기존 위치의 같은 문서 재열기';
   await link('내 드라이브').click();
   await link('naru-docs').click();
@@ -293,7 +302,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
+      /(?:source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

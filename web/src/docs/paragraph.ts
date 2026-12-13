@@ -2,6 +2,10 @@ import { Schema, type MarkSpec } from 'prosemirror-model';
 import { EditorState, TextSelection } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
 
+export type SourceKind = 'code' | 'math' | 'mermaid';
+export function isSource(kind?: string): kind is SourceKind {
+  return kind === 'code' || kind === 'math' || kind === 'mermaid';
+}
 export type InlineMark = { kind: string; start: number; end: number; value: string | null };
 export function linkAddress(raw: string) {
   if (raw.length > 2048 || /[\x00-\x1f\x7f]/.test(raw)) return;
@@ -112,9 +116,14 @@ export class Paragraph {
   parentId: string | null = null;
   depth = 0;
   checked = false;
+  language?: string;
   cells?: string[][];
   get leaf() {
-    return this.row.dataset.kind === 'divider' || this.row.dataset.kind === 'table';
+    return (
+      isSource(this.row.dataset.kind) ||
+      this.row.dataset.kind === 'divider' ||
+      this.row.dataset.kind === 'table'
+    );
   }
   nest(parentId: string | null, depth: number) {
     this.parentId = parentId;
@@ -126,7 +135,7 @@ export class Paragraph {
   readonly row = document.createElement('div');
   focus(offset: number) {
     if (this.leaf) {
-      this.row.querySelector<HTMLElement>('.doc-divider,.doc-table')?.focus();
+      this.row.querySelector<HTMLElement>('.doc-divider,.doc-table,.doc-source')?.focus();
       return;
     }
     const view = this.view;

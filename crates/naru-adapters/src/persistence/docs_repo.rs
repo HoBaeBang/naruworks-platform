@@ -7,6 +7,7 @@ use naru_core::application::docs::{
     TextRange, resync,
 };
 use naru_core::application::docs::{TableCells, validate_table};
+use naru_core::application::docs::{is_source, validate_source};
 use naru_core::application::ports::Clock;
 use naru_core::domain::error::DomainError;
 use naru_core::domain::session::is_session_expired;
@@ -411,7 +412,7 @@ impl DocsRepository for PgDocsRepository {
         .map_err(db_error)?;
         let full_snapshot = after.is_none_or(|seq| seq < structure_seq);
         let blocks = sqlx::query(
-            "SELECT id, parent_id, kind, checked, marks, cells, body, last_seq FROM docs_blocks WHERE document_id = $1 AND last_seq > $2 ORDER BY position",
+            "SELECT id, parent_id, kind, language, checked, marks, cells, body, last_seq FROM docs_blocks WHERE document_id = $1 AND last_seq > $2 ORDER BY position",
         )
         .bind(access.document_id)
         .bind(if full_snapshot{-1}else{after.unwrap_or(-1)})
@@ -421,7 +422,7 @@ impl DocsRepository for PgDocsRepository {
         .into_iter()
         .map(|r| Paragraph {
             marks:r.get::<Json<Vec<InlineMark>>,_>("marks").0, parent_id:r.get("parent_id"),
-            kind:r.get("kind"),checked:r.get("checked"),cells:r.get::<Option<Json<TableCells>>,_>("cells").map(|j|j.0),
+            kind:r.get("kind"),language:r.get("language"),checked:r.get("checked"),cells:r.get::<Option<Json<TableCells>>,_>("cells").map(|j|j.0),
             id: r.get("id"),
             text: r.get("body"),
             last_seq: r.get("last_seq"),
@@ -501,6 +502,15 @@ impl DocsRepository for PgDocsRepository {
                 .await
                 .map_err(db_error)?
                 .ok_or_else(resync)?;
+        if is_source(block.get("kind")) {
+            if change.base_seq < head.head_seq {
+                return Err(resync());
+            }
+            return Err(DomainError::Unprocessable {
+                code: "SOURCE_TEXT",
+                message: "원문 편집에서 변경해 주세요.".into(),
+            });
+        }
         if block.get::<String, _>("kind") == "table" {
             if change.base_seq < head.head_seq {
                 return Err(resync());

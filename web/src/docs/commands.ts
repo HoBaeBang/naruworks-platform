@@ -1,7 +1,9 @@
-import type { Paragraph } from './paragraph';
+import type { OpenSource } from './source';
+import { isSource, type SourceKind, type Paragraph } from './paragraph';
 import { blockSelection, button, label, type Batch } from './selection';
 export type Operation =
   | Batch
+  | { action: 'setSource'; kind: SourceKind; text: string; language?: string }
   | { action: 'setTable'; cells: string[][] }
   | {
       action: 'mention';
@@ -34,6 +36,7 @@ export function controls(
   locked: () => boolean,
   mention: (p: Paragraph) => void,
   table: (p: Paragraph) => void,
+  source: OpenSource,
 ) {
   const visible = () => ordered().filter((p) => !p.row.hidden);
   const selection = blockSelection(editor, visible, issue, locked);
@@ -69,7 +72,7 @@ export function controls(
     function option(
       icon: string,
       name: string,
-      op: Operation | 'select' | 'mention' | 'table',
+      op: Operation | SourceKind | 'select' | 'mention' | 'table',
       disabled = false,
     ) {
       const el = button('', name);
@@ -80,7 +83,18 @@ export function controls(
       el.setAttribute('role', 'menuitem');
       const populated =
         typeof op !== 'string' && op.action === 'convert' && p.cells?.some((r) => r.some(Boolean));
-      el.disabled = disabled || !!populated;
+      el.disabled =
+        disabled ||
+        !!populated ||
+        (isSource(p.row.dataset.kind) &&
+          typeof op !== 'string' &&
+          op.action === 'convert' &&
+          op.kind !== 'paragraph');
+      if (typeof op === 'string' && isSource(op) && disabled)
+        el.title = label(
+          '하위 블록이 없는 빈 본문에서 시작하세요.',
+          'Start from an empty paragraph without children.',
+        );
       if (populated)
         el.title = label(
           '내용이 있는 표는 변환할 수 없습니다.',
@@ -104,6 +118,7 @@ export function controls(
         if (op === 'table') return table(p);
         if (op === 'mention') return mention(p);
         if (op === 'select') return selection.toggle(p);
+        if (typeof op === 'string') return source(p, op);
         if (p.leaf) p.focus(0);
         else p.view.focus();
         issue(p, op);
@@ -124,6 +139,21 @@ export function controls(
       'table',
       !p.cells &&
         (p.row.dataset.kind !== 'paragraph' || !!p.text || list[index + 1]?.parentId === p.id),
+    );
+    const empty =
+      p.row.dataset.kind === 'paragraph' && !p.text && list[index + 1]?.parentId !== p.id;
+    option(
+      '</>',
+      label('코드 블록', 'Code block'),
+      'code',
+      !empty && p.row.dataset.kind !== 'code',
+    );
+    option('∑', label('수식', 'Equation'), 'math', !empty && p.row.dataset.kind !== 'math');
+    option(
+      '◇',
+      label('Mermaid 다이어그램', 'Mermaid diagram'),
+      'mermaid',
+      !empty && p.row.dataset.kind !== 'mermaid',
     );
     option('ⓘ', label('콜아웃', 'Callout'), { action: 'convert', kind: 'callout' });
     option(
@@ -246,7 +276,9 @@ export function controls(
       (e) => {
         if (
           (!p.view.dom.contains(e.target as Node) &&
-            !(e.target instanceof Element && e.target.matches('.doc-divider,.doc-table'))) ||
+            !(
+              e.target instanceof Element && e.target.matches('.doc-divider,.doc-table,.doc-source')
+            )) ||
           !p.view.editable ||
           e.isComposing ||
           p.composing ||
@@ -270,6 +302,9 @@ export function controls(
         } else if (e.key === '/' && !p.text && !e.metaKey && !e.ctrlKey && !locked()) {
           consume();
           open(p, handle);
+        } else if (e.key === 'Enter' && isSource(p.row.dataset.kind)) {
+          consume();
+          source(p, p.row.dataset.kind);
         } else if (e.key === 'Enter' && p.cells) {
           consume();
           table(p);
@@ -293,7 +328,14 @@ export function controls(
         } else if (e.key === 'Enter' && !e.shiftKey && selection.empty) {
           consume();
           issue(p, { action: 'split', offset: selection.from - 1 });
-        } else if (e.key === 'Backspace' && !p.cells && !p.text && index > 0 && !locked()) {
+        } else if (
+          e.key === 'Backspace' &&
+          !isSource(p.row.dataset.kind) &&
+          !p.cells &&
+          !p.text &&
+          index > 0 &&
+          !locked()
+        ) {
           consume();
           issue(p, { action: 'delete' });
         } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {

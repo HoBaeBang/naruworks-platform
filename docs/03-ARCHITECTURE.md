@@ -242,6 +242,14 @@ naruworks-platform/
 4. [표 편집기](../web/src/docs/table.ts)는 승인된 값과 초안을 분리한다. 다른 탭의 수정이 먼저 반영되거나 기준 순번이 맞지 않으면 초안을 편집 창에 유지한다. 초안은 브라우저 메모리에만 남으며 셀별 자동 병합은 지원하지 않는다. 저장한 표 전체가 한 번의 실행 취소 단위다.
 5. 복원 ZIP은 `document.json`에 셀 배열을 보존하고 `document.md`에 첫 행을 제목으로 한 표를 쓴다. `blocks.csv`는 블록당 한 행을 유지하며 표의 `text` 필드에 셀 배열을 JSON 문자열로 기록한다.
 
+**4.3 코드·수식·Mermaid**
+
+1. [원문 블록 마이그레이션](../crates/naru-adapters/migrations/20261213000012_docs_source_blocks.sql)은 `docs_blocks.kind`에 `code`·`math`·`mermaid`를 추가한다. 원문은 `body`에 저장한다. `language`는 코드에만 필요하며 `plaintext`, `typescript`, `javascript`, `python`, `rust`, `sql`, `json`, `bash` 중 하나다.
+2. `POST /api/v1/docs/documents/{id}/blocks`에 변경 ID·블록 ID·기준 순번과 `operation.action=setSource`, `kind`, `text`, 코드의 경우 `language`를 보낸다. 편집 권한과 기준 순번을 확인하고 하위 블록이 없는 빈 본문 또는 같은 종류의 원문 블록에만 적용한다. UTF-8 기준 65,536바이트까지 허용하며 NUL은 거부한다. 이력과 함께 저장한 후 승인 순번을 반환한다.
+3. `GET /api/v1/docs/documents/{id}`에서 원문·종류·코드 언어를 읽는다. 원문에는 일반 본문 변경, 인라인 서식, 멘션, 분할과 자식 배치를 허용하지 않는다. 본문으로 변환할 때는 원문을 보존하고 코드 언어를 지운다.
+4. [미리보기](../web/src/docs/preview.ts)는 브라우저에서 처리한다. 코드는 실행 없이 구문만 강조하고 수식은 KaTeX로 표시한다. Mermaid는 동일 출처 권한이 없는 샌드박스 안에서 별도 자산을 불러온다. 전용 메시지 채널로 원문을 보내고 높이나 오류 위치만 받는다. 구문 분석 실패는 원문 저장에 영향을 주지 않는다.
+5. 복원 ZIP의 `document.json`에는 원문과 코드 언어를 유지한다. `document.md`에는 원문 안의 연속 백틱보다 긴 울타리를 쓰고 `blocks.csv`에는 기존 셀 보호 규칙을 적용한다.
+
 #### 4.4.2 Litpage 내보내기 대조
 
 [합성 문서 시험](../web/tests/docs/litpage-export.mjs)에서 저장소의 [내보내기 코드](../services/litpage/apps/server/src/content/render.ts)를 임시 DB에 실행했다. 이 결과는 해당 샘플에 한정한다.

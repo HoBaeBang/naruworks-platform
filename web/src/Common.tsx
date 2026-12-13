@@ -5,10 +5,10 @@ import { Link } from 'react-router-dom';
 import { X } from 'lucide-react';
 import { legal, type Language, type LegalKind } from './api';
 
-export function Brand() {
+export function Brand({ to = '/' }: { to?: string }) {
   const { t } = useTranslation();
   return (
-    <Link className="brand" to="/" aria-label={`NaruWorks ${t('home')}`}>
+    <Link className="brand" to={to} aria-label={`NaruWorks ${t('home')}`}>
       <img src="/brand/paperboat.svg" alt="" />
       NaruWorks
     </Link>

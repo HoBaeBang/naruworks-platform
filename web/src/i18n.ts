@@ -4,6 +4,27 @@ import { initReactI18next } from 'react-i18next';
 export const deviceLanguage = navigator.language.toLowerCase().startsWith('en') ? 'en' : 'ko';
 
 const ko = {
+  public: {
+    title: '공개 링크',
+    create: '링크 만들기',
+    explain: '링크를 가진 누구나 로그인 없이 이 파일을 볼 수 있습니다.',
+    policy: '보기 전용 · 만료일 없음',
+    copy: '링크 복사',
+    copied: '링크를 복사했습니다.',
+    manual: '주소를 선택했습니다. 직접 복사해 주세요.',
+    pause: '링크 끄기',
+    resume: '링크 다시 켜기',
+    paused: '지금은 이 링크로 파일을 열 수 없습니다.',
+    remove: '링크 삭제',
+    confirm: '기존 주소를 영구 삭제할까요? 다시 만들면 새 주소가 발급됩니다.',
+    gone: '이 링크를 열 수 없습니다.',
+    ask: '파일 소유자에게 새 링크를 요청해 주세요.',
+    signIn: '로그인',
+    address: '공유 주소',
+    legacy: '주소를 복구할 수 없습니다. 링크를 삭제하고 다시 만들어 주세요.',
+    viewOnly: '보기 전용',
+    changed: '링크 설정을 변경했습니다.',
+  },
   share: {
     title: '회원 공유',
     address: '전체 이메일 주소 입력',
@@ -162,6 +183,27 @@ const ko = {
   skip: '본문으로 이동',
 };
 const en: typeof ko = {
+  public: {
+    title: 'Public link',
+    create: 'Create link',
+    explain: 'Anyone with the link can view this file without signing in.',
+    policy: 'View only · No expiration',
+    copy: 'Copy link',
+    copied: 'Link copied.',
+    manual: 'Address selected. Copy it manually.',
+    pause: 'Disable link',
+    resume: 'Enable link',
+    paused: 'This link is currently disabled.',
+    remove: 'Delete link',
+    confirm: 'Permanently delete this link? A new link will have a different address.',
+    gone: 'This link is unavailable.',
+    ask: 'Ask the file owner for a new link.',
+    signIn: 'Sign in',
+    address: 'Share address',
+    legacy: 'This address cannot be recovered. Delete the link and create a new one.',
+    viewOnly: 'View only',
+    changed: 'Link settings updated.',
+  },
   share: {
     title: 'Share file',
     address: 'Enter a full email address',

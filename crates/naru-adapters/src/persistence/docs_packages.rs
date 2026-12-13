@@ -23,6 +23,8 @@ fn hash(bytes: &[u8]) -> String {
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Block {
+    #[serde(default)]
+    checked: bool,
     parent_id: Option<Uuid>,
     kind: String,
     id: Uuid,
@@ -60,8 +62,9 @@ fn archive(doc: &Document) -> Result<Bytes, DomainError> {
             })
             .collect::<String>()
     );
-    let mut csv = String::from("position,blockId,lastSeq,kind,parentId,text\r\n");
+    let mut csv = String::from("position,blockId,lastSeq,kind,parentId,checked,text\r\n");
     let mut levels = std::collections::HashMap::<Uuid, usize>::new();
+    let mut counters = std::collections::HashMap::<Option<Uuid>, usize>::new();
     for b in &doc.blocks {
         let level = match b.parent_id {
             Some(parent) => levels.get(&parent).copied().ok_or_else(|| failed(()))? + 1,
@@ -70,7 +73,23 @@ fn archive(doc: &Document) -> Result<Bytes, DomainError> {
         levels.insert(b.id, level);
         // 읽기용 들여쓰기를 제한하고 실제 부모 관계는 JSON·CSV에 보존한다.
         let indent = "  ".repeat(level.min(16));
+        let number = counters.entry(b.parent_id).or_default();
+        *number = if b.kind == "numbered" { *number + 1 } else { 0 };
+        let numbered;
         let marker = match b.kind.as_str() {
+            "numbered" => {
+                numbered = format!("{number}. ");
+                &numbered
+            }
+            "checklist" if b.checked => "- [x] ",
+            "checklist" => "- [ ] ",
+            "toggle" => "▾ ",
+            "callout" => {
+                markdown.push_str(&indent);
+                markdown.push_str("> [!NOTE]\n");
+                "> "
+            }
+            "divider" => "---",
             "heading1" => "# ",
             "heading2" => "## ",
             "heading3" => "### ",
@@ -109,12 +128,13 @@ fn archive(doc: &Document) -> Result<Bytes, DomainError> {
             ""
         };
         csv.push_str(&format!(
-            "{},{},{},{},{},\"{}{}\"\r\n",
+            "{},{},{},{},{},{},\"{}{}\"\r\n",
             b.position,
             b.id,
             b.last_seq,
             b.kind,
             b.parent_id.map(|id| id.to_string()).unwrap_or_default(),
+            b.checked,
             prefix,
             b.text.replace('"', "\"\"")
         ));
@@ -175,7 +195,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
         return Ok(None);
     }
     let blocks = sqlx::query(
-        "SELECT id,parent_id,kind,position,last_seq,body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
+        "SELECT id,parent_id,kind,checked,position,last_seq,body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
     )
     .bind(id)
     .fetch_all(&mut *tx)
@@ -183,7 +203,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     .map_err(failed)?
     .into_iter()
     .map(|r| Block {
-        kind:r.get("kind"),id: r.get("id"),parent_id:r.get("parent_id"),
+        checked:r.get("checked"),kind:r.get("kind"),id: r.get("id"),parent_id:r.get("parent_id"),
         position: r.get("position"),
         last_seq: r.get("last_seq"),
         text: r.get("body"),

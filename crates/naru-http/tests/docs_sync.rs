@@ -572,3 +572,10 @@ mod history;
 async fn docs_undo_redo_across_text_and_structure() {
     isolated(history::verify).await;
 }
+
+#[path = "docs/content.rs"]
+mod content;
+#[tokio::test]
+async fn docs_content_blocks_and_export() {
+    isolated(content::verify).await;
+}

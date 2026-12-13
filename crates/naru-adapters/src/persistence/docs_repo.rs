@@ -388,7 +388,7 @@ impl DocsRepository for PgDocsRepository {
         .map_err(db_error)?;
         let full_snapshot = after.is_none_or(|seq| seq < structure_seq);
         let blocks = sqlx::query(
-            "SELECT id, parent_id, kind, body, last_seq FROM docs_blocks WHERE document_id = $1 AND last_seq > $2 ORDER BY position",
+            "SELECT id, parent_id, kind, checked, body, last_seq FROM docs_blocks WHERE document_id = $1 AND last_seq > $2 ORDER BY position",
         )
         .bind(access.document_id)
         .bind(if full_snapshot{-1}else{after.unwrap_or(-1)})
@@ -398,7 +398,7 @@ impl DocsRepository for PgDocsRepository {
         .into_iter()
         .map(|r| Paragraph {
             parent_id:r.get("parent_id"),
-            kind:r.get("kind"),
+            kind:r.get("kind"),checked:r.get("checked"),
             id: r.get("id"),
             text: r.get("body"),
             last_seq: r.get("last_seq"),
@@ -471,13 +471,22 @@ impl DocsRepository for PgDocsRepository {
             return Err(resync());
         }
         let block =
-            sqlx::query("SELECT last_seq,body,kind,position,parent_id FROM docs_blocks WHERE document_id=$1 AND id=$2")
+            sqlx::query("SELECT last_seq,body,kind,checked,position,parent_id FROM docs_blocks WHERE document_id=$1 AND id=$2")
                 .bind(id)
                 .bind(change.block_id)
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(db_error)?
                 .ok_or_else(resync)?;
+        if block.get::<String, _>("kind") == "divider" {
+            if change.base_seq < head.head_seq {
+                return Err(resync());
+            }
+            return Err(DomainError::Unprocessable {
+                code: "DIVIDER_TEXT",
+                message: "구분선에는 본문을 입력할 수 없습니다.".into(),
+            });
+        }
         let last_seq: i64 = block.get("last_seq");
         let (body, applied_start) = if change.range.is_some() {
             let range = Self::rebase(&mut tx, id, &change, last_seq).await?;

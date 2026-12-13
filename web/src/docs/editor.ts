@@ -1,3 +1,4 @@
+import { contentBlocks } from './content';
 import {
   bindHistory,
   type HistoryAction,
@@ -17,7 +18,13 @@ export type Snapshot = {
   fullSnapshot: boolean;
   undo: HistoryTarget | null;
   redo: HistoryTarget | null;
-  blocks: { blockId: string; parentId: string | null; kind: string; text: string }[];
+  blocks: {
+    blockId: string;
+    parentId: string | null;
+    kind: string;
+    checked: boolean;
+    text: string;
+  }[];
 };
 type Pending = { paragraph: Paragraph; after: string; payload: string; approved?: number };
 
@@ -65,6 +72,11 @@ export function mountEditor(
   const ordered = () => [...paragraphs.values()];
   const tools = controls(
     editor,
+    ordered,
+    issue,
+    () => stopped || conflict || refresh || undoAfterSave || Boolean(task),
+  );
+  const content = contentBlocks(
     ordered,
     issue,
     () => stopped || conflict || refresh || undoAfterSave || Boolean(task),
@@ -140,6 +152,7 @@ export function mountEditor(
     for (const p of ordered()) p.view.setProps({ editable: () => canEdit });
     if (blockId) {
       const focus = paragraphs.get(blockId) ?? ordered()[0];
+      if (focus?.row.hidden) content.reveal(focus);
       focus?.focus(focus.text.length);
     }
   }
@@ -175,6 +188,8 @@ export function mountEditor(
       return;
     const kind = source.row.dataset.kind;
     if (operation.action === 'convert' && kind === operation.kind) return;
+    if (operation.action === 'convert' && operation.kind === 'divider' && source.text) return;
+    if (operation.action === 'add' || operation.action === 'split') content.expand(source);
     tools.close();
     superseded = false;
     const edit: StructuralEdit = { source, operation, sourceText: source.text };
@@ -205,8 +220,10 @@ export function mountEditor(
       draft.row.dataset.kind =
         operation.action === 'duplicate'
           ? kind
-          : operation.action === 'split' && kind === 'bullet'
-            ? 'bullet'
+          : operation.action === 'split' &&
+              kind &&
+              ['bullet', 'numbered', 'checklist'].includes(kind)
+            ? kind
             : 'paragraph';
       const list = ordered();
       const index = list.indexOf(source);
@@ -216,13 +233,20 @@ export function mountEditor(
           after = list[i];
       }
       const child =
-        operation.action !== 'duplicate' && index >= 0 && list[index + 1]?.parentId === source.id;
+        operation.action !== 'duplicate' &&
+        index >= 0 &&
+        (kind === 'toggle' || list[index + 1]?.parentId === source.id);
       draft.nest(child ? source.id : source.parentId, source.depth + (child ? 1 : 0));
+      if (draft.row.dataset.kind === 'divider') draft.view.dom.hidden = true;
       after.row.after(draft.row);
       edit.draft = draft;
       draft.focus(operation.action === 'duplicate' ? text.length : 0);
     }
-    if (operation.action === 'delete' || operation.action === 'split')
+    if (
+      operation.action === 'delete' ||
+      operation.action === 'split' ||
+      (operation.action === 'convert' && operation.kind === 'divider')
+    )
       source.view.setProps({ editable: () => false });
     report('저장 중');
     publishHistory();
@@ -264,6 +288,8 @@ export function mountEditor(
       const p = previous.get(b.blockId) ?? paragraph(b.blockId, b.text, snapshot.headSeq);
       if (!p.dirty) p.replace(b.text, snapshot.headSeq);
       p.row.dataset.kind = b.kind;
+      p.checked = b.checked;
+      p.row.dataset.checked = String(b.checked);
       p.nest(b.parentId, b.parentId ? (paragraphs.get(b.parentId)?.depth ?? 0) + 1 : 0);
       paragraphs.set(b.blockId, p);
       const expected = editor.children.item(cursor++);
@@ -276,12 +302,27 @@ export function mountEditor(
           : `블록 ${i + 1}, ${p.depth + 1}단계`,
       );
     }
-    if (!undoAfterSave && applied?.operation.action === 'split' && keep.has(applied.source.id))
+    content.render(canEdit);
+    if (applied?.operation.action === 'indent' && applied.source.row.hidden)
+      content.reveal(applied.source);
+    if (
+      !undoAfterSave &&
+      applied &&
+      (applied.operation.action === 'split' ||
+        (applied.operation.action === 'convert' && applied.operation.kind === 'divider')) &&
+      keep.has(applied.source.id)
+    )
       applied.source.view.setProps({ editable: () => true });
     if (deletedIndex >= 0) {
       const neighbor = ordered()[Math.min(paragraphs.size - 1, Math.max(0, deletedIndex - 1))];
+      if (neighbor?.row.hidden) content.reveal(neighbor);
       neighbor?.focus(neighbor.text.length);
-    } else if (focus && keep.has(focus.id) && !focus.view.hasFocus()) focus.view.focus();
+    } else if (applied?.operation.action === 'convert' && keep.has(applied.source.id)) {
+      const p = applied.source;
+      if (p.row.dataset.kind === 'divider' || !p.view.hasFocus()) p.focus(p.text.length);
+    } else if (focus && keep.has(focus.id) && !focus.view.hasFocus() && !focus.row.hidden)
+      focus.view.focus();
+    if (draft?.row.dataset.kind === 'divider') draft.focus(0);
   }
   let scheduleId: number, reconnectId: number;
   let retry = 300;
@@ -380,6 +421,9 @@ export function mountEditor(
       if (edit && !edit.receipt) {
         if (!edit.payload) {
           if (
+            (edit.operation.action === 'convert' &&
+              edit.operation.kind === 'divider' &&
+              !!edit.source.text) ||
             (edit.deleting && [...edit.deleting].some(([p, text]) => p.text !== text)) ||
             ((edit.operation.action === 'split' || edit.operation.action === 'delete') &&
               edit.source.text !== edit.sourceText)
@@ -415,13 +459,23 @@ export function mountEditor(
           return;
         }
         if (op && (!op.approved || snapshot.headSeq < op.approved)) return;
-        const updates = new Map(snapshot.blocks.map((b) => [b.blockId, b.text]));
+        const updates = new Map(snapshot.blocks.map((b) => [b.blockId, b]));
         if (snapshot.fullSnapshot && blocks.some((p) => p.dirty && !updates.has(p.id))) {
           hold();
           return;
         }
         for (const p of blocks) {
-          const remote = updates.get(p.id);
+          const incoming = updates.get(p.id);
+          const remote = incoming?.text;
+          // 원격에서 빈 블록을 구분선으로 바꿔도 전송 대기 중인 입력은 숨기지 않는다.
+          if (
+            incoming?.kind === 'divider' &&
+            p.dirty &&
+            (op?.paragraph !== p || p.text !== op.after)
+          ) {
+            hold();
+            return;
+          }
           if (op?.paragraph === p) {
             if (remote === undefined) {
               hold();

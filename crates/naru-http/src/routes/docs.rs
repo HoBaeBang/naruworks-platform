@@ -21,6 +21,7 @@ use crate::extractors::{AuthenticatedSession, CsrfVerifiedSession};
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Block {
+    kind: String,
     block_id: Uuid,
     text: String,
     last_seq: i64,
@@ -29,6 +30,7 @@ pub struct Block {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    full_snapshot: bool,
     document_id: Uuid,
     drive_file_id: Uuid,
     title: String,
@@ -95,7 +97,7 @@ fn repository(state: AppState, request_id: &str) -> Result<Arc<dyn DocsRepositor
 
 #[utoipa::path(get, path="/api/v1/docs/documents/{id}", tag="docs",
     params(("id" = Uuid, Path, description = "문서 ID"),
-           ("afterSeq" = Option<i64>, Query, description = "이 순번 이후 바뀐 문단의 최신 상태만 조회")),
+           ("afterSeq" = Option<i64>, Query, description = "이 순번 이후의 문단 변경을 조회하며 구조 변경 시 전체 목록을 반환")),
     responses((status=409, description="잘못된 기준 순번"),(status=200, body=Snapshot, description="문단과 마지막 승인 순번"),
               (status=404, description="열 수 없는 문서")))]
 pub async fn get_document(
@@ -109,6 +111,7 @@ pub async fn get_document(
         .await
         .map_err(|e| ApiError::from_domain(e, session.request_id))?;
     let snapshot = Snapshot {
+        full_snapshot: doc.full_snapshot,
         document_id: id,
         drive_file_id: doc.file_id,
         title: doc.title,
@@ -121,6 +124,7 @@ pub async fn get_document(
             .into_iter()
             .map(|b| Block {
                 block_id: b.id,
+                kind: b.kind,
                 text: b.text,
                 last_seq: b.last_seq,
             })
@@ -133,7 +137,7 @@ pub async fn get_document(
     params(("id" = Uuid, Path, description = "문서 ID")), request_body=Change,
     responses((status=200, body=Approval, description="저장된 변경의 최초 승인 순번"),
               (status=403,description="편집 권한 또는 CSRF 확인 실패"),
-              (status=404,description="열 수 없는 문서 또는 문단"),
+              (status=404,description="열 수 없는 문서"),
               (status=409,description="기준 순번 충돌 또는 변경 ID 재사용"),
               (status=422,description="문단 또는 순번 형식 오류")))]
 pub async fn apply_change(
@@ -335,4 +339,69 @@ pub async fn rename_document(
         .await
         .map_err(|e| ApiError::from_domain(e, session.request_id))?;
     Ok(Json(DocumentTitle { title }))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub enum BlockCommand {
+    Add,
+    Duplicate,
+    Split { offset: i32 },
+    Move { position: i32 },
+    Delete,
+    Convert { kind: String },
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditBlock {
+    change_id: Uuid,
+    block_id: Uuid,
+    base_seq: i64,
+    operation: BlockCommand,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EditedBlock {
+    seq: i64,
+    created_block_id: Option<Uuid>,
+}
+
+#[utoipa::path(post,path="/api/v1/docs/documents/{id}/blocks",tag="docs",
+ params(("id"=Uuid,Path,description="문서 ID")),request_body=EditBlock,
+ responses((status=200,body=EditedBlock,description="승인 순번과 생성된 블록 ID"),
+ (status=403,description="편집 권한 또는 CSRF 확인 실패"),(status=404,description="열 수 없는 문서"),
+ (status=409,description="기준 순번 충돌 또는 변경 ID 재사용"),(status=422,description="잘못된 위치·종류 또는 마지막 블록 삭제")))]
+pub async fn edit_block(
+    State(state): State<AppState>,
+    session: CsrfVerifiedSession,
+    Path(id): Path<Uuid>,
+    Json(req): Json<EditBlock>,
+) -> Result<Json<EditedBlock>, ApiError> {
+    use naru_core::application::docs::{BlockChange, BlockOperation};
+    let operation = match req.operation {
+        BlockCommand::Add => BlockOperation::Add,
+        BlockCommand::Duplicate => BlockOperation::Duplicate,
+        BlockCommand::Split { offset } => BlockOperation::Split { offset },
+        BlockCommand::Delete => BlockOperation::Delete,
+        BlockCommand::Move { position } => BlockOperation::Move { position },
+        BlockCommand::Convert { kind } => BlockOperation::Convert { kind },
+    };
+    let approval = repository(state, &session.request_id)?
+        .edit_block(
+            access(id, &session.context),
+            BlockChange {
+                block_id: req.block_id,
+                change_id: req.change_id,
+                base_seq: req.base_seq,
+                operation,
+            },
+        )
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok(Json(EditedBlock {
+        seq: approval.seq,
+        created_block_id: approval.created_block_id,
+    }))
 }

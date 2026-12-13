@@ -1,3 +1,4 @@
+import { controls, type Operation } from './commands';
 import { ApiError, change, get, getSession } from '../api';
 import { difference, Paragraph } from './paragraph';
 
@@ -7,9 +8,19 @@ export type Snapshot = {
   isOwner: boolean;
   headSeq: number;
   canEdit: boolean;
-  blocks: { blockId: string; text: string }[];
+  fullSnapshot: boolean;
+  blocks: { blockId: string; kind: string; text: string }[];
 };
 type Pending = { paragraph: Paragraph; after: string; payload: string; approved?: number };
+
+type StructuralEdit = {
+  source: Paragraph;
+  operation: Operation;
+  sourceText: string;
+  draft?: Paragraph;
+  payload?: string;
+  receipt?: { seq: number; createdBlockId: string | null };
+};
 
 export type State = '저장 중' | '저장됨' | '보기 전용' | '연결 종료' | '저장 보류' | '재연결 중';
 export function mountEditor(
@@ -33,6 +44,121 @@ export function mountEditor(
     stopped = false,
     conflict = false;
   let pending: Pending | undefined;
+  let task: StructuralEdit | undefined;
+  const queued: StructuralEdit[] = [];
+  const drafts = () => [task, ...queued].flatMap((op) => (op?.draft ? [op.draft] : []));
+  const ordered = () => [...paragraphs.values()];
+  const tools = controls(editor, ordered, issue, () => stopped || conflict || Boolean(task));
+  function paragraph(id: string, text: string, seq: number) {
+    const p = new Paragraph(editor, id, text, seq, canEdit, () => {
+      if (!stopped && !conflict) {
+        report('저장 중');
+        schedule();
+      }
+    });
+    if (canEdit) tools.attach(p);
+    return p;
+  }
+  function issue(source: Paragraph, operation: Operation) {
+    // 연속 Enter는 아직 블록 ID를 받지 않은 바로 앞 초안을 기준으로 차례로 처리한다.
+    const previous = queued.at(-1) ?? task;
+    const follow =
+      operation.action === 'split' &&
+      (previous?.draft === source ||
+        (previous?.operation.action === 'convert' && previous.source === source));
+
+    if (
+      stopped ||
+      conflict ||
+      !canEdit ||
+      (!follow && (task || !paragraphs.has(source.id))) ||
+      ordered().some((p) => p.composing)
+    )
+      return;
+    const kind = source.row.dataset.kind;
+    if (operation.action === 'convert' && kind === operation.kind) return;
+    tools.close();
+    const edit: StructuralEdit = { source, operation, sourceText: source.text };
+    if (task) queued.push(edit);
+    else task = edit;
+    if (
+      operation.action === 'split' ||
+      operation.action === 'add' ||
+      operation.action === 'duplicate'
+    ) {
+      // 승인 대기 중 바로 다음 문단을 입력해도 초안은 서버 ID가 도착할 때까지 보관한다.
+      const text =
+        operation.action === 'split'
+          ? source.text.slice(operation.offset)
+          : operation.action === 'duplicate'
+            ? source.text
+            : '';
+      const draft = paragraph('', text, head);
+      draft.row.dataset.kind =
+        operation.action === 'duplicate'
+          ? kind
+          : operation.action === 'split' && kind === 'bullet'
+            ? 'bullet'
+            : 'paragraph';
+      source.row.after(draft.row);
+      edit.draft = draft;
+      draft.focus(operation.action === 'duplicate' ? text.length : 0);
+    }
+    if (operation.action === 'delete' || operation.action === 'split')
+      source.view.setProps({ editable: () => false });
+    report('저장 중');
+    schedule(0);
+  }
+  function rebuild(snapshot: Snapshot, applied?: StructuralEdit) {
+    tools.close();
+    const focus = ordered().find((p) => p.view.hasFocus());
+    const deletedIndex =
+      applied?.operation.action === 'delete' ? ordered().indexOf(applied.source) : -1;
+    const keep = new Set(snapshot.blocks.map((b) => b.blockId));
+    const draft = applied?.draft;
+    if (draft) {
+      const id = applied.receipt?.createdBlockId;
+      if (!id || !keep.has(id)) {
+        hold();
+        return;
+      }
+      draft.id = id;
+      draft.seq = applied.receipt!.seq;
+      paragraphs.set(id, draft);
+    }
+    for (const p of ordered()) {
+      if (!keep.has(p.id)) {
+        if (p.dirty) {
+          hold();
+          return;
+        }
+        p.destroy();
+        paragraphs.delete(p.id);
+      }
+    }
+    const previous = new Map(paragraphs);
+    let cursor = 0;
+    paragraphs.clear();
+    for (const [i, b] of snapshot.blocks.entries()) {
+      const p = previous.get(b.blockId) ?? paragraph(b.blockId, b.text, snapshot.headSeq);
+      if (!p.dirty) p.replace(b.text, snapshot.headSeq);
+      p.row.dataset.kind = b.kind;
+      paragraphs.set(b.blockId, p);
+      const expected = editor.children.item(cursor++);
+      if (expected !== p.row) editor.insertBefore(p.row, expected);
+      if (p === draft) cursor += queued.length;
+      p.view.dom.setAttribute(
+        'aria-label',
+        (document.documentElement.lang === 'en' ? 'Block ' : '블록 ') + (i + 1),
+      );
+    }
+    if (applied?.operation.action === 'split' && keep.has(applied.source.id))
+      applied.source.view.setProps({ editable: () => true });
+    if (deletedIndex >= 0) {
+      const neighbor = ordered()[Math.max(0, deletedIndex - 1)];
+      neighbor?.focus(neighbor.text.length);
+    } else if (focus && keep.has(focus.id) && !focus.view.hasFocus()) focus.view.focus();
+  }
   let scheduleId: number, reconnectId: number;
   let retry = 300;
 
@@ -43,7 +169,11 @@ export function mountEditor(
     socket?.close();
     window.clearTimeout(scheduleId);
     window.clearTimeout(reconnectId);
-    for (const p of paragraphs.values()) p.view.destroy();
+    tools.close();
+    for (const draft of drafts()) draft.destroy();
+    queued.length = 0;
+    task = undefined;
+    for (const p of paragraphs.values()) p.destroy();
     paragraphs.clear();
     pending = undefined;
     editor.replaceChildren();
@@ -78,6 +208,8 @@ export function mountEditor(
 
   function hold() {
     conflict = true;
+    tools.close();
+    for (const draft of drafts()) draft.view.setProps({ editable: () => false });
     report('저장 보류');
 
     for (const p of paragraphs.values()) p.view.setProps({ editable: () => false });
@@ -87,7 +219,7 @@ export function mountEditor(
   async function sync() {
     if (stopped || conflict || busy) return;
     const blocks = [...paragraphs.values()];
-    if (blocks.some((p) => p.composing)) {
+    if (drafts().some((d) => d.composing) || blocks.some((p) => p.composing)) {
       schedule();
       return;
     }
@@ -95,7 +227,7 @@ export function mountEditor(
     let delay = 100;
     try {
       const local = blocks.find((p) => p.dirty);
-      if (!pending && local) {
+      if (!pending && local && !task?.payload) {
         const after = local.text;
         pending = {
           paragraph: local,
@@ -119,11 +251,49 @@ export function mountEditor(
         });
         op.approved = (await response.json()).seq;
       }
-      if (op || head < target) {
+      const edit = !op ? task : undefined;
+      if (edit && !edit.receipt) {
+        if (!edit.payload) {
+          if (
+            (edit.operation.action === 'split' || edit.operation.action === 'delete') &&
+            edit.source.text !== edit.sourceText
+          ) {
+            hold();
+            return;
+          }
+          edit.payload = JSON.stringify({
+            changeId: crypto.randomUUID(),
+            blockId: edit.source.id,
+            baseSeq: head,
+            operation: edit.operation,
+          });
+        }
+        const response = await change(sessionId, path + '/blocks', {
+          method: 'POST',
+          signal: abort.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: edit.payload,
+        });
+        edit.receipt = await response.json();
+      }
+      if (op || edit || head < target) {
         const snapshot = await read(head);
-        if (stopped || blocks.some((p) => p.composing)) return;
+        if (stopped || drafts().some((d) => d.composing) || blocks.some((p) => p.composing)) return;
+        if (
+          edit &&
+          (!snapshot.fullSnapshot || !edit.receipt || snapshot.headSeq < edit.receipt.seq)
+        )
+          return;
+        if (!edit && task && snapshot.fullSnapshot) {
+          hold();
+          return;
+        }
         if (op && (!op.approved || snapshot.headSeq < op.approved)) return;
         const updates = new Map(snapshot.blocks.map((b) => [b.blockId, b.text]));
+        if (snapshot.fullSnapshot && blocks.some((p) => p.dirty && !updates.has(p.id))) {
+          hold();
+          return;
+        }
         for (const p of blocks) {
           const remote = updates.get(p.id);
           if (op?.paragraph === p) {
@@ -145,10 +315,13 @@ export function mountEditor(
             p.replace(remote ?? p.base, snapshot.headSeq);
           }
         }
+        if (snapshot.fullSnapshot) rebuild(snapshot, edit);
+        if (conflict) return;
+        if (edit) task = queued.shift();
         head = snapshot.headSeq;
       }
       report(
-        blocks.some((p) => p.dirty)
+        task || ordered().some((p) => p.dirty)
           ? '저장 중'
           : socket?.readyState !== WebSocket.OPEN
             ? '재연결 중'
@@ -168,7 +341,8 @@ export function mountEditor(
       }
     } finally {
       busy = false;
-      if (!stopped && (pending || head < target || blocks.some((p) => p.dirty))) schedule(delay);
+      if (!stopped && (task || pending || head < target || ordered().some((p) => p.dirty)))
+        schedule(delay);
     }
   }
 
@@ -211,17 +385,7 @@ export function mountEditor(
       onOpen(doc);
       head = target = doc.headSeq;
       canEdit = doc.canEdit;
-      for (const b of doc.blocks) {
-        paragraphs.set(
-          b.blockId,
-          new Paragraph(editor, b.blockId, b.text, head, canEdit, () => {
-            if (!stopped) {
-              report('저장 중');
-              schedule();
-            }
-          }),
-        );
-      }
+      rebuild(doc);
       connect();
     } catch {
       deny();
@@ -230,7 +394,10 @@ export function mountEditor(
   function unsaved() {
     return (
       !stopped &&
-      (dirtyTitle?.() || pending || [...paragraphs.values()].some((p) => p.dirty || p.composing))
+      (dirtyTitle?.() ||
+        task ||
+        pending ||
+        [...paragraphs.values()].some((p) => p.dirty || p.composing))
     );
   }
   function unload(e: BeforeUnloadEvent) {

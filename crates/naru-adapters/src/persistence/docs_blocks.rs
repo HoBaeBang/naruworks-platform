@@ -1,0 +1,170 @@
+use super::*;
+
+fn invalid() -> DomainError {
+    DomainError::Unprocessable {
+        code: "INVALID_BLOCK",
+        message: "블록 종류 또는 위치를 확인해 주세요. 마지막 블록은 삭제할 수 없습니다.".into(),
+    }
+}
+
+impl PgDocsRepository {
+    // 텍스트 편집과 같은 문서 잠금 및 변경 ID 공간을 사용한다.
+    pub(super) async fn apply_structure(
+        &self,
+        access: DocumentAccess,
+        change: BlockChange,
+    ) -> Result<BlockApproval, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let (file, head) = self.authorize(&mut tx, access, true).await?;
+        let id = access.document_id;
+        let operation = serde_json::to_string(&change.operation).map_err(|_| invalid())?;
+        if let Some(row) = sqlx::query(
+            "SELECT seq,block_id,base_seq,block_operation,created_block_id FROM docs_changes
+             WHERE document_id=$1 AND actor_id=$2 AND change_id=$3",
+        )
+        .bind(id)
+        .bind(access.member_id)
+        .bind(change.change_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_error)?
+        {
+            if row.get::<Uuid, _>("block_id") != change.block_id
+                || row.get::<i64, _>("base_seq") != change.base_seq
+                || row.get::<Option<String>, _>("block_operation").as_deref()
+                    != Some(operation.as_str())
+            {
+                return Err(DomainError::Conflict {
+                    code: "CHANGE_ID_REUSED",
+                    message: "다른 요청에 사용한 변경 ID입니다.".into(),
+                });
+            }
+            tx.commit().await.map_err(db_error)?;
+            return Ok(BlockApproval {
+                seq: row.get("seq"),
+                created_block_id: row.get("created_block_id"),
+            });
+        }
+        if change.base_seq != head.head_seq {
+            return Err(resync());
+        }
+        let row=sqlx::query(
+            "SELECT position,body,kind,(SELECT count(*)::int FROM docs_blocks WHERE document_id=$1) AS count
+             FROM docs_blocks WHERE document_id=$1 AND id=$2")
+            .bind(id).bind(change.block_id).fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or_else(resync)?;
+        let position: i32 = row.get("position");
+        let count: i32 = row.get("count");
+        let body: String = row.get("body");
+        let kind: String = row.get("kind");
+        let seq = head.head_seq + 1;
+        let mut created_block_id = None;
+        match change.operation {
+            BlockOperation::Add | BlockOperation::Duplicate | BlockOperation::Split { .. } => {
+                let (new_kind, text) = match change.operation {
+                    BlockOperation::Split { offset } => {
+                        let left = TextRange {
+                            start: offset,
+                            end: body.encode_utf16().count() as i32,
+                        }
+                        .splice(body.clone(), "")?;
+                        let right = TextRange {
+                            start: 0,
+                            end: offset,
+                        }
+                        .splice(body.clone(), "")?;
+                        sqlx::query("UPDATE docs_blocks SET body=$3,last_seq=$4 WHERE document_id=$1 AND id=$2")
+                            .bind(id).bind(change.block_id).bind(left).bind(seq).execute(&mut *tx).await.map_err(db_error)?;
+                        (
+                            if kind == "bullet" {
+                                "bullet"
+                            } else {
+                                "paragraph"
+                            },
+                            right,
+                        )
+                    }
+                    BlockOperation::Duplicate => (kind.as_str(), body.clone()),
+                    _ => ("paragraph", String::new()),
+                };
+                let new_id = Uuid::new_v4();
+                sqlx::query("UPDATE docs_blocks SET position=position+1 WHERE document_id=$1 AND position>$2")
+                    .bind(id).bind(position).execute(&mut *tx).await.map_err(db_error)?;
+                sqlx::query("INSERT INTO docs_blocks(document_id,id,position,body,kind,last_seq) VALUES($1,$2,$3,$4,$5,$6)")
+                    .bind(id).bind(new_id).bind(position+1).bind(text).bind(new_kind).bind(seq)
+                    .execute(&mut *tx).await.map_err(db_error)?;
+                created_block_id = Some(new_id);
+            }
+            BlockOperation::Convert { kind: next } => {
+                if !matches!(
+                    next.as_str(),
+                    "paragraph"
+                        | "heading1"
+                        | "heading2"
+                        | "heading3"
+                        | "heading4"
+                        | "bullet"
+                        | "quote"
+                ) {
+                    return Err(invalid());
+                }
+                sqlx::query("UPDATE docs_blocks SET kind=$3 WHERE document_id=$1 AND id=$2")
+                    .bind(id)
+                    .bind(change.block_id)
+                    .bind(next)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_error)?;
+            }
+            BlockOperation::Delete => {
+                if count <= 1 {
+                    return Err(invalid());
+                }
+                sqlx::query("DELETE FROM docs_blocks WHERE document_id=$1 AND id=$2")
+                    .bind(id)
+                    .bind(change.block_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_error)?;
+                sqlx::query("UPDATE docs_blocks SET position=position-1 WHERE document_id=$1 AND position>$2")
+                    .bind(id).bind(position).execute(&mut *tx).await.map_err(db_error)?;
+            }
+            BlockOperation::Move { position: to } => {
+                if !(0..count).contains(&to) {
+                    return Err(invalid());
+                }
+                sqlx::query(
+                    "UPDATE docs_blocks SET position=CASE
+                      WHEN position=$2 THEN $3 WHEN $2<$3 THEN position-1 ELSE position+1 END
+                      WHERE document_id=$1 AND position BETWEEN LEAST($2,$3) AND GREATEST($2,$3)",
+                )
+                .bind(id)
+                .bind(position)
+                .bind(to)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_error)?;
+            }
+        }
+        sqlx::query("UPDATE docs_documents SET head_seq=$2,structure_seq=$2 WHERE id=$1")
+            .bind(id)
+            .bind(seq)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        sqlx::query("INSERT INTO docs_changes(document_id,seq,actor_id,change_id,block_id,base_seq,body,body_sha256,block_operation,created_block_id)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
+            .bind(id).bind(seq).bind(access.member_id).bind(change.change_id).bind(change.block_id)
+            .bind(change.base_seq).bind(&body).bind(Sha256::digest(body.as_bytes()).to_vec())
+            .bind(operation).bind(created_block_id).execute(&mut *tx).await.map_err(db_error)?;
+        sqlx::query("UPDATE drive_items SET updated_at=now() WHERE id=$1")
+            .bind(file)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(BlockApproval {
+            seq,
+            created_block_id,
+        })
+    }
+}

@@ -25,10 +25,10 @@ use crate::routes::catalog::{
     CategoryListResponse, LegalDocumentResponse, ServiceDto, ServiceListResponse,
 };
 use crate::routes::docs::{
-    __path_apply_change, __path_create_document, __path_get_document, __path_live_document,
-    __path_rename_document, __path_set_storage_folder, __path_storage_folder, Approval, Block,
-    Change, CreatedDocument, DocumentTitle, EditRange, FolderChoice, NewDocument, RenameDocument,
-    SelectFolder, Snapshot,
+    __path_apply_change, __path_create_document, __path_edit_block, __path_get_document,
+    __path_live_document, __path_rename_document, __path_set_storage_folder, __path_storage_folder,
+    Approval, Block, BlockCommand, Change, CreatedDocument, DocumentTitle, EditBlock, EditRange,
+    EditedBlock, FolderChoice, NewDocument, RenameDocument, SelectFolder, Snapshot,
 };
 use crate::routes::drive::{
     __path_abort_upload_session, __path_complete_upload_session, __path_create_folder,
@@ -76,7 +76,7 @@ use crate::routes::trash::{
         list_categories,
         list_services,
         get_legal_document,
-        storage_folder, set_storage_folder, create_document, rename_document, get_document, apply_change, live_document,
+        storage_folder, set_storage_folder, create_document, rename_document, get_document, edit_block, apply_change, live_document,
         list_drive_items,
         create_folder,
         update_folder,
@@ -118,7 +118,7 @@ use crate::routes::trash::{
         list_admin_audit_logs
     ),
     components(schemas(
-        FolderChoice, SelectFolder, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, Block, Change, EditRange, Approval,
+        FolderChoice, SelectFolder, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, Block, BlockCommand,EditBlock,EditedBlock,Change, EditRange, Approval,
         HealthResponse,
         ErrorBody,
         SessionResponse,

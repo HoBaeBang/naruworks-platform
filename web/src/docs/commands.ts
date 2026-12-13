@@ -1,0 +1,234 @@
+import type { Paragraph } from './paragraph';
+export type Operation =
+  | { action: 'convert'; kind: string }
+  | { action: 'move'; position: number }
+  | { action: 'split'; offset: number }
+  | { action: 'add' | 'delete' | 'duplicate' };
+
+function label(ko: string, en: string) {
+  return document.documentElement.lang === 'en' ? en : ko;
+}
+function button(text: string, name: string) {
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.textContent = text;
+  el.setAttribute('aria-label', name);
+  el.title = name;
+  return el;
+}
+
+export function controls(
+  editor: HTMLElement,
+  ordered: () => Paragraph[],
+  issue: (p: Paragraph, op: Operation) => void,
+  locked: () => boolean,
+) {
+  let menu: HTMLDivElement | undefined;
+  let dragging: Paragraph | undefined;
+  function close() {
+    menu?.remove();
+    menu = undefined;
+    editor.querySelector('[aria-expanded=true]')?.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('focusin', outside, true);
+  }
+  function outside(e: Event) {
+    if (e.target instanceof Node && !menu?.contains(e.target)) close();
+  }
+  function open(p: Paragraph, handle: HTMLButtonElement) {
+    close();
+    if (locked() || !p.view.editable || p.composing) return;
+    const list = ordered();
+    const index = list.indexOf(p);
+    if (index < 0) return;
+    const box = document.createElement('div');
+    menu = box;
+    box.className = 'block-menu';
+    box.setAttribute('role', 'menu');
+    box.setAttribute('aria-label', label('블록 명령', 'Block commands'));
+    const heading = document.createElement('strong');
+    heading.textContent = label('블록 종류', 'Block type');
+    box.append(heading);
+    function option(icon: string, name: string, op: Operation, disabled = false) {
+      const el = button('', name);
+      const marker = document.createElement('span');
+      marker.textContent = icon;
+      marker.setAttribute('aria-hidden', 'true');
+      el.append(marker, name);
+      el.setAttribute('role', 'menuitem');
+      el.disabled = disabled;
+      if (op.action === 'convert' && p.row.dataset.kind === op.kind) el.dataset.selected = 'true';
+      el.onclick = () => {
+        close();
+        p.view.focus();
+        issue(p, op);
+      };
+      box.append(el);
+    }
+    option('¶', label('본문', 'Paragraph'), { action: 'convert', kind: 'paragraph' });
+    for (let n = 1; n <= 4; n++)
+      option('H' + n, label('제목 ', 'Heading ') + n, { action: 'convert', kind: 'heading' + n });
+    option('•', label('글머리 목록', 'Bulleted list'), { action: 'convert', kind: 'bullet' });
+    option('❝', label('인용', 'Quote'), { action: 'convert', kind: 'quote' });
+    const actions = document.createElement('strong');
+    actions.textContent = label('블록 편집', 'Edit block');
+    box.append(actions);
+    option('+', label('아래에 추가', 'Add below'), { action: 'add' });
+    option('⧉', label('복제', 'Duplicate'), { action: 'duplicate' });
+    option(
+      '↑',
+      label('위로 이동', 'Move up'),
+      { action: 'move', position: index - 1 },
+      index === 0,
+    );
+    option(
+      '↓',
+      label('아래로 이동', 'Move down'),
+      { action: 'move', position: index + 1 },
+      index === list.length - 1,
+    );
+    option('−', label('삭제', 'Delete'), { action: 'delete' }, list.length === 1);
+    box.onkeydown = (e) => {
+      const buttons = [...box.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+      const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === 'Escape') {
+        close();
+        p.view.focus();
+        e.preventDefault();
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        buttons[
+          (current + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
+        ].focus();
+      }
+    };
+    handle.setAttribute('aria-expanded', 'true');
+    p.row.append(box);
+    const rect = p.row.getBoundingClientRect();
+    const below = window.innerHeight - rect.bottom - 16;
+    if (below < 300 && rect.top > below) {
+      box.style.bottom = '100%';
+      box.style.maxHeight = Math.max(110, rect.top - 16) + 'px';
+    } else {
+      box.style.top = '100%';
+      box.style.maxHeight = Math.max(110, below) + 'px';
+    }
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('focusin', outside, true);
+    box.querySelector('button')?.focus({ preventScroll: true });
+  }
+  function attach(p: Paragraph) {
+    const row = p.row;
+    const handle = button('⠿', label('블록 메뉴', 'Block menu'));
+    handle.className = 'block-handle';
+    handle.setAttribute('aria-haspopup', 'menu');
+    handle.setAttribute('aria-expanded', 'false');
+    handle.onclick = () => open(p, handle);
+    handle.draggable = true;
+    handle.ondragstart = (e) => {
+      if (locked() || p.composing) {
+        e.preventDefault();
+        return;
+      }
+      dragging = p;
+      e.dataTransfer?.setData('application/x-naru-block', p.id);
+      e.dataTransfer?.setDragImage(row, 0, 0);
+    };
+    handle.ondragend = () => {
+      dragging = undefined;
+      editor.querySelectorAll('.block-target').forEach((r) => r.classList.remove('block-target'));
+    };
+    row.addEventListener(
+      'dragover',
+      (e) => {
+        if (!dragging || dragging === p) return;
+        e.preventDefault();
+        e.stopPropagation();
+        row.classList.add('block-target');
+      },
+      true,
+    );
+    row.ondragleave = () => row.classList.remove('block-target');
+    row.addEventListener(
+      'drop',
+      (e) => {
+        if (!dragging) return;
+        e.preventDefault();
+        e.stopPropagation();
+        row.classList.remove('block-target');
+        if (dragging !== p) issue(dragging, { action: 'move', position: ordered().indexOf(p) });
+        dragging = undefined;
+      },
+      true,
+    );
+    row.prepend(handle);
+    row.addEventListener(
+      'beforeinput',
+      (event) => {
+        if (
+          !p.view.dom.contains(event.target as Node) ||
+          !p.view.editable ||
+          event.isComposing ||
+          p.composing
+        )
+          return;
+        if (event.inputType === 'insertParagraph' && p.view.state.selection.empty) {
+          event.preventDefault();
+          event.stopPropagation();
+          issue(p, { action: 'split', offset: p.view.state.selection.from - 1 });
+        }
+      },
+      true,
+    );
+    row.addEventListener(
+      'keydown',
+      (e) => {
+        if (
+          !p.view.dom.contains(e.target as Node) ||
+          !p.view.editable ||
+          e.isComposing ||
+          p.composing ||
+          e.keyCode === 229
+        )
+          return;
+        const selection = p.view.state.selection;
+        const index = ordered().indexOf(p);
+        if (index < 0 && e.key !== 'Enter') return;
+        function consume() {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        if (e.key === '/' && !p.text && !e.metaKey && !e.ctrlKey && !locked()) {
+          consume();
+          open(p, handle);
+        } else if (e.key === 'Enter' && !e.shiftKey && selection.empty) {
+          consume();
+          issue(p, { action: 'split', offset: selection.from - 1 });
+        } else if (e.key === 'Backspace' && !p.text && index > 0 && !locked()) {
+          consume();
+          issue(p, { action: 'delete' });
+        } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+          consume();
+          const position = index + (e.key === 'ArrowUp' ? -1 : 1);
+          if (position >= 0 && position < ordered().length) issue(p, { action: 'move', position });
+        } else if (
+          (e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
+          selection.empty &&
+          !e.shiftKey &&
+          !e.ctrlKey &&
+          !e.metaKey
+        ) {
+          const up = e.key === 'ArrowUp';
+          const other = ordered()[index + (up ? -1 : 1)];
+          if (other && selection.from === (up ? 1 : p.text.length + 1)) {
+            consume();
+            other.focus(up ? other.text.length : 0);
+          }
+        }
+      },
+      true,
+    );
+  }
+  return { attach, close };
+}

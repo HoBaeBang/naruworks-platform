@@ -22,6 +22,7 @@ pub struct StorageFolder {
 }
 
 pub struct DocumentSnapshot {
+    pub full_snapshot: bool,
     pub title: String,
     pub is_owner: bool,
     pub head: DocumentHead,
@@ -30,9 +31,33 @@ pub struct DocumentSnapshot {
 }
 
 pub struct Paragraph {
+    pub kind: String,
     pub id: Uuid,
     pub text: String,
     pub last_seq: i64,
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+pub enum BlockOperation {
+    Add,
+    Duplicate,
+    Split { offset: i32 },
+    Move { position: i32 },
+    Convert { kind: String },
+    Delete,
+}
+
+pub struct BlockChange {
+    pub change_id: Uuid,
+    pub base_seq: i64,
+    pub block_id: Uuid,
+    pub operation: BlockOperation,
+}
+
+pub struct BlockApproval {
+    pub seq: i64,
+    pub created_block_id: Option<Uuid>,
 }
 
 pub struct ParagraphChange {
@@ -144,6 +169,11 @@ pub trait DocsRepository: Send + Sync {
         access: DocumentAccess,
         after: Option<i64>,
     ) -> Result<DocumentSnapshot, DomainError>;
+    async fn edit_block(
+        &self,
+        access: DocumentAccess,
+        change: BlockChange,
+    ) -> Result<BlockApproval, DomainError>;
     async fn apply(
         &self,
         access: DocumentAccess,

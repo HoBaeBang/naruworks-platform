@@ -110,21 +110,6 @@
   outline: none;
   caret-color: var(--nw-accent-text);
 }
-.doc-body .ProseMirror:only-child {
-  min-height: 34vh;
-}
-.doc-body
-  .ProseMirror[contenteditable='true']:has(p:only-child > br:only-child):not(:focus)::before {
-  content: '글을 작성해 보세요';
-  position: absolute;
-  color: var(--nw-text-muted);
-  pointer-events: none;
-}
-:lang(en).ProseMirror[contenteditable='true']:has(p:only-child > br:only-child):not(
-    :focus
-  )::before {
-  content: 'Start writing';
-}
 @media (max-width: 600px) {
   .doc-paper,
   .doc-start {
@@ -166,4 +151,179 @@
   box-shadow: var(--lift);
   border-radius: 8px;
   z-index: 1;
+}
+.doc-block {
+  position: relative;
+  min-width: 0;
+}
+.doc-block .ProseMirror {
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-height: 38px;
+}
+.doc-block .ProseMirror p {
+  margin: 0;
+}
+.doc-block[data-kind^='heading'] {
+  font-weight: 680;
+  line-height: 1.4;
+  letter-spacing: -0.036em;
+  margin: 16px 0 4px;
+}
+.doc-block[data-kind='heading1'] {
+  font-size: clamp(24px, 3vw, 32px);
+}
+.doc-block[data-kind='heading2'] {
+  font-size: clamp(22px, 2.7vw, 26px);
+}
+.doc-block[data-kind='heading3'] {
+  font-size: 21px;
+}
+.doc-block[data-kind='heading4'] {
+  font-size: 18px;
+}
+.doc-block[data-kind='bullet'] .ProseMirror {
+  padding-left: 23px;
+}
+.doc-block[data-kind='bullet']:before {
+  content: '•';
+  position: absolute;
+  left: 5px;
+  top: 4px;
+  color: var(--nw-accent-text);
+}
+.doc-block[data-kind='quote'] .ProseMirror {
+  padding: 7px 16px;
+  margin: 9px 0;
+  color: var(--nw-text-secondary);
+  border-left: 3px solid var(--nw-accent-primary);
+  background: var(--nw-bg-sidebar);
+  border-radius: 0 8px 8px 0;
+}
+.doc-block .ProseMirror[contenteditable='true']:has(p:only-child > br:only-child):before {
+  content: '‘/’로 블록 종류 선택';
+  position: absolute;
+  pointer-events: none;
+  color: var(--nw-text-muted);
+  font-size: 15px;
+  line-height: 32px;
+  font-weight: 400;
+}
+.doc-block:not(:only-child) .ProseMirror:not(:focus):before {
+  display: none;
+}
+:lang(en) .doc-block .ProseMirror[contenteditable='true']:has(p:only-child > br:only-child):before {
+  content: 'Type / for blocks';
+}
+.block-handle {
+  position: absolute;
+  left: -31px;
+  top: 4px;
+  width: 28px;
+  height: 32px;
+  border-radius: 7px;
+  font: 20px/1 sans-serif;
+  cursor: grab;
+  color: var(--nw-text-muted);
+  opacity: 0.45;
+}
+.doc-block:is(:hover, :focus-within) .block-handle {
+  opacity: 1;
+}
+.block-handle:hover,
+.block-handle[aria-expanded='true'] {
+  background: var(--nw-bg-selected);
+  color: var(--nw-accent-text);
+}
+.doc-block.block-target {
+  box-shadow: 0 2px 0 var(--nw-accent-primary);
+}
+.block-menu {
+  background: var(--nw-bg-surface);
+  color: var(--nw-text-primary);
+  position: absolute;
+  left: 0;
+  z-index: 3;
+  width: min(342px, 100%);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--nw-border-subtle);
+  border-radius: 14px;
+  padding: 7px;
+  box-shadow: 0 8px 40px #19294921;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.block-menu strong {
+  grid-column: 1/-1;
+  display: block;
+  font-weight: 600;
+  font-size: 12px;
+  padding: 7px 10px;
+  color: var(--nw-text-muted);
+}
+.block-menu button {
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 500;
+  display: flex;
+  width: 100%;
+  gap: 12px;
+  align-items: center;
+  padding: 6px 9px;
+  border-radius: 8px;
+  text-align: left;
+}
+.block-menu button span {
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 24px;
+  font-size: 13px;
+  line-height: 1;
+  font-weight: 650;
+  border-radius: 6px;
+  background: var(--nw-bg-sidebar);
+  color: var(--nw-text-secondary);
+}
+.block-menu button[data-selected='true']:after {
+  content: '✓';
+  margin-left: auto;
+  color: var(--nw-accent-text);
+}
+.block-menu button:is(:hover, :focus-visible):enabled {
+  background: var(--nw-bg-selected);
+  color: var(--nw-accent-text);
+  outline: none;
+}
+.block-menu button:disabled {
+  opacity: 0.5;
+}
+.block-menu strong:nth-of-type(2) {
+  border-top: 1px solid var(--nw-border-subtle);
+  margin-top: 6px;
+}
+@media (max-width: 530px) {
+  .block-menu {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 860px) {
+  .doc-body {
+    padding-left: 24px;
+    font-size: 16px;
+  }
+  .block-handle {
+    opacity: 0.8;
+    width: 32px;
+    left: -34px;
+  }
+  .block-menu button {
+    min-height: 42px;
+  }
 }

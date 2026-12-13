@@ -120,7 +120,7 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         .await;
     assert_eq!(
         delta["blocks"],
-        json!([{"blockId":a,"lastSeq":3,"text":format!("가{middle}🚤나")}])
+        json!([{"kind":"paragraph","blockId":a,"lastSeq":3,"text":format!("가{middle}🚤나")}])
     );
     assert_eq!(
         server

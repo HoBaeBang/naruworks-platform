@@ -544,3 +544,10 @@ mod packages;
 async fn docs_package_publication_and_recovery() {
     isolated(packages::verify).await;
 }
+
+#[path = "docs/blocks.rs"]
+mod blocks;
+#[tokio::test]
+async fn docs_block_operations() {
+    isolated(blocks::verify).await;
+}

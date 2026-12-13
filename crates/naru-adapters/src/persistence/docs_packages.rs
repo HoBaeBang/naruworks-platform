@@ -23,6 +23,7 @@ fn hash(bytes: &[u8]) -> String {
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Block {
+    kind: String,
     id: Uuid,
     position: i32,
     last_seq: i64,
@@ -58,11 +59,34 @@ fn archive(doc: &Document) -> Result<Bytes, DomainError> {
             })
             .collect::<String>()
     );
-    let mut csv = String::from("position,blockId,lastSeq,text\r\n");
+    let mut csv = String::from("position,blockId,lastSeq,kind,text\r\n");
     for b in &doc.blocks {
-        for line in b.text.split('\n') {
-            markdown.push_str("    ");
-            markdown.push_str(line);
+        let marker = match b.kind.as_str() {
+            "heading1" => "# ",
+            "heading2" => "## ",
+            "heading3" => "### ",
+            "heading4" => "#### ",
+            "bullet" => "- ",
+            "quote" => "> ",
+            _ => "    ",
+        };
+        for (i, line) in b.text.split('\n').enumerate() {
+            let prefix = if i == 0 || marker == "> " {
+                marker
+            } else {
+                "    "
+            };
+            markdown.push_str(prefix);
+            if prefix == "    " {
+                markdown.push_str(line)
+            } else {
+                for c in line.chars() {
+                    if c.is_ascii_punctuation() {
+                        markdown.push('\\')
+                    }
+                    markdown.push(c)
+                }
+            }
             markdown.push('\n');
         }
         markdown.push('\n');
@@ -75,10 +99,11 @@ fn archive(doc: &Document) -> Result<Bytes, DomainError> {
             ""
         };
         csv.push_str(&format!(
-            "{},{},{},\"{}{}\"\r\n",
+            "{},{},{},{},\"{}{}\"\r\n",
             b.position,
             b.id,
             b.last_seq,
+            b.kind,
             prefix,
             b.text.replace('"', "\"\"")
         ));
@@ -139,7 +164,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
         return Ok(None);
     }
     let blocks = sqlx::query(
-        "SELECT id,position,last_seq,body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
+        "SELECT id,kind,position,last_seq,body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
     )
     .bind(id)
     .fetch_all(&mut *tx)
@@ -147,7 +172,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     .map_err(failed)?
     .into_iter()
     .map(|r| Block {
-        id: r.get("id"),
+        kind:r.get("kind"),id: r.get("id"),
         position: r.get("position"),
         last_seq: r.get("last_seq"),
         text: r.get("body"),

@@ -5,7 +5,8 @@ use uuid::Uuid;
 use crate::application::ports::{AdminRepository, Clock};
 use crate::domain::admin::{
     ADMIN_MEMBERS_PAGE_SIZE, AdminAuditLogRecord, AdminCategorySummary, AdminMemberPage,
-    AdminMemberSummary, AdminOpenSourceSummary, AdminServiceAssignment, validate_category_name,
+    AdminMemberSummary, AdminOpenSourceSummary, AdminServiceAssignment, VisibilityScope,
+    validate_category_name,
 };
 use crate::domain::error::DomainError;
 
@@ -51,12 +52,16 @@ impl AdminService {
             .await
     }
 
-    pub async fn list_open_sources(&self) -> Result<Vec<AdminOpenSourceSummary>, DomainError> {
-        self.admin_repo.list_open_sources().await
+    pub async fn list_visibility_services(
+        &self,
+        scope: VisibilityScope,
+    ) -> Result<Vec<AdminOpenSourceSummary>, DomainError> {
+        self.admin_repo.list_visibility_services(scope).await
     }
 
-    pub async fn set_open_source_visibility(
+    pub async fn set_service_visibility(
         &self,
+        scope: VisibilityScope,
         actor_id: Uuid,
         service_id: Uuid,
         visible: bool,
@@ -64,7 +69,7 @@ impl AdminService {
     ) -> Result<AdminOpenSourceSummary, DomainError> {
         let now = self.clock.now();
         self.admin_repo
-            .set_open_source_visibility(actor_id, service_id, visible, request_id, now)
+            .set_service_visibility(scope, actor_id, service_id, visible, request_id, now)
             .await
     }
 

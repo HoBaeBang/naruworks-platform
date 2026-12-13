@@ -26,8 +26,9 @@ use crate::openapi::ApiDoc;
 use crate::routes::account::{get_profile, update_profile, withdraw_account};
 use crate::routes::admin::{
     assign_service_category, create_admin_category, delete_admin_category, list_admin_audit_logs,
-    list_admin_categories, list_admin_members, list_admin_open_sources, list_service_assignments,
-    set_member_suspension, set_open_source_visibility, update_admin_category,
+    list_admin_categories, list_admin_members, list_admin_open_sources, list_admin_services,
+    list_service_assignments, set_member_suspension, set_open_source_visibility,
+    set_service_visibility, update_admin_category,
 };
 use crate::routes::auth::{
     complete_google_login, get_session, logout_current_device, refresh_session, start_google_login,
@@ -179,6 +180,11 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/admin/members/{memberId}/suspension",
             put(set_member_suspension),
+        )
+        .route("/api/v1/admin/services", get(list_admin_services))
+        .route(
+            "/api/v1/admin/services/{serviceId}/visibility",
+            put(set_service_visibility),
         )
         .route("/api/v1/admin/open-sources", get(list_admin_open_sources))
         .route(

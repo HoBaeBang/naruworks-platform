@@ -9,6 +9,7 @@ import { Brand, Feedback, LanguageSwitch, Modal } from './Common';
 import { Profile, Settings } from './Profile';
 import { Drive } from './drive/Drive';
 
+const Admin = lazy(() => import('./Admin'));
 const Docs = lazy(() => import('./docs/Docs'));
 function Disclosure({
   label,
@@ -92,11 +93,10 @@ function Account({ session, change, busy }: AccountProps) {
         {t('profile')}
       </Link>
       {session.isAdmin && (
-        <button disabled>
+        <Link to="/admin">
           <Shield size={16} />
           {t('admin')}
-          <small>{t('preparing')}</small>
-        </button>
+        </Link>
       )}
       <hr />
       <LanguageSwitch disabled={busy} select={(language) => change({ language })} />
@@ -249,7 +249,12 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
         <Account session={session} change={change} busy={busy} />
       </header>
       <main id="main" className={showDrive ? 'drive-main' : undefined}>
-        {location.pathname === '/profile' ? (
+        {session.isAdmin &&
+        /^\/admin(?:\/(?:members|services|categories))?\/?$/.test(location.pathname) ? (
+          <Suspense fallback={<Feedback text={t('loading')} />}>
+            <Admin key={location.pathname} sessionId={session.sessionId} expire={expire} />
+          </Suspense>
+        ) : location.pathname === '/profile' ? (
           <Profile session={session} expire={expire} />
         ) : location.pathname === '/profile/settings' ? (
           <Settings scope={{ sessionId: session.sessionId, expire }} />

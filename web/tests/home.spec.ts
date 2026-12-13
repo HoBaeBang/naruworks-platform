@@ -44,7 +44,7 @@ test('복구 안내와 관리자 메뉴, 화면 설정 저장, 모바일 너비'
   await expect(page.locator('.tiles')).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: '회원 메뉴' }).click();
-  await expect(page.getByRole('button', { name: /관리/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /관리/ })).toBeVisible();
   await page.getByText('어둡게', { exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.getByText('EN', { exact: true }).click();

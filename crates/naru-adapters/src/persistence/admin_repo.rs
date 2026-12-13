@@ -6,7 +6,7 @@ use uuid::Uuid;
 use naru_core::application::ports::AdminRepository;
 use naru_core::domain::admin::{
     AdminAuditLogRecord, AdminCategorySummary, AdminMemberPage, AdminMemberSummary,
-    AdminOpenSourceSummary, AdminServiceAssignment,
+    AdminOpenSourceSummary, AdminServiceAssignment, VisibilityScope,
 };
 use naru_core::domain::error::DomainError;
 
@@ -156,18 +156,22 @@ impl AdminRepository for PgAdminRepository {
         })
     }
 
-    async fn list_open_sources(&self) -> Result<Vec<AdminOpenSourceSummary>, DomainError> {
+    async fn list_visibility_services(
+        &self,
+        scope: VisibilityScope,
+    ) -> Result<Vec<AdminOpenSourceSummary>, DomainError> {
         let rows = sqlx::query(
             r#"
             SELECT id, slug, name, category_id, visible
             FROM services
-            WHERE kind = 'oss'
+            WHERE kind = 'oss' OR ($1 AND kind='native' AND slug='naru-docs')
             ORDER BY name ASC, id ASC
             "#,
         )
+        .bind(scope == VisibilityScope::ManagedServices)
         .fetch_all(&self.pool)
         .await
-        .map_err(|e| DomainError::Internal(format!("오픈소스 목록 조회 실패: {e}")))?;
+        .map_err(|e| DomainError::Internal(format!("서비스 목록 조회 실패: {e}")))?;
 
         Ok(rows
             .into_iter()
@@ -181,8 +185,9 @@ impl AdminRepository for PgAdminRepository {
             .collect())
     }
 
-    async fn set_open_source_visibility(
+    async fn set_service_visibility(
         &self,
+        scope: VisibilityScope,
         actor_id: Uuid,
         service_id: Uuid,
         visible: bool,
@@ -199,25 +204,35 @@ impl AdminRepository for PgAdminRepository {
             r#"
             UPDATE services
             SET visible = $2, updated_at = $3
-            WHERE id = $1 AND kind = 'oss'
-            RETURNING id, slug, name, category_id, visible
+            WHERE id = $1 AND (kind = 'oss' OR ($4 AND kind='native' AND slug='naru-docs'))
+            RETURNING id, slug, name, category_id, visible, kind
             "#,
         )
         .bind(service_id)
         .bind(visible)
         .bind(now)
+        .bind(scope == VisibilityScope::ManagedServices)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|e| DomainError::Internal(format!("오픈소스 노출 상태 변경 실패: {e}")))?;
+        .map_err(|e| DomainError::Internal(format!("서비스 노출 상태 변경 실패: {e}")))?;
 
         let Some(row) = row else {
             return Err(DomainError::NotFound {
-                code: "OPEN_SOURCE_NOT_FOUND",
-                message: "대상 오픈소스 서비스를 찾을 수 없습니다.".to_string(),
+                code: if scope == VisibilityScope::OpenSourceOnly {
+                    "OPEN_SOURCE_NOT_FOUND"
+                } else {
+                    "SERVICE_NOT_FOUND"
+                },
+                message: "대상 서비스를 찾을 수 없습니다.".to_string(),
             });
         };
 
-        let action = if visible { "oss_show" } else { "oss_hide" };
+        let action = match (row.get::<String, _>("kind").as_str(), visible) {
+            ("oss", true) => "oss_show",
+            ("oss", false) => "oss_hide",
+            (_, true) => "service_show",
+            (_, false) => "service_hide",
+        };
         sqlx::query(
             r#"
             INSERT INTO admin_audit_logs (actor_id, action, target_type, target_id, request_id, occurred_at)
@@ -231,7 +246,7 @@ impl AdminRepository for PgAdminRepository {
         .bind(now)
         .execute(&mut *tx)
         .await
-        .map_err(|e| DomainError::Internal(format!("오픈소스 감사 기록 저장 실패: {e}")))?;
+        .map_err(|e| DomainError::Internal(format!("서비스 감사 기록 저장 실패: {e}")))?;
 
         tx.commit()
             .await

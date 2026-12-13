@@ -1,3 +1,4 @@
+use naru_core::domain::admin::VisibilityScope;
 use std::sync::Arc;
 
 use axum::Json;
@@ -308,7 +309,7 @@ pub async fn list_admin_open_sources(
 ) -> Result<Json<AdminOpenSourceListResponse>, ApiError> {
     let service = require_admin_service(&state, &session.request_id)?;
     let items = service
-        .list_open_sources()
+        .list_visibility_services(VisibilityScope::OpenSourceOnly)
         .await
         .map_err(|e| ApiError::from_domain(e, &session.request_id))?;
 
@@ -337,7 +338,65 @@ pub async fn set_open_source_visibility(
 ) -> Result<Json<AdminOpenSourceDto>, ApiError> {
     let service = require_admin_service(&state, &session.request_id)?;
     let updated = service
-        .set_open_source_visibility(
+        .set_service_visibility(
+            VisibilityScope::OpenSourceOnly,
+            session.context.member.id,
+            service_id,
+            req.visible,
+            &session.request_id,
+        )
+        .await
+        .map_err(|e| ApiError::from_domain(e, &session.request_id))?;
+
+    Ok(Json(AdminOpenSourceDto::from(updated)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/services",
+    tag = "Admin",
+    responses(
+        (status = 200, description = "연동 관리 서비스 목록 조회", body = AdminOpenSourceListResponse),
+        (status = 403, description = "관리자 권한 없음", body = crate::error::ErrorBody)
+    )
+)]
+pub async fn list_admin_services(
+    State(state): State<AppState>,
+    session: AdminSession,
+) -> Result<Json<AdminOpenSourceListResponse>, ApiError> {
+    let service = require_admin_service(&state, &session.request_id)?;
+    let items = service
+        .list_visibility_services(VisibilityScope::ManagedServices)
+        .await
+        .map_err(|e| ApiError::from_domain(e, &session.request_id))?;
+
+    Ok(Json(AdminOpenSourceListResponse {
+        items: items.into_iter().map(AdminOpenSourceDto::from).collect(),
+    }))
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/admin/services/{serviceId}/visibility",
+    tag = "Admin",
+    params(("serviceId" = Uuid, Path, description = "서비스 ID")),
+    request_body = SetOpenSourceVisibilityRequest,
+    responses(
+        (status = 200, description = "관리 서비스 노출/숨김 전환 및 감사 기록 저장 완료", body = AdminOpenSourceDto),
+        (status = 403, description = "관리자 권한 없음 또는 CSRF 거부", body = crate::error::ErrorBody),
+        (status = 404, description = "서비스 없음", body = crate::error::ErrorBody)
+    )
+)]
+pub async fn set_service_visibility(
+    State(state): State<AppState>,
+    session: AdminCsrfVerifiedSession,
+    Path(service_id): Path<Uuid>,
+    Json(req): Json<SetOpenSourceVisibilityRequest>,
+) -> Result<Json<AdminOpenSourceDto>, ApiError> {
+    let service = require_admin_service(&state, &session.request_id)?;
+    let updated = service
+        .set_service_visibility(
+            VisibilityScope::ManagedServices,
             session.context.member.id,
             service_id,
             req.visible,

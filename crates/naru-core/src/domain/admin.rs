@@ -99,3 +99,9 @@ mod tests {
         assert!(validate_category_name("문서\n줄바꿈").is_err());
     }
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum VisibilityScope {
+    OpenSourceOnly,
+    ManagedServices,
+}

@@ -106,7 +106,7 @@ naruworks-platform/
 - `web/`의 `naru-docs` 화면은 기존 나루 세션을 사용한다. Google 로그인은 유지한다. Litpage 전용 OIDC 제공자·별도 RP·백채널 로그아웃은 이번 구현 범위에서 제외한다.
 - 홈, 직접 주소, 드라이브에서 열기 모두 같은 서버 판정을 거친다. 세션·정지·서비스 노출·휴지통·소유자 탈퇴 상태·문서 공유 범위를 확인한 뒤 하위 데이터의 권한을 적용한다. 비회원은 공개 보기와 승인된 폼 제출만 별도 경로로 허용한다.
 - WebSocket은 동일 출처와 유효한 세션을 확인하고 문서별 구독을 승인한다. 변경 및 재연결마다 권한을 확인한다. `POST /api/v1/auth/logout`은 해당 세션과 연결만 종료한다. 다른 기기의 세션과 연결은 유지한다. 공유 회수·서비스 숨김 시 해당 구독과 쓰기를 즉시 차단하고 화면의 민감한 상태를 비운다.
-- 현재 [카탈로그 시드](../crates/naru-adapters/migrations/20261207000001_init.sql)는 `litpage`를 `oss`로 등록하고 [관리 저장소](../crates/naru-adapters/src/persistence/admin_repo.rs)는 `oss`만 제어한다. 추가 마이그레이션에서 `naru-docs`를 `native`로 등록한다. 서비스 배정·노출 설정을 보존하고 관리자 대상과 감사 동작을 확장한다. 드라이브는 숨김 대상에서 제외한다. 기존 API 호환, 중복 타일 방지와 롤백을 검증한 뒤 전환한다.
+- [관리 저장소](../crates/naru-adapters/src/persistence/admin_repo.rs)에서 오픈소스와 내장 나루닥스에 한해 노출을 제어한다. 기존 오픈소스 경로는 그대로 유지한다. 내장 서비스 변경은 같은 트랜잭션에서 `service_show` 또는 `service_hide`로 기록한다. 나루닥스를 숨기면 기존 Litpage 노출 설정을 다시 적용한다. 드라이브는 숨길 수 없다.
 
 ---
 
@@ -180,7 +180,7 @@ naruworks-platform/
 
 **4.2 첫 문서 구현 범위**
 
-- `naru-docs`를 기본 숨김 상태로 등록한다. 공개된 경우 홈에서 Litpage 준비 타일 대신 나루닥스를 표시한다. 기존 파일과 서비스 설정은 보존한다. 관리자 노출 제어와 전환은 별도 작업이다.
+- `naru-docs`를 기본 숨김 상태로 등록한다. 공개된 경우 홈에서 Litpage 준비 타일 대신 나루닥스를 표시한다. 기존 파일과 서비스 설정은 보존한다. 운영 전환은 4.7에서 별도로 진행한다.
 - 새 문서 화면은 회원별 저장 위치를 조회한다. 미설정 또는 휴지통에 든 위치는 `null`을 반환한다. 생성 요청에 활성 폴더 ID를 보내면 본인 소유인지 확인한다. `null`이면 루트의 `naru-docs` 폴더를 재사용하거나 만든다. 선택 위치, 드라이브 항목, 파일, 문서, 첫 문단을 한 트랜잭션으로 저장한다. 위치 설정만 바꾸면 기존 파일은 이동하지 않는다.
 - 제목은 드라이브 항목 이름으로 관리한다. 소유자만 `expectedTitle`과 현재 이름이 일치할 때 변경할 수 있다. 본문은 줄바꿈을 포함한 일반 텍스트 한 문단(UTF-8 64 KiB)으로 시작한다. `headSeq`는 본문의 승인 순번이다. 재열기와 용량 계산은 PostgreSQL의 문단을 사용한다.
 - 복원 패키지 생성 전에는 파일의 `current_revision_id`가 비어 있다. 일반 파일 미리보기·다운로드와 공개 링크 생성을 제공하지 않는다. 공유받은 문서는 편집 또는 원문 읽기 권한이 있는 경우에만 열린다.
@@ -239,7 +239,7 @@ naruworks-platform/
 
 ## 6. API 계약 개요 (`/api/v1` 및 운영)
 
-[현재 라우터](../crates/naru-http/src/lib.rs)와 구분해 아래에 목표 계약을 적는다. 호버용 `/thumbnail`, 나루닥스 복원과 내장 서비스 노출 제어는 구현 전이다. 실제 연결 가능 여부는 [화면별 준비 상태](04-CHECKLIST.md#화면별-준비-상태)를 따른다.
+[현재 라우터](../crates/naru-http/src/lib.rs)와 구분해 아래에 목표 계약을 적는다. 호버용 `/thumbnail`, 나루닥스 복원은 구현 전이다. 실제 연결 가능 여부는 [화면별 준비 상태](04-CHECKLIST.md#화면별-준비-상태)를 따른다.
 
 - **공통 오류 응답**: `{ "code": "ERROR_CODE", "message": "공개 안내", "requestId": "..." }` (`X-Request-Id` 헤더와 동일)
 - **주요 엔드포인트 그룹**:
@@ -254,7 +254,7 @@ naruworks-platform/
   - **복원 제안**　`POST /docs/documents/{id}/restore`.
   - **추가 설계 대상**　DB·보기·폼·권한·자동화, 댓글·제안·검색·알림, 가져오기·내보내기는 각 단계에서 OpenAPI와 권한별 응답을 먼저 정의한다. 실시간 메시지는 별도로 버전 관리한다.
   - **Admin**: `GET /admin/members` (**20명 고정 페이지네이션**), `PUT /admin/members/{id}/suspension`, `GET /admin/open-sources`, `PUT /admin/open-sources/{id}/visibility`, `GET/POST/PATCH/DELETE /admin/categories[/{id}]`, `GET /admin/service-assignments`, `PUT /admin/services/{id}/category`
-  - **서비스 관리 제안**　기존 `/admin/open-sources`는 오픈소스 전용으로 유지한다. `GET /admin/services`와 `PUT /admin/services/{id}/visibility`에서 나루닥스 노출과 감사 기록을 지원한다.
+  - **서비스 노출 관리**　기존 `/admin/open-sources`는 오픈소스 전용으로 유지한다. `GET /admin/services`와 `PUT /admin/services/{id}/visibility`에서 나루닥스 노출과 감사 기록을 지원한다.
   - **Health (운영 전용)**: `GET /livez`, `GET /readyz`
 
 ---

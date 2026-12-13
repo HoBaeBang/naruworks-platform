@@ -30,6 +30,8 @@ pub struct Mark {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Block {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cells: Option<Vec<Vec<String>>>,
     marks: Vec<Mark>,
     checked: bool,
     parent_id: Option<Uuid>,
@@ -200,6 +202,7 @@ pub async fn get_document(
                         value: m.value,
                     })
                     .collect(),
+                cells: b.cells,
                 checked: b.checked,
                 parent_id: b.parent_id,
                 text: b.text,
@@ -421,6 +424,9 @@ pub async fn rename_document(
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockCommand {
+    SetTable {
+        cells: Vec<Vec<String>>,
+    },
     Mention {
         start: i32,
         end: i32,
@@ -505,6 +511,7 @@ pub async fn edit_block(
 ) -> Result<Json<EditedBlock>, ApiError> {
     use naru_core::application::docs::{BatchAction, BlockChange, BlockOperation};
     let operation = match req.operation {
+        BlockCommand::SetTable { cells } => BlockOperation::SetTable { cells },
         BlockCommand::Batch { ids, command } => BlockOperation::Batch {
             ids,
             command: match command {

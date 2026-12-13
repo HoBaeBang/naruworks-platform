@@ -18,8 +18,7 @@ export function bindMentions(
     dismiss?.();
   }
   function open(p: Paragraph, error = '') {
-    if (locked() || !p.view.editable || p.composing || !p.id || p.row.dataset.kind === 'divider')
-      return;
+    if (locked() || !p.view.editable || p.composing || !p.id || p.leaf) return;
     close();
     const { from, to } = p.view.state.selection;
     const text = p.text;

@@ -98,7 +98,8 @@ impl PgDocsRepository {
                 }
             }
             let copy_text = match &change.operation {
-                BlockOperation::Mention { .. }
+                BlockOperation::SetTable { .. }
+                | BlockOperation::Mention { .. }
                 | BlockOperation::Format { .. }
                 | BlockOperation::Split { .. }
                 | BlockOperation::Delete => std::slice::from_ref(&change.block_id),
@@ -108,7 +109,9 @@ impl PgDocsRepository {
                 } => ids.as_slice(),
                 _ => &[],
             };
-            previous = Some(history::capture(&mut tx, id, copy_text, seq).await?);
+            let converting = matches!(change.operation, BlockOperation::Convert { .. })
+                .then_some(change.block_id);
+            previous = Some(history::capture(&mut tx, id, copy_text, seq, converting).await?);
             (body, created_block_id) =
                 apply_command(&mut tx, id, seq, change.block_id, change.operation).await?;
         }
@@ -124,7 +127,7 @@ impl PgDocsRepository {
             .bind(change.base_seq).bind(&body).bind(Sha256::digest(body.as_bytes()).to_vec())
             .bind(operation).bind(created_block_id).execute(&mut *tx).await.map_err(db_error)?;
         if let Some(before) = previous {
-            let after = history::capture(&mut tx, id, &[], seq).await?;
+            let after = history::capture(&mut tx, id, &[], seq, None).await?;
             history::record(&mut tx, access, seq, before, after).await?;
         }
         sqlx::query("UPDATE drive_items SET updated_at=now() WHERE id=$1")
@@ -149,7 +152,7 @@ async fn apply_command(
 ) -> Result<(String, Option<Uuid>), DomainError> {
     let mut created_block_id = None;
     let row = sqlx::query(
-            "SELECT position,body,kind,marks,parent_id,
+            "SELECT position,body,kind,marks,cells,parent_id,
                     EXISTS(SELECT 1 FROM docs_blocks WHERE document_id=$1 AND parent_id=$2) AS has_children
              FROM docs_blocks WHERE document_id=$1 AND id=$2",
         )
@@ -165,6 +168,17 @@ async fn apply_command(
 
     let marks = row.get::<Json<Vec<InlineMark>>, _>("marks").0;
     match operation {
+        BlockOperation::SetTable { cells } => {
+            if !matches!(kind.as_str(), "paragraph" | "table")
+                || !body.is_empty()
+                || row.get::<bool, _>("has_children")
+            {
+                return Err(invalid());
+            }
+            validate_table(&cells)?;
+            sqlx::query("UPDATE docs_blocks SET kind='table',cells=$3,last_seq=$4 WHERE document_id=$1 AND id=$2")
+                .bind(id).bind(block_id).bind(Json(cells)).bind(seq).execute(&mut **tx).await.map_err(db_error)?;
+        }
         BlockOperation::Mention {
             start,
             end,
@@ -172,7 +186,7 @@ async fn apply_command(
             value,
             label,
         } => {
-            if kind == "divider" {
+            if matches!(kind.as_str(), "divider" | "table") {
                 return Err(invalid());
             }
             let next;
@@ -209,7 +223,7 @@ async fn apply_command(
             };
             let (new_kind, text, next_marks) = match operation {
                 BlockOperation::Split { offset } => {
-                    if kind == "divider" {
+                    if matches!(kind.as_str(), "divider" | "table") {
                         return Err(invalid());
                     }
                     let left = TextRange {
@@ -271,6 +285,16 @@ async fn apply_command(
                 .map_err(db_error)?;
         }
         BlockOperation::Convert { kind: next } => {
+            if kind == "table"
+                && row
+                    .get::<Json<TableCells>, _>("cells")
+                    .0
+                    .iter()
+                    .flatten()
+                    .any(|v| !v.is_empty())
+            {
+                return Err(invalid());
+            }
             if next == "divider" && (!body.is_empty() || row.get::<bool, _>("has_children")) {
                 return Err(invalid());
             }
@@ -291,7 +315,7 @@ async fn apply_command(
             ) {
                 return Err(invalid());
             }
-            sqlx::query("UPDATE docs_blocks SET kind=$3,checked=(checked AND $3='checklist') WHERE document_id=$1 AND id=$2")
+            sqlx::query("UPDATE docs_blocks SET kind=$3,cells=NULL,checked=(checked AND $3='checklist') WHERE document_id=$1 AND id=$2")
                 .bind(id)
                 .bind(block_id)
                 .bind(next)

@@ -23,6 +23,8 @@ fn hash(bytes: &[u8]) -> String {
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Block {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cells: Option<naru_core::application::docs::TableCells>,
     #[serde(default)]
     checked: bool,
     #[serde(default)]
@@ -48,6 +50,30 @@ struct Document {
 pub struct Candidate {
     doc: Document,
     previous: Option<Uuid>,
+}
+
+fn markdown_table(out: &mut String, indent: &str, cells: &[Vec<String>]) {
+    for (i, row) in cells.iter().enumerate() {
+        out.push_str(indent);
+        out.push('|');
+        for cell in row {
+            out.push(' ');
+            for ch in cell.chars() {
+                if ch.is_ascii_punctuation() {
+                    out.push('\\');
+                }
+                out.push(ch);
+            }
+            out.push_str(" |");
+        }
+        out.push('\n');
+        if i == 0 {
+            out.push_str(indent);
+            out.push('|');
+            out.push_str(&" --- |".repeat(row.len()));
+            out.push('\n');
+        }
+    }
 }
 
 fn archive(doc: &Document) -> Result<Bytes, DomainError> {
@@ -100,30 +126,38 @@ fn archive(doc: &Document) -> Result<Bytes, DomainError> {
             "quote" => "> ",
             _ => "    ",
         };
-        for (i, line) in b.text.split('\n').enumerate() {
-            let prefix = if i == 0 || marker == "> " {
-                marker
-            } else {
-                "    "
-            };
-            markdown.push_str(&indent);
-            markdown.push_str(prefix);
-            if prefix == "    " {
-                markdown.push_str(line)
-            } else {
-                for c in line.chars() {
-                    if c.is_ascii_punctuation() {
-                        markdown.push('\\')
+        let encoded;
+        let csv_text = if let Some(cells) = &b.cells {
+            markdown_table(&mut markdown, &indent, cells);
+            encoded = serde_json::to_string(cells).map_err(failed)?;
+            &encoded
+        } else {
+            for (i, line) in b.text.split('\n').enumerate() {
+                let prefix = if i == 0 || marker == "> " {
+                    marker
+                } else {
+                    "    "
+                };
+                markdown.push_str(&indent);
+                markdown.push_str(prefix);
+                if prefix == "    " {
+                    markdown.push_str(line)
+                } else {
+                    for c in line.chars() {
+                        if c.is_ascii_punctuation() {
+                            markdown.push('\\')
+                        }
+                        markdown.push(c)
                     }
-                    markdown.push(c)
                 }
+                markdown.push('\n');
             }
-            markdown.push('\n');
-        }
+            &b.text
+        };
         markdown.push('\n');
         // 스프레드시트 수식 실행을 막고 원문은 문서 JSON에 보존한다.
-        let prefix = if b.text.trim_start().starts_with(['=', '+', '-', '@'])
-            || b.text.starts_with(['\t', '\r', '\n'])
+        let prefix = if csv_text.trim_start().starts_with(['=', '+', '-', '@'])
+            || csv_text.starts_with(['\t', '\r', '\n'])
         {
             "'"
         } else {
@@ -138,7 +172,7 @@ fn archive(doc: &Document) -> Result<Bytes, DomainError> {
             b.parent_id.map(|id| id.to_string()).unwrap_or_default(),
             b.checked,
             prefix,
-            b.text.replace('"', "\"\"")
+            csv_text.replace('"', "\"\"")
         ));
     }
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
@@ -197,7 +231,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
         return Ok(None);
     }
     let blocks = sqlx::query(
-        "SELECT id,parent_id,kind,checked,marks,position,last_seq,body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
+        "SELECT id,parent_id,kind,checked,marks,cells,position,last_seq,body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
     )
     .bind(id)
     .fetch_all(&mut *tx)
@@ -205,7 +239,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     .map_err(failed)?
     .into_iter()
     .map(|r| Block {
-        marks:r.get::<sqlx::types::Json<_>,_>("marks").0,checked:r.get("checked"),kind:r.get("kind"),id: r.get("id"),parent_id:r.get("parent_id"),
+        cells:r.get::<Option<sqlx::types::Json<_>>,_>("cells").map(|j|j.0),marks:r.get::<sqlx::types::Json<_>,_>("marks").0,checked:r.get("checked"),kind:r.get("kind"),id: r.get("id"),parent_id:r.get("parent_id"),
         position: r.get("position"),
         last_seq: r.get("last_seq"),
         text: r.get("body"),

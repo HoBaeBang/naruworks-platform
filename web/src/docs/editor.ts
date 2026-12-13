@@ -7,6 +7,7 @@ import {
 } from './history';
 import { controls, type Operation } from './commands';
 import { ApiError, change, get, getSession } from '../api';
+import { bindTables } from './table';
 import { bindMentions } from './mentions';
 import { bindFormatting } from './formatting';
 import { difference, Paragraph, type InlineMark } from './paragraph';
@@ -25,6 +26,7 @@ export type Snapshot = {
     parentId: string | null;
     kind: string;
     marks: InlineMark[];
+    cells?: string[][];
     checked: boolean;
     text: string;
   }[];
@@ -75,11 +77,17 @@ export function mountEditor(
   const ordered = () => [...paragraphs.values()];
   const locked = () => stopped || conflict || refresh || undoAfterSave || Boolean(task) || !canEdit;
   const mentions = bindMentions(editor, path, ordered, issue, locked, abort.signal);
-  const tools = controls(editor, ordered, issue, locked, mentions.open);
+  const tables = bindTables(
+    issue,
+    () => locked() || ordered().some((p) => p.composing),
+    abort.signal,
+  );
+  const tools = controls(editor, ordered, issue, locked, mentions.open, tables.open);
   const content = contentBlocks(
     ordered,
     issue,
     () => stopped || conflict || refresh || undoAfterSave || Boolean(task),
+    tables.open,
   );
   const formatting = bindFormatting(editor, ordered, issue, locked, abort.signal, mentions.open);
   let lastControls: HistoryControls | undefined;
@@ -247,13 +255,14 @@ export function mountEditor(
         index >= 0 &&
         (kind === 'toggle' || list[index + 1]?.parentId === source.id);
       draft.nest(child ? source.id : source.parentId, source.depth + (child ? 1 : 0));
-      if (draft.row.dataset.kind === 'divider') draft.view.dom.hidden = true;
+      if (draft.leaf) draft.view.dom.hidden = true;
       after.row.after(draft.row);
       edit.draft = draft;
       draft.focus(operation.action === 'duplicate' ? text.length : 0);
     }
     if (
       operation.action === 'delete' ||
+      operation.action === 'setTable' ||
       operation.action === 'mention' ||
       operation.action === 'split' ||
       (operation.action === 'convert' && operation.kind === 'divider')
@@ -302,6 +311,7 @@ export function mountEditor(
         p.applyMarks(b.marks ?? []);
       }
       p.row.dataset.kind = b.kind;
+      p.cells = b.cells;
       p.checked = b.checked;
       p.row.dataset.checked = String(b.checked);
       p.nest(b.parentId, b.parentId ? (paragraphs.get(b.parentId)?.depth ?? 0) + 1 : 0);
@@ -322,13 +332,18 @@ export function mountEditor(
     if (
       !undoAfterSave &&
       applied &&
-      (applied.operation.action === 'mention' ||
+      (applied.operation.action === 'setTable' ||
+        applied.operation.action === 'mention' ||
         applied.operation.action === 'split' ||
         (applied.operation.action === 'convert' && applied.operation.kind === 'divider')) &&
       keep.has(applied.source.id)
     )
       applied.source.view.setProps({ editable: () => true });
-    if (deletedIndex >= 0) {
+    if (applied?.operation.action === 'setTable') {
+      tables.close();
+      if (!undoAfterSave && keep.has(applied.source.id) && !applied.source.row.hidden)
+        applied.source.focus(0);
+    } else if (deletedIndex >= 0) {
       const neighbor = ordered()[Math.min(paragraphs.size - 1, Math.max(0, deletedIndex - 1))];
       if (neighbor?.row.hidden) content.reveal(neighbor);
       neighbor?.focus(neighbor.text.length);
@@ -345,7 +360,7 @@ export function mountEditor(
       if (p.row.dataset.kind === 'divider' || !p.view.hasFocus()) p.focus(p.text.length);
     } else if (focus && keep.has(focus.id) && !focus.view.hasFocus() && !focus.row.hidden)
       focus.view.focus();
-    if (draft?.row.dataset.kind === 'divider') draft.focus(0);
+    if (draft?.leaf) draft.focus(0);
   }
   let scheduleId: number, reconnectId: number;
   let retry = 300;
@@ -396,6 +411,7 @@ export function mountEditor(
 
   function hold() {
     conflict = true;
+    tables.reject();
     mentions.close();
     formatting.close();
     publishHistory();
@@ -452,6 +468,7 @@ export function mountEditor(
             (edit.deleting && [...edit.deleting].some(([p, text]) => p.text !== text)) ||
             ((edit.operation.action === 'split' ||
               edit.operation.action === 'format' ||
+              edit.operation.action === 'setTable' ||
               edit.operation.action === 'mention' ||
               edit.operation.action === 'delete') &&
               edit.source.text !== edit.sourceText)
@@ -495,9 +512,9 @@ export function mountEditor(
         for (const p of blocks) {
           const incoming = updates.get(p.id);
           const remote = incoming?.text;
-          // 원격에서 빈 블록을 구분선으로 바꿔도 전송 대기 중인 입력은 숨기지 않는다.
+          // 원격에서 빈 블록을 구분선이나 표로 바꿔도 전송 대기 중인 입력은 숨기지 않는다.
           if (
-            incoming?.kind === 'divider' &&
+            (incoming?.kind === 'divider' || incoming?.kind === 'table') &&
             p.dirty &&
             (op?.paragraph !== p || p.text !== op.after)
           ) {
@@ -557,6 +574,19 @@ export function mountEditor(
       if (stopped) return;
       if (fatal(error)) deny();
       else if (
+        error instanceof ApiError &&
+        [409, 422].includes(error.status) &&
+        task?.operation.action === 'setTable' &&
+        !task.receipt &&
+        task.payload &&
+        !pending
+      ) {
+        task = undefined;
+        resumeHistory();
+        tables.reject();
+        refresh = true;
+        delay = 0;
+      } else if (
         error instanceof ApiError &&
         error.status === 422 &&
         task?.operation.action === 'mention' &&
@@ -654,7 +684,8 @@ export function mountEditor(
   function unsaved() {
     return (
       !stopped &&
-      (dirtyTitle?.() ||
+      (tables.dirty() ||
+        dirtyTitle?.() ||
         task ||
         pending ||
         [...paragraphs.values()].some((p) => p.dirty || p.composing))

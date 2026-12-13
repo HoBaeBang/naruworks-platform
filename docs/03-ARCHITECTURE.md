@@ -234,6 +234,14 @@ naruworks-platform/
 3. [멘션 처리](../crates/naru-core/src/application/docs_inline.rs)는 본문과 `docs_blocks.marks`를 한 번에 바꾼다. 승인 순번과 실행 취소 이력을 함께 기록하며 기존 조회·동기화·복원 ZIP의 `document.json`을 사용한다. `format`의 `remove=true`로 연결만 제거할 수 있다. 멘션 내부 글자를 직접 변경하거나 중간에서 블록을 나누면 해당 멘션을 해제한다.
 4. 삽입한 제목은 현재 문서의 본문으로 남는다. 대상 문서를 개명해도 기존 문구는 그대로 유지한다. 열 때는 대상 문서의 현재 접근 권한을 확인한다. 공유 권한 부여, 역링크, 날짜 알림과 사람·그룹 멘션은 이 명령의 범위에 포함하지 않는다.
 
+**4.3 일반 표**
+
+1. [일반 표 마이그레이션](../crates/naru-adapters/migrations/20261213000011_docs_simple_table.sql)은 `docs_blocks.kind`에 `table`을 허용하고 `cells` JSONB 열을 추가한다. 일반 표만 셀 배열을 가지며 본문과 인라인 서식은 비워 둔다. `GET /api/v1/docs/documents/{id}`의 표 블록은 행 단위의 2차원 문자열 배열 `cells`를 반환한다.
+2. `POST /api/v1/docs/documents/{id}/blocks`에 `operation.action=setTable`과 `operation.cells`를 보낸다. 하위 블록이 없는 빈 본문이나 기존 표만 허용한다. 행과 열은 각각 1~100개와 1~20개이고 모든 행의 열 개수는 같다. 셀에는 한 줄의 평문을 받으며 UTF-8 기준 셀당 2,048바이트, 전체 65,536바이트까지 저장한다.
+3. [블록 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 편집 권한, 변경 ID와 기준 순번을 검증한 뒤 표 전체와 이력을 같은 트랜잭션에 기록하고 승인 순번을 반환한다. 본문 쓰기와 분할, 표 아래로 들여쓰기, 값이 남은 표의 종류 변경은 거부한다. 위치만 바뀐 표는 이력에 셀을 복제하지 않는다.
+4. [표 편집기](../web/src/docs/table.ts)는 승인된 값과 초안을 분리한다. 다른 탭의 수정이 먼저 반영되거나 기준 순번이 맞지 않으면 초안을 편집 창에 유지한다. 초안은 브라우저 메모리에만 남으며 셀별 자동 병합은 지원하지 않는다. 저장한 표 전체가 한 번의 실행 취소 단위다.
+5. 복원 ZIP은 `document.json`에 셀 배열을 보존하고 `document.md`에 첫 행을 제목으로 한 표를 쓴다. `blocks.csv`는 블록당 한 행을 유지하며 표의 `text` 필드에 셀 배열을 JSON 문자열로 기록한다.
+
 #### 4.4.2 Litpage 내보내기 대조
 
 [합성 문서 시험](../web/tests/docs/litpage-export.mjs)에서 저장소의 [내보내기 코드](../services/litpage/apps/server/src/content/render.ts)를 임시 DB에 실행했다. 이 결과는 해당 샘플에 한정한다.

@@ -8,7 +8,7 @@
 
 ## 화면별 준비 상태
 
-`develop`의 [#132](https://github.com/HoBaeBang/naruworks-platform/pull/132) 반영 시점(`ba3ef5c`)을 기준으로 [실행 서버](../crates/naru-api/src/main.rs), [등록된 라우트](../crates/naru-http/src/lib.rs), [웹 화면](../web/src/App.tsx)을 구분한다. **웹 반영**은 해당 화면이 머지된 상태, **연결 가능**은 필요한 API가 있는 상태다. 실서비스 검증과 신규 나루닥스 작업은 아래에서 별도로 추적한다.
+`develop`의 [#133](https://github.com/HoBaeBang/naruworks-platform/pull/133) 반영 시점(`2b764f2`)을 기준으로 [실행 서버](../crates/naru-api/src/main.rs), [등록된 라우트](../crates/naru-http/src/lib.rs), [웹 화면](../web/src/App.tsx)을 구분한다. **웹 반영**은 해당 화면이 머지된 상태, **연결 가능**은 필요한 API가 있는 상태다. 실서비스 검증과 신규 나루닥스 작업은 아래에서 별도로 추적한다.
 
 경로는 `/api/v1` 기준이다. `S-05S`는 `S-05`에 딸린 별도 보기다.
 
@@ -18,7 +18,7 @@
 | S-02 홈·공통 탐색 | 웹 반영 | `/auth/session`의 `effectiveName`·`language`·`theme`·`isAdmin`·`dataRestored`와 `/catalog/categories`·`/catalog/services`를 사용한다. 숨김과 카테고리 변경을 모든 메뉴에 반영한다. |
 | 공통 법적 문서 | 웹 반영 | `/legal/{document}`에서 `terms`·`privacy`·`licenses`를 한·영으로 조회한다. 출시 문안 확정은 별도다. |
 | S-03 저장 폴더 선택 | 검증 환경 연결 | `/docs/storage-folder`와 드라이브 폴더 조회·생성을 연결했다. |
-| S-04 나루닥스 | 검증 환경 연결 | 기본 숨김이다. 활성화하면 첫 문서 편집, 드라이브 재열기와 복원 ZIP을 사용할 수 있다. 블록 편집·다중 선택·중첩에 이어 [#130](https://github.com/HoBaeBang/naruworks-platform/pull/130)에서 실행 취소와 다시 실행을 반영했다. [#131](https://github.com/HoBaeBang/naruworks-platform/pull/131)에서 체크리스트·토글·콜아웃·구분선·번호 목록을 추가했고 [#132](https://github.com/HoBaeBang/naruworks-platform/pull/132)에서 문단 내 글자 서식·색상·링크를 반영했다. |
+| S-04 나루닥스 | 검증 환경 연결 | 기본 숨김이다. 활성화하면 첫 문서 편집, 드라이브 재열기와 복원 ZIP을 사용할 수 있다. 블록 편집·다중 선택·중첩에 이어 [#130](https://github.com/HoBaeBang/naruworks-platform/pull/130)에서 실행 취소와 다시 실행을 반영했다. [#131](https://github.com/HoBaeBang/naruworks-platform/pull/131)에서 체크리스트·토글·콜아웃·구분선·번호 목록을 추가했고 [#132](https://github.com/HoBaeBang/naruworks-platform/pull/132)에서 문단 내 글자 서식·색상·링크를 반영했다. [#133](https://github.com/HoBaeBang/naruworks-platform/pull/133)에서 날짜·페이지 멘션과 문서 검색을 추가했다. |
 | S-04D DB와 업무 | 신규 개발 | 4.4~4.5에서 원본·속성·보기·권한·워크플로를 구현한다. |
 | S-04C 협업과 기록 | 신규 개발 | 실시간 병합은 4.1에서 검증하고 4.6에서 댓글·제안·권한·복원과 통합한다. |
 | S-04F 폼 응답 | 신규 개발 | 4.5에서 폼 제출 전용 경로와 응답자 접근 범위를 검증한다. |
@@ -204,7 +204,9 @@ S-10 콜백 전환과 썸네일 생성·조회는 서버 작업 후 연결한다
 - [x] `DOC-A2`　[브라우저 시험](../web/tests/docs/inline.mjs)에서 [선택 도구](assets/inline/desktop.png), 단축키·글자색·배경색과 서식 조합, 두 탭의 링크 반영, [모바일 링크 편집](assets/inline/mobile.png)과 재열기를 확인했다.
 - [x] `DOC-A2`　[멘션 API 시험](../crates/naru-http/tests/docs/mentions.rs)에서 날짜 유효성, 페이지 검색과 접근 제한, 상위 폴더 휴지통·제목 불일치, 재전송·실행 취소·다시 실행·분할과 복원 ZIP을 확인했다.
 - [x] `DOC-A2`　[브라우저 시험](../web/tests/docs/mentions.mjs)에서 [날짜·페이지 삽입](assets/mentions/desktop.png), 대상 재선택, 두 탭 동기화, 원문 열기와 [모바일 멘션 해제](assets/mentions/mobile.png) 후 실행 취소·재열기를 확인했다.
-- [ ] `DOC-A2`　여러 문단에 걸친 선택 서식, 일반 표·수식·코드와 Mermaid 원문·미리보기·잘못된 구문 복구를 확인한다.
+- [x] `DOC-A2`　[일반 표 API 시험](../crates/naru-http/tests/docs/table.rs)에서 권한, 셀·행·열 경계와 형식, 중복 저장과 기준 순번 충돌, 본문 보호, 복제·삭제·이동·실행 취소·다시 실행과 복원 ZIP을 검증했다.
+- [x] `DOC-A2`　[브라우저 시험](../web/tests/docs/table.mjs)에서 [표 생성](assets/table/desktop.png), [셀 입력과 행·열 추가](assets/table/editor.png), [모바일 편집](assets/table/mobile.png), 삭제 확인, 두 탭 동기화와 충돌 시 초안 유지, 실행 취소와 재열기를 확인했다.
+- [ ] `DOC-A2`　여러 문단에 걸친 선택 서식, 수식·코드와 Mermaid 원문·미리보기·잘못된 구문 복구를 확인한다.
 - [ ] `DOC-A3`　목차·경로·다단·탭 순서와 본문을 저장하고 동기화 블록의 양방향 변경, 연결 해제, 원본 권한 회수와 순환 차단을 확인한다.
 - [ ] `DOC-A4`　이미지·캡션·대체 텍스트·파일·PDF·북마크 및 동영상·오디오 재생·탐색·실패를 확인한다. 다운로드 금지 시 원본 요청이 없어야 한다.
 - [ ] `DOC-C1`　페이지 트리·이동·복제·잠금·보관·휴지통 복원, 아이콘·커버·글꼴·폭, 즐겨찾기·최근·검색 필터·역링크의 권한별 결과를 대조한다.

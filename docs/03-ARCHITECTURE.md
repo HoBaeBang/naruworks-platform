@@ -133,7 +133,7 @@ naruworks-platform/
 1. 업로드 확정·일반 파일 저장·충돌 사본 생성 시 같은 트랜잭션에서 `generate_thumbnail`을 등록한다. 버전 교체 시 `drive_files`의 썸네일 키를 지우고 상태를 `pending`으로 바꾼다. 이전 버전은 별도 `delete_thumbnail` 잡이 파일·버전 UUID로만 경로를 만들어 정리한다. 현 버전은 보존하며 삭제 실패 시 최대 5분 간격으로 계속 재시도한다.
 2. [워커](../crates/naru-worker/src/main.rs)가 문서 처리와 별도로 [대기 작업](../crates/naru-adapters/src/persistence/thumbnails.rs)을 한 건씩 `FOR UPDATE SKIP LOCKED`로 선점한다. 작업 도중 종료되면 트랜잭션이 취소되어 다음 워커가 처리한다. 변환 전과 저장 직전에 현재 버전·상위 폴더를 확인한다. 휴지통은 5분 뒤 다시 확인한다. 삭제·교체·중복 결과는 버린다.
 3. [변환기](../crates/naru-adapters/src/storage/preview.rs)가 크기와 SHA-256을 확인한다. JPEG·PNG·GIF·WebP·BMP와 PDF는 32 MiB, MP4·QuickTime·WebM·Matroska는 256 MiB까지 처리한다. PDF는 표준 입력으로 첫 쪽만, 동영상은 FFmpeg의 `fd` 프로토콜과 지정한 컨테이너만 허용해 첫 영상 프레임을 읽는다. 외부 파일·URL을 입력으로 받지 않는다. 변환 대기는 15초, 외부 변환 결과는 1 MiB로 제한한다. 긴 변 최대 256px의 정적 WebP를 저장하면 `ready`, 문서 패키지나 미지원 형식·크기는 `unsupported`, 생성·저장 오류는 10초와 20초 뒤 재시도 후 `failed`로 둔다.
-4. `GET /api/v1/drive/files/{fileId}/thumbnail`은 로그인한 소유자와 보기·편집 회원에게만 제공한다. 저장소 읽기 전후로 보기 권한과 현 버전 키를 확인한다. 다운로드 금지 공유도 축소본만 받을 수 있다. 응답은 200 `image/webp` 또는 204(준비 전·제공 불가), 비로그인 401, 권한 없음·삭제 404이다. `private, no-store`와 `nosniff`를 설정한다. 공개 링크에는 경로를 추가하지 않는다.
+4. `GET /api/v1/drive/files/{fileId}/thumbnail`은 로그인한 소유자와 보기·편집 회원에게만 제공한다. 저장소 읽기 전후로 보기 권한과 현 버전 키를 확인한다. 호버 중 204 응답은 1·2·4초 뒤에 한 번씩 다시 요청한다. 표시 중에는 4초마다 권한을 확인한다. 이 조회는 세션의 마지막 활동 시각을 연장하지 않는다. 다운로드 금지 공유도 축소본만 받을 수 있다. 응답은 200 `image/webp` 또는 204(준비 전·제공 불가), 비로그인 401, 권한 없음·삭제 404이다. `private, no-store`와 `nosniff`를 설정한다. 공개 링크에는 경로를 추가하지 않는다.
 
 워커와 통합 시험에는 Poppler 외에 `ffmpeg -protocols`에 `fd`가 있는 FFmpeg가 필요하다. Ubuntu에서는 `apt-get install poppler-utils ffmpeg`로 준비한다. macOS의 격리 시험에서는 Poppler 설치 후 다음 명령으로 FFmpeg를 준비했다.
 

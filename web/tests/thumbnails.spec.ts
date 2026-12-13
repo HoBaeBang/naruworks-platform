@@ -27,14 +27,14 @@ async function open(page: Page, shared = false) {
     downloadAllowed: false,
     documentId: id === 'doc' ? 'notes' : null,
   }));
-  const state = { requests: [] as string[], denied: false, webp: Buffer.alloc(0) };
+  const state = { requests: [] as string[], denied: false, ready: false, webp: Buffer.alloc(0) };
   await page.route('**/api/v1/drive/**', async (route) => {
     const path = new URL(route.request().url()).pathname.split('/drive/')[1];
     if (path === 'items' || path === 'shared-with-me')
       return route.fulfill({ json: { items, breadcrumbs: [], nextCursor: null } });
     state.requests.push(path);
     if (state.denied) return route.fulfill({ status: 404 });
-    if (path === 'files/movie/thumbnail') return route.fulfill({ status: 204 });
+    if (path === 'files/movie/thumbnail' && !state.ready) return route.fulfill({ status: 204 });
     if (path === 'files/pdf/thumbnail') await new Promise((resolve) => setTimeout(resolve, 800));
     return route.fulfill({ contentType: 'image/webp', body: state.webp });
   });
@@ -79,6 +79,8 @@ test('내 드라이브에서 마우스가 머문 행만 요청하고 늦은 응�
     .poll(() => state.requests)
     .toEqual(['files/pdf/thumbnail', 'files/boat/thumbnail', 'files/movie/thumbnail']);
   await expect(card.locator('svg')).toBeVisible();
+  state.ready = true;
+  await expect(card.locator('img')).toHaveAttribute('alt', '서비스 소개.mp4 썸네일');
   await page.mouse.move(0, 0);
   await expect(card).toHaveCount(0);
 });

@@ -89,6 +89,16 @@ pub async fn verify(
             app.clone().oneshot(share).await.unwrap().status(),
             StatusCode::OK
         );
+        // 고정 시계보다 과거로 이동해 썸네일 폴링이 세션을 연장하지 않는지 검사한다.
+        let before = sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(
+            "UPDATE sessions SET login_started_at=login_started_at-interval '1 minute',
+             last_activity_at=last_activity_at-interval '1 minute' WHERE member_id::text=$1
+             RETURNING last_activity_at",
+        )
+        .bind(guest_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
         let get_thumbnail = |token: &str| {
             let mut req = Request::get(format!("{member}/thumbnail"));
             if !token.is_empty() {
@@ -163,6 +173,14 @@ pub async fn verify(
                 }
             }
         }
+        let after = sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(
+            "SELECT last_activity_at FROM sessions WHERE member_id::text=$1",
+        )
+        .bind(guest_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(after, before);
         if mime == "video/mp4" {
             let remove = |path: String| {
                 app.clone().oneshot(

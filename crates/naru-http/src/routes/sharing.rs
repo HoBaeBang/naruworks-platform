@@ -24,7 +24,9 @@ use naru_core::domain::sharing::{
 
 use crate::AppState;
 use crate::error::ApiError;
-use crate::extractors::{AuthenticatedSession, CsrfVerifiedSession, extract_request_id};
+use crate::extractors::{
+    AuthenticatedSession, CsrfVerifiedSession, PollingSession, extract_request_id,
+};
 use crate::routes::drive::{DriveItemDto, build_content_disposition};
 
 const DEFAULT_SHARED_LIMIT: i64 = 50;
@@ -650,7 +652,7 @@ pub async fn save_file_revision(
 )]
 pub async fn get_thumbnail(
     State(state): State<AppState>,
-    session: AuthenticatedSession,
+    session: PollingSession,
     Path(file_id): Path<Uuid>,
 ) -> Result<Response, ApiError> {
     let service = require_sharing_service(&state, &session.request_id)?;

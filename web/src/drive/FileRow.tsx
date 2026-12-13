@@ -85,6 +85,7 @@ function Thumbnail({
     const abort = new AbortController();
     let current = '';
     let timer: number;
+    let retries = 0;
     const clear = () => {
       if (current) URL.revokeObjectURL(current);
       current = '';
@@ -100,7 +101,11 @@ function Thumbnail({
             redirect: 'error',
           },
         );
+        if (abort.signal.aborted) return;
         if (response.status === 401) expire();
+        if (response.status === 204 && retries < 3) {
+          timer = window.setTimeout(load, 1000 * 2 ** retries++);
+        }
         if (response.status !== 200 || response.headers.get('Content-Type') !== 'image/webp') {
           clear();
           setUrl([401, 403, 404].includes(response.status) ? null : '');

@@ -1293,6 +1293,7 @@ dependencies = [
  "image",
  "naru-adapters",
  "naru-core",
+ "reqwest",
  "serde",
  "serde_json",
  "sqlx",

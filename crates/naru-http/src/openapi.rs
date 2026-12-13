@@ -26,7 +26,7 @@ use crate::routes::catalog::{
 };
 use crate::routes::docs::{
     __path_apply_change, __path_get_document, __path_live_document, Approval, Block, Change,
-    Snapshot,
+    EditRange, Snapshot,
 };
 use crate::routes::drive::{
     __path_abort_upload_session, __path_complete_upload_session, __path_create_folder,
@@ -116,7 +116,7 @@ use crate::routes::trash::{
         list_admin_audit_logs
     ),
     components(schemas(
-        Snapshot, Block, Change, Approval,
+        Snapshot, Block, Change, EditRange, Approval,
         HealthResponse,
         ErrorBody,
         SessionResponse,

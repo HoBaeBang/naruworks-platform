@@ -1,7 +1,6 @@
+use crate::domain::error::DomainError;
 use async_trait::async_trait;
 use uuid::Uuid;
-
-use crate::domain::error::DomainError;
 
 #[derive(Clone, Copy)]
 pub struct DocumentAccess {
@@ -28,43 +27,144 @@ pub struct Paragraph {
     pub last_seq: i64,
 }
 
-pub struct ReplaceParagraph {
+pub struct ParagraphChange {
     pub change_id: Uuid,
     pub block_id: Uuid,
     pub base_seq: i64,
     pub text: String,
+    pub range: Option<TextRange>,
 }
 
-impl ReplaceParagraph {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextRange {
+    pub start: i32,
+    pub end: i32,
+}
+
+pub fn resync() -> DomainError {
+    DomainError::Conflict {
+        code: "DOC_RESYNC_REQUIRED",
+        message: "문서를 다시 읽고 수정 내용을 확인해 주세요.".into(),
+    }
+}
+
+fn invalid() -> DomainError {
+    DomainError::Unprocessable {
+        code: "INVALID_PARAGRAPH",
+        message: "기준 순번, 문자 범위 또는 문단 내용이 유효하지 않습니다.".into(),
+    }
+}
+
+impl ParagraphChange {
     pub fn validate(&self) -> Result<(), DomainError> {
-        if self.base_seq < 0 || self.text.contains('\0') || self.text.len() > 65536 {
-            return Err(DomainError::Unprocessable {
-                code: "INVALID_PARAGRAPH",
-                message: "기준 순번 또는 문단 내용이 유효하지 않습니다.".into(),
-            });
+        if self.base_seq < 0
+            || self.text.contains('\0')
+            || self.text.len() > 65536
+            || self.range.is_some_and(|r| {
+                r.start < 0
+                    || r.end < r.start
+                    || r.end > 65536
+                    || (r.start == r.end && self.text.is_empty())
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
+impl TextRange {
+    // 위치는 브라우저 문자열과 같은 UTF-16 단위이며 끝 위치는 제외한다.
+    // 같은 지점 삽입은 승인 순서대로 배치한다. 삭제 내부의 다른 입력은 덮어쓰지 않는다.
+    pub fn rebase(&mut self, prior: TextRange, inserted_units: i32) -> Result<(), DomainError> {
+        if prior.end <= self.start {
+            let delta = inserted_units - (prior.end - prior.start);
+            self.start += delta;
+            self.end += delta;
+        } else if prior.start < self.end {
+            return Err(resync());
         }
         Ok(())
     }
 
-    // 다른 문단에 새 변경이 있어도 이 문단이 그대로면 저장할 수 있다.
-    pub fn check_version(&self, last_seq: i64, head_seq: i64) -> Result<(), DomainError> {
-        if !(last_seq..=head_seq).contains(&self.base_seq) {
-            return Err(DomainError::Conflict {
-                code: "DOC_RESYNC_REQUIRED",
-                message: "문서를 다시 읽고 수정 내용을 확인해 주세요.".into(),
-            });
+    pub fn splice(&self, mut current: String, insert: &str) -> Result<String, DomainError> {
+        let offset = |target: i32| {
+            let mut units = 0;
+            for (index, c) in current.char_indices() {
+                if units == target {
+                    return Ok(index);
+                }
+                units += c.len_utf16() as i32;
+            }
+            (units == target)
+                .then_some(current.len())
+                .ok_or_else(invalid)
+        };
+        let start = offset(self.start)?;
+        let end = offset(self.end)?;
+        if end < start || current.len() - (end - start) + insert.len() > 65536 {
+            return Err(invalid());
         }
-        Ok(())
+        current.replace_range(start..end, insert);
+        Ok(current)
     }
 }
 
 #[async_trait]
 pub trait DocsRepository: Send + Sync {
     async fn head(&self, access: DocumentAccess) -> Result<DocumentHead, DomainError>;
-    async fn snapshot(&self, access: DocumentAccess) -> Result<DocumentSnapshot, DomainError>;
+    async fn snapshot(
+        &self,
+        access: DocumentAccess,
+        after: Option<i64>,
+    ) -> Result<DocumentSnapshot, DomainError>;
     async fn apply(
         &self,
         access: DocumentAccess,
-        change: ReplaceParagraph,
+        change: ParagraphChange,
     ) -> Result<i64, DomainError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unicode_boundaries_and_size() {
+        let text = "한🚤글";
+        assert!(
+            TextRange { start: 2, end: 3 }
+                .splice(text.into(), "")
+                .is_err()
+        );
+        assert_eq!(
+            TextRange { start: 1, end: 3 }
+                .splice(text.into(), "국")
+                .unwrap(),
+            "한국글"
+        );
+        assert!(
+            TextRange { start: 0, end: 0 }
+                .splice("a".repeat(65536), "가")
+                .is_err()
+        );
+        assert!(
+            TextRange { start: 5, end: 5 }
+                .splice(text.into(), "가")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn preserve_insertions_and_reject_overlap() {
+        let mut r = TextRange { start: 2, end: 4 };
+        r.rebase(TextRange { start: 2, end: 2 }, 2).unwrap();
+        assert_eq!(r, TextRange { start: 4, end: 6 });
+        r.rebase(TextRange { start: 6, end: 6 }, 3).unwrap();
+        assert_eq!(r, TextRange { start: 4, end: 6 });
+        assert!(r.rebase(TextRange { start: 5, end: 5 }, 2).is_err());
+        assert!(r.rebase(TextRange { start: 3, end: 5 }, 0).is_err());
+        r.rebase(TextRange { start: 1, end: 4 }, 0).unwrap();
+        assert_eq!(r, TextRange { start: 1, end: 3 });
+    }
 }

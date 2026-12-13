@@ -32,6 +32,27 @@ const tint = (kind: string): MarkSpec => ({
 });
 const schema = new Schema({
   marks: {
+    date: {
+      attrs: { value: {} },
+      inclusive: false,
+      toDOM: (m) => ['time', { datetime: m.attrs.value, 'data-date': m.attrs.value }, 0],
+      parseDOM: [{ tag: 'time[data-date]', getAttrs: (el) => ({ value: el.dataset.date }) }],
+    },
+    page: {
+      attrs: { value: {} },
+      inclusive: false,
+      toDOM: (m) => [
+        'a',
+        {
+          'data-page': m.attrs.value,
+          href: '/docs/' + encodeURIComponent(m.attrs.value),
+          target: '_blank',
+          rel: 'noopener noreferrer',
+        },
+        0,
+      ],
+      parseDOM: [{ tag: 'a[data-page]', getAttrs: (el) => ({ value: el.dataset.page }) }],
+    },
     link: {
       attrs: { value: {} },
       inclusive: false,
@@ -42,7 +63,7 @@ const schema = new Schema({
       ],
       parseDOM: [
         {
-          tag: 'a[href]',
+          tag: 'a[href]:not([data-page])',
           getAttrs: (el: HTMLElement) => {
             const value = linkAddress(el.getAttribute('href')!);
             return value ? { value } : false;

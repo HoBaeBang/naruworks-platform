@@ -10,12 +10,19 @@ pub struct InlineMark {
     pub value: Option<String>,
 }
 
+impl InlineMark {
+    fn is_mention(&self) -> bool {
+        matches!(self.kind.as_str(), "date" | "page")
+    }
+}
+
 fn clean(mut marks: Vec<InlineMark>) -> Vec<InlineMark> {
     marks.retain(|m| m.start < m.end);
     marks.sort_by(|a, b| (&a.kind, a.start).cmp(&(&b.kind, b.start)));
     let mut result: Vec<InlineMark> = Vec::new();
     for m in marks {
         if let Some(prev) = result.last_mut()
+            && !m.is_mention()
             && prev.kind == m.kind
             && prev.value == m.value
             && prev.end == m.start
@@ -45,7 +52,7 @@ pub fn format(
     .splice(text.to_owned(), "")?;
     match (mark.kind.as_str(), mark.value.as_deref(), remove) {
         ("bold" | "italic" | "underline" | "strike" | "code", None, _) => (),
-        ("link" | "color" | "highlight", None, true) => (),
+        ("link" | "color" | "highlight" | "date" | "page", None, true) => (),
         ("color" | "highlight", Some("blue" | "red" | "green" | "amber"), false) => (),
         ("link", Some(value), false) => {
             if value.len() > 2048 || value.chars().any(char::is_control) {
@@ -66,6 +73,14 @@ pub fn format(
     }
     let mut result = Vec::new();
     for m in marks {
+        // 페이지 멘션과 외부 링크를 중첩하지 않는다. 멘션은 일부만 해제해도 평문으로 남긴다.
+        if m.is_mention()
+            && m.end > mark.start
+            && m.start < mark.end
+            && (m.kind == mark.kind || (mark.kind == "link" && !remove))
+        {
+            continue;
+        }
         if m.kind != mark.kind || m.end <= mark.start || m.start >= mark.end {
             result.push(m);
             continue;
@@ -104,6 +119,9 @@ pub fn splice(marks: Vec<InlineMark>, range: TextRange, inserted: i32) -> Vec<In
             m.start += delta;
             m.end += delta;
             result.push(m);
+        } else if m.is_mention() {
+            // 표시 문구를 직접 수정하면 원래 날짜나 페이지를 잘못 가리키지 않도록 연결을 끊는다.
+            continue;
         } else if m.start <= range.start && range.end <= m.end {
             m.end += delta;
             result.push(m);
@@ -123,6 +141,9 @@ pub fn split(marks: Vec<InlineMark>, offset: i32) -> (Vec<InlineMark>, Vec<Inlin
     let mut left = Vec::new();
     let mut right = Vec::new();
     for mut m in marks {
+        if m.is_mention() && m.start < offset && offset < m.end {
+            continue;
+        }
         if m.start < offset {
             left.push(InlineMark {
                 end: m.end.min(offset),
@@ -138,6 +159,56 @@ pub fn split(marks: Vec<InlineMark>, offset: i32) -> (Vec<InlineMark>, Vec<Inlin
     (left, right)
 }
 
+// 대상 페이지의 열람 권한과 제목 일치는 문서 트랜잭션에서 확인한다.
+pub fn mention(
+    text: String,
+    marks: Vec<InlineMark>,
+    range: TextRange,
+    kind: String,
+    value: String,
+    label: &str,
+) -> Result<(String, Vec<InlineMark>), DomainError> {
+    if range.start < 0 || range.end < range.start || label.is_empty() || label.contains('\0') {
+        return Err(invalid());
+    }
+    match kind.as_str() {
+        "date"
+            if value == label
+                && value.len() == 10
+                && !value.starts_with("0000")
+                && chrono::NaiveDate::parse_from_str(&value, "%Y-%m-%d")
+                    .is_ok_and(|d| d.to_string() == value) => {}
+        "page" if uuid::Uuid::parse_str(&value).is_ok_and(|id| id.to_string() == value) => {}
+        _ => return Err(invalid()),
+    }
+    let text = range.splice(text, label)?;
+    let units = label.encode_utf16().count() as i32;
+    let mut marks = splice(marks, range, units);
+    let end = range.start + units;
+    // 링크 안에 삽입해도 새 멘션이 기존 주소를 물려받지 않는다.
+    marks = format(
+        &text,
+        marks,
+        InlineMark {
+            kind: "link".into(),
+            value: None,
+            start: range.start,
+            end,
+        },
+        true,
+    )?;
+    marks.push(InlineMark {
+        kind,
+        value: Some(value),
+        start: range.start,
+        end,
+    });
+    if marks.len() > 512 {
+        return Err(invalid());
+    }
+    Ok((text, clean(marks)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +220,69 @@ mod tests {
             value: None,
         }
     }
+    #[test]
+    fn mention_inside_link_preserves_both_sides() {
+        let link = InlineMark {
+            start: 0,
+            end: 4,
+            kind: "link".into(),
+            value: Some("https://example.org/".into()),
+        };
+        let date = "2028-02-29";
+        let (text, marks) = mention(
+            "가🚤나".into(),
+            vec![link],
+            TextRange { start: 1, end: 3 },
+            "date".into(),
+            date.into(),
+            date,
+        )
+        .unwrap();
+        assert_eq!(text, "가2028-02-29나");
+        assert_eq!(
+            marks
+                .iter()
+                .map(|m| (m.kind.as_str(), m.start, m.end))
+                .collect::<Vec<_>>(),
+            [("date", 1, 11), ("link", 0, 1), ("link", 11, 12)]
+        );
+        let edited = splice(marks, TextRange { start: 4, end: 5 }, 1);
+        assert!(edited.iter().all(|m| m.kind == "link"));
+    }
+
+    #[test]
+    fn adjacent_dates_are_independent() {
+        let date = "2028-02-29";
+        let add = |text, marks| {
+            mention(
+                text,
+                marks,
+                TextRange { start: 0, end: 0 },
+                "date".into(),
+                date.into(),
+                date,
+            )
+            .unwrap()
+        };
+        let (text, marks) = add(String::new(), Vec::new());
+        let (text, marks) = add(text, marks);
+        assert_eq!(marks.len(), 2);
+        let rest = format(
+            &text,
+            marks,
+            InlineMark {
+                kind: "date".into(),
+                value: None,
+                start: 0,
+                end: 10,
+            },
+            true,
+        )
+        .unwrap();
+        assert_eq!(rest.len(), 1);
+        assert_eq!(rest[0].start, 10);
+    }
+
     #[test]
     fn trim_and_rejoin_without_splitting_emoji() {
         let text = "A🚤한글";

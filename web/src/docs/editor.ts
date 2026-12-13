@@ -7,6 +7,7 @@ import {
 } from './history';
 import { controls, type Operation } from './commands';
 import { ApiError, change, get, getSession } from '../api';
+import { bindMentions } from './mentions';
 import { bindFormatting } from './formatting';
 import { difference, Paragraph, type InlineMark } from './paragraph';
 
@@ -72,24 +73,15 @@ export function mountEditor(
   let superseded = false;
   const drafts = () => [task, ...queued].flatMap((op) => (op?.draft ? [op.draft] : []));
   const ordered = () => [...paragraphs.values()];
-  const tools = controls(
-    editor,
-    ordered,
-    issue,
-    () => stopped || conflict || refresh || undoAfterSave || Boolean(task),
-  );
+  const locked = () => stopped || conflict || refresh || undoAfterSave || Boolean(task) || !canEdit;
+  const mentions = bindMentions(editor, path, ordered, issue, locked, abort.signal);
+  const tools = controls(editor, ordered, issue, locked, mentions.open);
   const content = contentBlocks(
     ordered,
     issue,
     () => stopped || conflict || refresh || undoAfterSave || Boolean(task),
   );
-  const formatting = bindFormatting(
-    editor,
-    ordered,
-    issue,
-    () => stopped || conflict || refresh || undoAfterSave || Boolean(task) || !canEdit,
-    abort.signal,
-  );
+  const formatting = bindFormatting(editor, ordered, issue, locked, abort.signal, mentions.open);
   let lastControls: HistoryControls | undefined;
   function publishHistory() {
     if (stopped || !canEdit) return;
@@ -262,6 +254,7 @@ export function mountEditor(
     }
     if (
       operation.action === 'delete' ||
+      operation.action === 'mention' ||
       operation.action === 'split' ||
       (operation.action === 'convert' && operation.kind === 'divider')
     )
@@ -329,7 +322,8 @@ export function mountEditor(
     if (
       !undoAfterSave &&
       applied &&
-      (applied.operation.action === 'split' ||
+      (applied.operation.action === 'mention' ||
+        applied.operation.action === 'split' ||
         (applied.operation.action === 'convert' && applied.operation.kind === 'divider')) &&
       keep.has(applied.source.id)
     )
@@ -338,6 +332,14 @@ export function mountEditor(
       const neighbor = ordered()[Math.min(paragraphs.size - 1, Math.max(0, deletedIndex - 1))];
       if (neighbor?.row.hidden) content.reveal(neighbor);
       neighbor?.focus(neighbor.text.length);
+    } else if (
+      applied?.operation.action === 'mention' &&
+      !undoAfterSave &&
+      keep.has(applied.source.id)
+    ) {
+      const { start, label } = applied.operation;
+      if (!applied.source.row.hidden)
+        applied.source.focus(Math.min(start + label.length, applied.source.text.length));
     } else if (applied?.operation.action === 'convert' && keep.has(applied.source.id)) {
       const p = applied.source;
       if (p.row.dataset.kind === 'divider' || !p.view.hasFocus()) p.focus(p.text.length);
@@ -394,6 +396,7 @@ export function mountEditor(
 
   function hold() {
     conflict = true;
+    mentions.close();
     formatting.close();
     publishHistory();
     tools.close();
@@ -449,6 +452,7 @@ export function mountEditor(
             (edit.deleting && [...edit.deleting].some(([p, text]) => p.text !== text)) ||
             ((edit.operation.action === 'split' ||
               edit.operation.action === 'format' ||
+              edit.operation.action === 'mention' ||
               edit.operation.action === 'delete') &&
               edit.source.text !== edit.sourceText)
           ) {
@@ -553,6 +557,25 @@ export function mountEditor(
       if (stopped) return;
       if (fatal(error)) deny();
       else if (
+        error instanceof ApiError &&
+        error.status === 422 &&
+        task?.operation.action === 'mention' &&
+        !task.receipt &&
+        task.payload &&
+        !pending
+      ) {
+        const source = task.source;
+        task = undefined;
+        undoAfterSave = false;
+        resumeHistory();
+        report('저장됨');
+        mentions.open(
+          source,
+          document.documentElement.lang === 'en'
+            ? 'Check the date or select the page again.'
+            : '날짜를 확인하거나 페이지를 다시 선택해 주세요.',
+        );
+      } else if (
         error instanceof ApiError &&
         error.status === 409 &&
         task?.history &&

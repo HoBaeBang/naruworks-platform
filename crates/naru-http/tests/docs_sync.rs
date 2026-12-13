@@ -586,3 +586,10 @@ mod inline;
 async fn docs_inline_format_and_export() {
     isolated(inline::verify).await;
 }
+
+#[path = "docs/mentions.rs"]
+mod mentions;
+#[tokio::test]
+async fn docs_date_and_page_mentions() {
+    isolated(mentions::verify).await;
+}

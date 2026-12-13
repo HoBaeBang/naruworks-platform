@@ -116,6 +116,42 @@ fn repository(state: AppState, request_id: &str) -> Result<Arc<dyn DocsRepositor
     })
 }
 
+#[derive(Deserialize)]
+pub struct MentionQuery {
+    #[serde(default)]
+    q: String,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MentionItem {
+    document_id: Uuid,
+    title: String,
+}
+
+#[utoipa::path(get, path="/api/v1/docs/documents/{id}/mention-targets",tag="docs",
+ params(("id"=Uuid,Path,description="편집 중인 문서 ID"),("q"=Option<String>,Query,description="제목 검색어")),
+ responses((status=200,body=[MentionItem],description="연결할 수 있는 최근 문서 최대 12개"),(status=403,description="편집 권한 필요"),(status=404,description="열 수 없는 문서")))]
+pub async fn mention_targets(
+    State(state): State<AppState>,
+    session: AuthenticatedSession,
+    Path(id): Path<Uuid>,
+    Query(query): Query<MentionQuery>,
+) -> Result<Response, ApiError> {
+    let items = repository(state, &session.request_id)?
+        .mention_targets(access(id, &session.context), query.q.trim())
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    let result: Vec<_> = items
+        .into_iter()
+        .map(|t| MentionItem {
+            document_id: t.document_id,
+            title: t.title,
+        })
+        .collect();
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)).into_response())
+}
+
 #[utoipa::path(get, path="/api/v1/docs/documents/{id}", tag="docs",
     params(("id" = Uuid, Path, description = "문서 ID"),
            ("afterSeq" = Option<i64>, Query, description = "이 순번 이후의 문단 변경을 조회하며 구조 변경 시 전체 목록을 반환")),
@@ -385,6 +421,13 @@ pub async fn rename_document(
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockCommand {
+    Mention {
+        start: i32,
+        end: i32,
+        kind: String,
+        value: String,
+        label: String,
+    },
     Format {
         start: i32,
         end: i32,
@@ -473,6 +516,19 @@ pub async fn edit_block(
         },
         BlockCommand::Undo { target_seq } => BlockOperation::Undo { target_seq },
         BlockCommand::Redo { target_seq } => BlockOperation::Redo { target_seq },
+        BlockCommand::Mention {
+            start,
+            end,
+            kind,
+            value,
+            label,
+        } => BlockOperation::Mention {
+            start,
+            end,
+            kind,
+            value,
+            label,
+        },
         BlockCommand::Format {
             start,
             end,

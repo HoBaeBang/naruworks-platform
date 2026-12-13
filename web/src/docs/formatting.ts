@@ -11,6 +11,7 @@ const actions = [
   ['color', 'A', '글자색', 'Text color'],
   ['highlight', 'A', '배경색', 'Highlight'],
   ['link', '', '링크', 'Link'],
+  ['mention', '@', '날짜·페이지 멘션', 'Date or page mention'],
 ];
 const palette = [
   ['blue', '파랑'],
@@ -26,6 +27,7 @@ export function bindFormatting(
   issue: (p: Paragraph, op: Operation) => void,
   locked: () => boolean,
   signal: AbortSignal,
+  mention: (p: Paragraph) => void,
 ) {
   const bar = document.createElement('div');
   bar.className = 'inline-tools';
@@ -166,6 +168,11 @@ export function bindFormatting(
       close();
       return;
     }
+    if (kind === 'mention') {
+      close();
+      mention(t.p);
+      return;
+    }
     if (['link', 'color', 'highlight'].includes(kind)) {
       const keyboard = bar.contains(document.activeElement);
       show(t, kind);
@@ -241,7 +248,8 @@ export function bindFormatting(
           : null;
       if (!link || !link.closest('[contenteditable="true"]')) return;
       e.preventDefault();
-      if (e.ctrlKey || e.metaKey) window.open(link.href, '_blank', 'noopener,noreferrer');
+      if (link.dataset.page || e.ctrlKey || e.metaKey)
+        window.open(link.href, '_blank', 'noopener,noreferrer');
     },
     { signal },
   );

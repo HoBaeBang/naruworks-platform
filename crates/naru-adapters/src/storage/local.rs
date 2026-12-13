@@ -206,6 +206,43 @@ impl ObjectStore for LocalObjectStore {
         super::preview::render(path, source).await
     }
 
+    #[cfg(unix)]
+    async fn delete_if_exists(&self, key: &str) -> Result<(), DomainError> {
+        use rustix::fs::{AtFlags, Mode, OFlags, open, openat, unlinkat};
+        self.resolve_safe_path(key)?;
+        let root = self.root.clone();
+        let relative = PathBuf::from(key);
+        let result = tokio::task::spawn_blocking(move || {
+            let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::RDONLY;
+            let mut dir = open(root, flags, Mode::empty())?;
+            let upload_part =
+                relative.starts_with(".uploads") && relative.components().count() == 3;
+            let mut parts = relative.components().enumerate().peekable();
+            while let Some((depth, part)) = parts.next() {
+                let Component::Normal(segment) = part else {
+                    return Err(rustix::io::Errno::INVAL);
+                };
+                if parts.peek().is_none() {
+                    // 상위 경로까지 확인해야 마운트 장애를 삭제 완료로 오인하지 않는다.
+                    return match unlinkat(dir, segment, AtFlags::empty()) {
+                        Ok(()) | Err(rustix::io::Errno::NOENT) => Ok(()),
+                        Err(err) => Err(err),
+                    };
+                }
+                dir = match openat(dir, segment, flags, Mode::empty()) {
+                    // 업로드 완료·취소는 세션 폴더까지 없앤다. 루트와 .uploads는 반드시 확인한다.
+                    Err(rustix::io::Errno::NOENT) if upload_part && depth == 1 => return Ok(()),
+                    result => result?,
+                };
+            }
+            Err(rustix::io::Errno::INVAL)
+        })
+        .await
+        .map_err(|_| DomainError::Internal("객체 삭제 작업 중단".into()))?;
+        result.map_err(|_| DomainError::Internal("객체 삭제 실패".into()))
+    }
+
+    #[cfg(not(unix))]
     async fn delete_if_exists(&self, key: &str) -> Result<(), DomainError> {
         let target = self.resolve_safe_path(key)?;
         match fs::remove_file(&target).await {

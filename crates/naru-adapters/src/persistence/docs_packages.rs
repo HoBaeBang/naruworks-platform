@@ -438,22 +438,7 @@ pub async fn cleanup(pool: &PgPool, store: &dyn ObjectStore) -> Result<(), Domai
           OR h.after_blocks @> jsonb_build_array(jsonb_build_object('attachment_id',f.id))))
         LIMIT 64)")
         .execute(pool).await.map_err(failed)?;
-    let keys: Vec<String> = sqlx::query_scalar(
-        "SELECT object_key FROM docs_package_cleanup WHERE due_at<=now() ORDER BY due_at LIMIT 64",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(failed)?;
-    for key in keys {
-        if key.starts_with("docs-packages/") && store.delete_if_exists(&key).await.is_ok() {
-            sqlx::query("DELETE FROM docs_package_cleanup WHERE object_key=$1")
-                .bind(key)
-                .execute(pool)
-                .await
-                .map_err(failed)?;
-        }
-    }
-    Ok(())
+    super::expiry_objects::drain(pool, store, true).await
 }
 pub async fn tick(pool: &PgPool, store: &dyn ObjectStore) -> Result<(), DomainError> {
     cleanup(pool, store).await?;

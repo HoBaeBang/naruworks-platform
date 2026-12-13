@@ -5,6 +5,8 @@ pub mod catalog_repo;
 pub mod docs_packages;
 pub mod docs_repo;
 pub mod drive_repo;
+pub mod expiry;
+mod expiry_objects;
 pub mod sharing_repo;
 
 use sqlx::PgPool;

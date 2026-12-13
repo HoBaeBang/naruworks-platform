@@ -30,6 +30,8 @@ pub struct Mark {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentInfo {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pdf: bool,
     id: Uuid,
     name: String,
     mime: String,
@@ -220,6 +222,7 @@ pub async fn get_document(
                 }),
                 attachment: b.attachment.map(|a| AttachmentInfo {
                     id: a.id,
+                    pdf: a.pdf,
                     name: a.name,
                     mime: a.mime,
                     size: a.size,
@@ -842,6 +845,43 @@ pub async fn preview_image(
             (header::CONTENT_TYPE, "image/webp"),
         ],
         data,
+    )
+        .into_response())
+}
+
+#[utoipa::path(get,path="/api/v1/docs/documents/{id}/attachments/{attachment}/preview/pdf",tag="docs",
+ params(("id"=Uuid,Path,description="문서 ID"),("attachment"=Uuid,Path,description="첨부 ID"),
+ ("page"=Option<i32>,Query,description="1부터 시작하는 쪽 번호, 기본값 1")),
+ responses((status=200,content_type="image/png",description="PDF 한 쪽",headers(("X-Page-Count"=i32,description="전체 쪽 수"))),
+ (status=400,description="잘못된 쪽 번호"),(status=404,description="열 수 없는 문서 또는 PDF"),(status=422,description="없는 쪽 또는 PDF 변환 실패")))]
+pub async fn preview_pdf(
+    State(state): State<AppState>,
+    session: AuthenticatedSession,
+    Path((id, attachment)): Path<(Uuid, Uuid)>,
+    Query(query): Query<super::sharing::PreviewQuery>,
+) -> Result<Response, ApiError> {
+    let page = query.page.unwrap_or(1);
+    if page < 1 {
+        return Err(ApiError::from_domain(
+            DomainError::InvalidRequest {
+                code: "INVALID_PREVIEW_PAGE",
+                message: "PDF 쪽 번호는 1부터 지정할 수 있습니다.".into(),
+            },
+            session.request_id,
+        ));
+    }
+    let result = repository(state, &session.request_id)?
+        .preview_pdf(access(id, &session.context), attachment, page)
+        .await
+        .map_err(|err| ApiError::from_domain(err, session.request_id))?;
+    Ok((
+        [
+            ("cache-control", "private, no-store"),
+            ("x-content-type-options", "nosniff"),
+            ("content-type", "image/png"),
+            ("x-page-count", &result.pages.to_string()),
+        ],
+        result.png,
     )
         .into_response())
 }

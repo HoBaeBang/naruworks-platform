@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use naru_core::application::docs::inline::{self, InlineMark};
 use naru_core::application::docs::{
-    Attachment, FileUpload, ImageDescription, MAX_ATTACHMENT_BYTES,
+    Attachment, FileUpload, ImageDescription, MAX_ATTACHMENT_BYTES, PdfPage,
 };
 use naru_core::application::docs::{
     DocsRepository, DocumentAccess, DocumentHead, DocumentSnapshot, Paragraph, ParagraphChange,
@@ -277,13 +277,36 @@ impl DocsRepository for PgDocsRepository {
     ) -> Result<BlockApproval, DomainError> {
         self.upload_attachment(access, upload).await
     }
+    async fn preview_pdf(
+        &self,
+        access: DocumentAccess,
+        attachment: Uuid,
+        page: i32,
+    ) -> Result<PdfPage, DomainError> {
+        let result = crate::storage::preview::pdf_bytes(
+            async {
+                let (_, bytes) = self
+                    .download_attachment(access, attachment, Some(attachments::Preview::Pdf))
+                    .await?;
+                Ok(bytes)
+            },
+            page,
+        )
+        .await?;
+        // 변환하는 사이에 공유가 회수되거나 마지막 참조가 삭제될 수 있다.
+        self.attachment_metadata(access, attachment, Some(attachments::Preview::Pdf))
+            .await?;
+        Ok(result)
+    }
     async fn preview_image(
         &self,
         access: DocumentAccess,
         attachment: Uuid,
     ) -> Result<Vec<u8>, DomainError> {
         crate::storage::preview::image_bytes(async {
-            let (_, bytes) = self.download_attachment(access, attachment, true).await?;
+            let (_, bytes) = self
+                .download_attachment(access, attachment, Some(attachments::Preview::Image))
+                .await?;
             Ok(bytes)
         })
         .await
@@ -293,7 +316,7 @@ impl DocsRepository for PgDocsRepository {
         access: DocumentAccess,
         attachment: Uuid,
     ) -> Result<(String, Vec<u8>), DomainError> {
-        self.download_attachment(access, attachment, false).await
+        self.download_attachment(access, attachment, None).await
     }
     async fn storage(&self, session: &SessionRecord) -> Result<Option<StorageFolder>, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
@@ -444,7 +467,7 @@ impl DocsRepository for PgDocsRepository {
         let full_snapshot = after.is_none_or(|seq| seq < structure_seq);
         let blocks = sqlx::query(
             "SELECT b.id, parent_id, kind, language, checked, marks, cells, body, last_seq, b.image,
-              CASE WHEN a.id IS NOT NULL THEN jsonb_build_object('id',a.id,'name',a.name,'size',a.size_bytes,'mime',a.mime,'sha256',a.sha256) END AS attachment
+              CASE WHEN a.id IS NOT NULL THEN jsonb_build_object('pdf',a.pdf,'id',a.id,'name',a.name,'size',a.size_bytes,'mime',a.mime,'sha256',a.sha256) END AS attachment
             FROM docs_blocks b LEFT JOIN docs_attachments a ON a.document_id=b.document_id AND a.id=b.attachment_id
             WHERE b.document_id = $1 AND last_seq > $2 ORDER BY position",
         )

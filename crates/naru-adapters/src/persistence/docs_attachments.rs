@@ -17,6 +17,11 @@ fn damaged() -> DomainError {
     DomainError::Internal("첨부 파일을 검증할 수 없습니다.".into())
 }
 
+pub(super) enum Preview {
+    Image,
+    Pdf,
+}
+
 impl PgDocsRepository {
     pub(super) async fn upload_attachment(
         &self,
@@ -44,6 +49,7 @@ impl PgDocsRepository {
             change_id: upload.change_id,
             base_seq: upload.base_seq,
             operation: BlockOperation::Attach {
+                pdf: upload.data.starts_with(b"%PDF-"),
                 image: matches!(
                     image::guess_format(&upload.data),
                     Ok(image::ImageFormat::Png
@@ -96,28 +102,39 @@ impl PgDocsRepository {
         self.apply_structure(access, change).await
     }
 
-    pub(super) async fn download_attachment(
+    pub(super) async fn attachment_metadata(
         &self,
         access: DocumentAccess,
         id: Uuid,
-        preview: bool,
-    ) -> Result<(String, Vec<u8>), DomainError> {
+        preview: Option<Preview>,
+    ) -> Result<sqlx::postgres::PgRow, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         self.authorize(&mut tx, access, false).await?;
         // 이력에서만 참조하는 파일은 다운로드 대상에서 제외한다.
         let row = sqlx::query(
             "SELECT a.name,a.size_bytes,a.sha256,a.object_key FROM docs_attachments a
           WHERE a.document_id=$1 AND a.id=$2 AND EXISTS(
-            SELECT 1 FROM docs_blocks WHERE document_id=$1 AND attachment_id=$2 AND (NOT $3 OR image IS NOT NULL))",
+            SELECT 1 FROM docs_blocks WHERE document_id=$1 AND attachment_id=$2 AND ($3::text IS NULL
+                OR ($3='image' AND image IS NOT NULL) OR ($3='pdf' AND a.pdf)))",
         )
         .bind(access.document_id)
         .bind(id)
-        .bind(preview)
+        .bind(preview.map(|kind| match kind { Preview::Image => "image", Preview::Pdf => "pdf" }))
         .fetch_optional(&mut *tx)
         .await
         .map_err(db_error)?
         .ok_or_else(unavailable)?;
         tx.commit().await.map_err(db_error)?;
+        Ok(row)
+    }
+
+    pub(super) async fn download_attachment(
+        &self,
+        access: DocumentAccess,
+        id: Uuid,
+        preview: Option<Preview>,
+    ) -> Result<(String, Vec<u8>), DomainError> {
+        let row = self.attachment_metadata(access, id, preview).await?;
         let data = self.store.get_bytes(row.get("object_key")).await?;
         if data.len() as i64 != row.get::<i64, _>("size_bytes")
             || hex::encode(Sha256::digest(&data)) != row.get::<String, _>("sha256")
@@ -144,8 +161,8 @@ pub(super) async fn claim(
     {
         return Err(damaged());
     }
-    sqlx::query("INSERT INTO docs_attachments(document_id,id,object_key,name,mime,size_bytes,sha256) VALUES ($1,$2,$3,$4,$5,$6,$7)")
-        .bind(doc).bind(file.id).bind(object_key).bind(file.name).bind(file.mime).bind(file.size).bind(file.sha256)
+    sqlx::query("INSERT INTO docs_attachments(document_id,id,object_key,name,mime,size_bytes,sha256,pdf) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)")
+        .bind(doc).bind(file.id).bind(object_key).bind(file.name).bind(file.mime).bind(file.size).bind(file.sha256).bind(file.pdf)
         .execute(&mut **tx).await.map_err(db_error)?;
     Ok(())
 }

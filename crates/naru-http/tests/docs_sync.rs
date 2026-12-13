@@ -676,3 +676,8 @@ async fn docs_replace_is_atomic_and_undoable() {
 async fn docs_image_preview_description_and_export() {
     isolated(attachments::images).await;
 }
+
+#[tokio::test]
+async fn docs_pdf_pages_permissions_and_export() {
+    isolated(attachments::pdf).await;
+}

@@ -96,6 +96,11 @@ pub fn validate_source(kind: &str, language: Option<&str>, text: &str) -> Result
 
 pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
 
+pub struct PdfPage {
+    pub png: Vec<u8>,
+    pub pages: i32,
+}
+
 pub struct FileUpload {
     pub block_id: Uuid,
     pub base_seq: i64,
@@ -107,6 +112,8 @@ pub struct FileUpload {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 pub struct Attachment {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pdf: bool,
     pub id: Uuid,
     pub name: String,
     pub mime: String,
@@ -150,6 +157,8 @@ pub enum BlockOperation {
     Attach {
         #[serde(skip)]
         image: bool,
+        #[serde(skip)]
+        pdf: bool,
         #[serde(skip)]
         id: Uuid,
         name: String,
@@ -340,6 +349,12 @@ pub trait DocsRepository: Send + Sync {
         access: DocumentAccess,
         upload: FileUpload,
     ) -> Result<BlockApproval, DomainError>;
+    async fn preview_pdf(
+        &self,
+        access: DocumentAccess,
+        attachment: Uuid,
+        page: i32,
+    ) -> Result<PdfPage, DomainError>;
     async fn preview_image(
         &self,
         access: DocumentAccess,

@@ -1,3 +1,4 @@
+import { pdfView } from './pdf';
 import { imageView } from './images';
 import { attachmentView } from './attachments';
 import { tableView } from './table';
@@ -62,6 +63,12 @@ export function contentBlocks(
       const kind = p.row.dataset.kind;
       const old = p.row.querySelector<HTMLElement>('.doc-marker');
       const focused = old && document.activeElement === old;
+      if (kind === 'attachment' && p.attachment?.pdf) {
+        if (old?.classList.contains('doc-pdf') && rendered.get(p) === p.attachment.id) continue;
+        rendered.set(p, p.attachment.id);
+      }
+      p.preview?.abort();
+      p.preview = undefined;
       if (kind === 'attachment' && p.image && p.attachment) {
         const key = JSON.stringify([p.attachment.id, editable]);
         if (old?.classList.contains('doc-image') && rendered.get(p) === key) {
@@ -81,8 +88,14 @@ export function contentBlocks(
       let marker: HTMLElement;
       if (isSource(kind)) marker = sourceView(p, kind, editable, openSource);
       else if (kind === 'attachment' && p.attachment) {
-        const download = attachmentView(p.attachment, path, signal, Boolean(p.image));
-        marker = p.image ? imageView(p, path, download, editable, openImage) : download;
+        const file = p.attachment;
+        if (file.pdf) {
+          p.preview = new AbortController();
+          marker = pdfView(file, path, AbortSignal.any([signal, p.preview.signal]));
+        } else {
+          const download = attachmentView(file, path, signal, Boolean(p.image));
+          marker = p.image ? imageView(p, path, download, editable, openImage) : download;
+        }
       } else if (kind === 'table' && p.cells) marker = tableView(p, editable, openTable);
       else if (kind === 'checklist') {
         const check = button('', label(`블록 ${i + 1} 완료`, `Complete block ${i + 1}`));

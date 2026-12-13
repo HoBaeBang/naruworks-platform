@@ -378,3 +378,142 @@ pub(super) async fn images(pool: &PgPool, fixture: Fixture) {
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[path = "../fixtures/pdf.rs"]
+mod pdf;
+
+pub(super) async fn pdf(pool: &PgPool, fixture: Fixture) {
+    let Fixture {
+        key,
+        owner,
+        guest,
+        doc,
+        file,
+        a,
+        ..
+    } = fixture;
+    let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let store = LocalObjectStore::new(&root);
+    let app = router_with_store(pool, &key, store.clone());
+    sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs'")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role,download_allowed) VALUES($1,$2,'view',true)")
+        .bind(file).bind(guest.member).execute(pool).await.unwrap();
+    let path = format!("/api/v1/docs/documents/{doc}");
+    let url = |seq| {
+        format!(
+            "{path}/attachments?blockId={a}&baseSeq={seq}&changeId={}",
+            Uuid::new_v4()
+        )
+    };
+    let data = pdf::two_pages();
+    let first = url(0);
+    let result = upload(&app, &owner, &first, "자료.bin", &data).await;
+    assert_eq!(result.0, 200);
+    assert_eq!(
+        upload(&app, &owner, &first, "자료.bin", &data).await,
+        result
+    );
+    let block = &result.1["createdBlockId"];
+    let snapshot = async || owner.request(&app, &path, None).await.1;
+    let initial = snapshot().await;
+    let info = &initial["blocks"][1]["attachment"];
+    assert_eq!(info["pdf"], true);
+    assert_eq!(info["mime"], "text/plain");
+    let id = info["id"].as_str().unwrap();
+    let get = async |client: &Client, attachment: &str, suffix: &str| {
+        let req = Request::get(format!("{path}/attachments/{attachment}{suffix}"))
+            .header(header::COOKIE, &client.cookie)
+            .body(Body::empty())
+            .unwrap();
+        app.clone().oneshot(req).await.unwrap()
+    };
+    for (suffix, color) in [("/preview/pdf", 255), ("/preview/pdf?page=2", 0)] {
+        let res = get(&guest, id, suffix).await;
+        assert_eq!(res.status(), 200);
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(res.headers()["x-page-count"], "2");
+        assert_eq!(res.headers()[header::CACHE_CONTROL], "private, no-store");
+        assert_eq!(res.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        let bytes = to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        let image = image::load_from_memory(&bytes).unwrap().to_rgb8();
+        assert_eq!(image.dimensions(), (1280, 640));
+        assert_eq!(image.get_pixel(100, 100).0, [color; 3]);
+    }
+    assert_eq!(get(&owner, id, "/preview").await.status(), 404);
+    for (page, status) in [("0", 400), ("-1", 400), ("abc", 400), ("3", 422)] {
+        assert_eq!(
+            get(&owner, id, &format!("/preview/pdf?page={page}"))
+                .await
+                .status(),
+            status
+        );
+    }
+    sqlx::query("UPDATE member_file_shares SET download_allowed=false WHERE file_id=$1")
+        .bind(file)
+        .execute(pool)
+        .await
+        .unwrap();
+    for suffix in ["", "/preview/pdf?page=2"] {
+        assert_eq!(get(&guest, id, suffix).await.status(), 404);
+    }
+    sqlx::query("DELETE FROM member_file_shares WHERE file_id=$1")
+        .bind(file)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(get(&guest, id, "/preview/pdf").await.status(), 404);
+    let edit = async |seq: i64, operation: Value| {
+        owner.request(&app,&format!("{path}/blocks"),Some(&json!({"baseSeq":seq,"changeId":Uuid::new_v4(),"blockId":block,"operation":operation}))).await.0
+    };
+    assert_eq!(edit(1, json!({"action":"delete"})).await, 200);
+    assert_eq!(get(&owner, id, "/preview/pdf").await.status(), 404);
+    assert_eq!(edit(2, json!({"action":"undo","targetSeq":2})).await, 200);
+    assert_eq!(get(&owner, id, "/preview/pdf").await.status(), 200);
+    assert_eq!(edit(3, json!({"action":"duplicate"})).await, 200);
+    assert!(
+        capture(pool, doc)
+            .await
+            .unwrap()
+            .unwrap()
+            .publish(pool, &store)
+            .await
+            .unwrap()
+    );
+    let object:String=sqlx::query_scalar("SELECT object_key FROM file_revisions WHERE id=(SELECT current_revision_id FROM drive_files WHERE item_id=$1)").bind(file).fetch_one(pool).await.unwrap();
+    let mut zip =
+        zip::ZipArchive::new(Cursor::new(store.get_bytes(&object).await.unwrap())).unwrap();
+    let json: Value = serde_json::from_reader(zip.by_name("document.json").unwrap()).unwrap();
+    assert_eq!(json["attachments"], json!([info]));
+    assert_eq!(json["blocks"][2]["attachmentId"], id);
+    let mut original = Vec::new();
+    zip.by_name(&format!("attachments/{id}"))
+        .unwrap()
+        .read_to_end(&mut original)
+        .unwrap();
+    assert_eq!(original, data);
+    for (seq, body, status) in [(4, "일반 파일", 404), (5, "%PDF-broken", 422)] {
+        assert_eq!(
+            upload(&app, &owner, &url(seq), "자료.pdf", body).await.0,
+            200
+        );
+        let current = snapshot().await;
+        let other = &current["blocks"][1]["attachment"];
+        assert_eq!(
+            get(&owner, other["id"].as_str().unwrap(), "/preview/pdf")
+                .await
+                .status(),
+            status
+        );
+    }
+    let key = format!("docs-packages/{doc}/attachments/{id}");
+    let mut tampered = data;
+    tampered[10] ^= 1;
+    for corrupt in [tampered, vec![1]] {
+        store.put_bytes(&key, corrupt.into()).await.unwrap();
+        assert_eq!(get(&owner, id, "/preview/pdf").await.status(), 500);
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

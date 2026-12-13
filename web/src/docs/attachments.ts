@@ -2,7 +2,14 @@ import { change } from '../api';
 import { button, label } from './selection';
 import type { Paragraph } from './paragraph';
 
-export type Attachment = { id: string; name: string; size: number; mime: string; sha256: string };
+export type Attachment = {
+  pdf?: boolean;
+  id: string;
+  name: string;
+  size: number;
+  mime: string;
+  sha256: string;
+};
 export type Attach = { action: 'attach'; file: File; controller: AbortController };
 
 export function attachmentView(

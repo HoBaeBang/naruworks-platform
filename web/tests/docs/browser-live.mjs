@@ -1,3 +1,4 @@
+import { blocks } from './blocks.mjs';
 import { readFileSync } from 'node:fs';
 import { chromium, expect } from '@playwright/test';
 import { createServer } from 'vite';
@@ -156,7 +157,7 @@ try {
   const body = owner.locator('.ProseMirror');
   await body.click();
   await owner.keyboard.insertText('이번 주에는 첫 문서를 함께 작성합니다.');
-  await owner.keyboard.press('Enter');
+  await owner.keyboard.press('Shift+Enter');
   await owner.keyboard.insertText('금요일까지 각자 맡은 내용을 채워 주세요.');
   await expect(owner.locator('output')).toHaveText('저장됨');
   const snapshot = async () =>
@@ -196,6 +197,9 @@ try {
   await title.fill('두 번째 문서');
   await click('문서 만들기');
   await expect(owner.locator('output')).toHaveText('저장됨');
+  await blocks(owner, (label) => {
+    stage = label;
+  });
   stage = '드라이브에서 기존 위치의 같은 문서 재열기';
   await link('내 드라이브').click();
   await link('naru-docs').click();
@@ -248,7 +252,12 @@ try {
   await expect(body).toHaveText('저장 보류 중 원문');
   expect((await snapshot()).headSeq).toBe(saved.headSeq + 1);
 } catch (error) {
-  console.error('실패한 단계', stage, error.name);
+  console.error(
+    '실패한 단계',
+    stage,
+    error.name,
+    error.stack?.match(/(?:blocks|browser-live)\.mjs:\d+/g),
+  );
   process.exitCode = 1;
 } finally {
   await browser.close();

@@ -173,7 +173,7 @@ naruworks-platform/
 - 변경은 `changeId`, `blockId`, `baseSeq`, `text`로 보낸다. 한 문단은 UTF-8 기준 최대 64 KiB다. 문서 잠금 후 현재 편집 권한을 검사하고, 같은 작성자가 보낸 동일한 변경에는 최초 순번을 반환한다. 같은 ID로 다른 내용을 보내거나 미래 순번을 지정하면 409로 거절한다. 범위를 생략하면 문단 전체를 교체하므로 해당 문단의 최신 순번보다 오래된 입력도 거절한다.
 - 부분 변경에는 기준 문단에서 UTF-16 단위로 센 `range.start`와 `range.end`를 추가한다. 끝 위치는 제외한다. 시작과 끝이 같으면 삽입, 빈 문자열이면 삭제다. 서버는 [범위 변경 이력](../crates/naru-adapters/migrations/20261213000002_docs_splices.sql)을 따라 앞에서 바뀐 길이만큼 좌표를 보정한다. 같은 위치의 삽입은 승인 순서대로 유지한다. 이모지의 서로게이트 쌍을 분리하는 좌표는 422로 거절한다.
 - 삭제·교체 범위가 겹치거나 문단 전체 교체를 거쳐야 하면 409로 재동기화를 요청한다. 같은 문단에서 기준 순번 이후 256건을 초과하거나 중간 기록이 빠진 경우도 같다. 클라이언트는 미승인 입력을 보관하고 바뀐 문단을 다시 읽는다. 자동 재시도 시 다른 입력을 덮어쓰지 않도록 기존 변경 ID와 원래 범위를 유지한다.
-- 같은 출처의 WebSocket에 접속하면 최신 `headSeq`를 보낸다. 연결별로 1초마다 권한과 순번을 다시 조회해 변경된 순번만 알린다. 기기 세션이 사라지거나 권한이 바뀌면 연결을 닫는다. 재접속 시에는 마지막으로 적용한 순번을 `GET /docs/documents/{id}?afterSeq=순번`으로 보낸다. 권한 확인 후 그 이후 바뀐 문단별 최신 값과 현재 `headSeq`를 받는다. 응답은 블록 ID로 반영하고 누락 없이 적용한 뒤에만 기준 순번을 갱신한다. 전체 문서가 필요하면 쿼리를 생략한다.
+- 같은 출처의 WebSocket에 접속하면 최신 `headSeq`를 보낸다. 연결별로 1초마다 권한과 순번을 다시 조회해 변경된 순번만 알린다. 기기 세션이 사라지거나 권한이 바뀌면 연결을 닫는다. 재접속 시에는 마지막으로 적용한 순번을 `GET /docs/documents/{id}?afterSeq=순번`으로 보낸다. 권한 확인 후 현재 `headSeq`와 변경된 문단별 최신 값을 받는다. 마지막 적용 이후 블록 구조가 바뀌었으면 순서대로 전체 블록을 받는다. 응답은 블록 ID로 반영하고 누락 없이 적용한 뒤에만 기준 순번을 갱신한다. 전체 문서가 필요하면 쿼리를 생략한다.
 - [서버 재접속 시험](../crates/naru-http/tests/docs/recovery.rs)은 PostgreSQL을 유지한 채 Axum 서버를 다시 띄우고 HTTP와 WebSocket으로 승인 순번과 본문을 대조한다. [브라우저 연동 시험](../web/tests/docs/browser-live.mjs)은 Chromium의 두 격리된 세션을 같은 Axum 서버와 PostgreSQL에 연결한다.
 - [ProseMirror 시험 편집기](../web/tests/docs/live.ts)는 한글 조합이 끝나면 문단의 이전 값과 입력에서 달라진 범위를 찾는다. 제출한 변경 ID와 내용을 승인 확인까지 메모리에 유지한다. WebSocket 재접속 시 승인 순번을 비교하고 누락된 문단을 다시 읽는다. 응답만 유실된 경우 최초 요청을 그대로 재전송한다.
 - 겹친 수정은 미승인 입력을 보존하고 자동 저장을 멈춘다. 권한 회수 시에는 미승인 입력도 화면에서 제거한다. 탭을 닫으면 메모리의 미승인 입력이 사라진다. 운영 UI, 장기 오프라인 복구, Yjs 형식의 서버 호환성, 서식·트리 병합, 충돌 사본 저장, 이력 정리와 부하 검증은 남아 있다.
@@ -192,6 +192,13 @@ naruworks-platform/
 3. 새 ZIP을 독립된 키에 쓴 뒤 저장된 바이트를 다시 읽어 비교한다. 승인 순번·제목·기존 리비전과 파일 활성 상태가 그대로일 때만 드라이브 리비전, 복원 버전, 현재 버전 포인터를 한 트랜잭션으로 변경한다. 실패 시 기존 버전과 승인 본문은 유지된다. 다음 주기에 다시 시도하며 이미 최신인 경우 건너뛴다.
 4. 새 버전을 발행할 때 현재 버전을 제외하고 최근 10개 또는 30일 범위를 벗어난 이전 패키지를 정리한다. 삭제된 버전과 발행하지 못한 임시 객체는 대기열에서 정리한다. 임시 객체에는 한 시간의 유예를 둔다.
 5. 편집 화면의 `복원 ZIP`은 `GET /api/v1/drive/files/{fileId}/download`를 사용한다. 서비스가 공개 상태이고 최신 승인 순번과 제목이 일치할 때만 소유자에게 `.naru-meta.zip`을 전달한다. 저장 중·보류 중에는 버튼을 비활성화한다. ZIP을 다시 가져와 기존 문서로 복원하는 작업은 후속 범위다.
+
+**4.3 블록 편집 첫 단계**
+
+1. [블록 마이그레이션](../crates/naru-adapters/migrations/20261213000006_docs_blocks.sql)은 기존 문단의 `kind`를 `paragraph`로 설정한다. 같은 문서 안에서 위치는 유일하다. `heading1`~`heading4`, `bullet`, `quote`를 지원한다.
+2. [블록 변경 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 서비스 노출과 편집 권한을 확인한다. 같은 사용자가 같은 `changeId`와 같은 내용으로 재시도하면 기존 승인 결과를 돌려준다. 새 구조 변경은 `baseSeq`가 현재 `headSeq`와 일치할 때만 적용한다. 오래된 요청은 409로 보류하고 마지막 블록 삭제와 잘못된 분할 경계는 422로 거부한다.
+3. 구조 변경과 `docs_changes`의 명령·생성 ID 기록, `head_seq`와 `structure_seq` 갱신을 한 트랜잭션으로 묶는다. `afterSeq`가 없거나 `structure_seq`보다 작으면 `fullSnapshot=true`로 전체 순서를 반환한다. 나머지는 `fullSnapshot=false`로 바뀐 문단만 반환한다.
+4. [편집기](../web/src/docs/editor.ts)는 분할 승인 전 새 문단의 입력을 임시로 보관하고 서버가 발급한 ID에 연결한다. 구조 충돌 시 자동 덮어쓰기를 중단한다. 복원 ZIP의 JSON과 CSV는 블록 종류를 보관하고 Markdown은 제목·글머리 목록·인용을 표시한다. 기존 ZIP은 그대로 유지한다.
 
 #### 4.4.2 Litpage 내보내기 대조
 
@@ -258,6 +265,7 @@ naruworks-platform/
   - **Trash**: `DELETE /drive/items/{id}`, `GET /drive/trash`, `POST /drive/trash/{id}/restore`
   - **Sharing & PublicLinks**: `POST /drive/files/{id}/share-recipient-lookup`, `GET/PUT/DELETE /drive/files/{id}/shares[/{memberId}]`, `GET /drive/files/{id}/edit-content`, `POST /drive/files/{id}/revisions`, `GET/PUT/DELETE /drive/files/{id}/link`, `GET /public/links/{linkKey}[/view|/download]`
   - **나루닥스 문단 저장**　`GET /docs/documents/{id}`, `POST /docs/documents/{id}/changes`, `GET /docs/documents/{id}/live`(WebSocket).
+  - **나루닥스 블록 변경**　`POST /docs/documents/{id}/blocks`에 `changeId`, `blockId`, `baseSeq`, `operation`을 보낸다. `operation.action`은 `add`, `duplicate`, `delete`, `split`(UTF-16 단위 `offset`), `move`(0부터 시작하는 `position`), `convert`(`kind`) 중 하나다. 승인 순번 `seq`와 새로 만든 블록의 `createdBlockId`를 반환한다.
   - **나루닥스 첫 문서**　`GET/PUT /docs/storage-folder`, `POST /docs/documents`, `PATCH /docs/documents/{id}`. 드라이브는 파일과 연결된 `documentId`로 연다.
   - **복원 제안**　`POST /docs/documents/{id}/restore`.
   - **추가 설계 대상**　DB·보기·폼·권한·자동화, 댓글·제안·검색·알림, 가져오기·내보내기는 각 단계에서 OpenAPI와 권한별 응답을 먼저 정의한다. 실시간 메시지는 별도로 버전 관리한다.

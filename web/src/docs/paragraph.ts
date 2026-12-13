@@ -1,5 +1,5 @@
 import { Schema } from 'prosemirror-model';
-import { EditorState } from 'prosemirror-state';
+import { EditorState, TextSelection } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
 
 const schema = new Schema({
@@ -34,10 +34,22 @@ export function difference(before: string, after: string) {
 
 export class Paragraph {
   readonly view: EditorView;
+  readonly row = document.createElement('div');
+  focus(offset: number) {
+    const view = this.view;
+    view.dispatch(
+      view.state.tr.setSelection(TextSelection.create(view.state.doc, offset + 1)).scrollIntoView(),
+    );
+    view.focus();
+  }
+  destroy() {
+    this.view.destroy();
+    this.row.remove();
+  }
   private ime = false;
   constructor(
     parent: HTMLElement,
-    readonly id: string,
+    public id: string,
     public base: string,
     public seq: number,
     editable: boolean,
@@ -46,13 +58,15 @@ export class Paragraph {
     const doc = schema.node('doc', null, [
       schema.node('paragraph', null, base ? [schema.text(base)] : []),
     ]);
-    this.view = new EditorView(parent, {
+    this.row.className = 'doc-block';
+    parent.append(this.row);
+    this.view = new EditorView(this.row, {
       state: EditorState.create({ schema, doc }),
       attributes: {
         role: 'textbox',
         'aria-label':
           (document.documentElement.lang === 'en' ? 'Paragraph ' : '문단 ') +
-          (parent.childElementCount + 1),
+          parent.childElementCount,
       },
       editable: () => editable,
       handleKeyDown(view, event) {

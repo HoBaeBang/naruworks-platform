@@ -12,6 +12,9 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
+use naru_core::application::docs::{BlockApproval, BlockChange, BlockOperation};
+#[path = "docs_blocks.rs"]
+mod blocks;
 use super::drive_repo::PgDriveRepository;
 use super::sharing_repo::PgSharingRepository;
 use naru_core::application::docs::StorageFolder;
@@ -373,24 +376,26 @@ impl DocsRepository for PgDocsRepository {
         if after.is_some_and(|seq| !(0..=head.head_seq).contains(&seq)) {
             return Err(resync());
         }
-        let (title, is_owner) = sqlx::query_as::<_, (String, bool)>(
-            "SELECT name,owner_id=$2 FROM drive_items WHERE id=$1",
+        let (title, is_owner,structure_seq) = sqlx::query_as::<_, (String, bool,i64)>(
+            "SELECT i.name,i.owner_id=$2,d.structure_seq FROM drive_items i JOIN docs_documents d ON i.id=d.file_id WHERE i.id=$1",
         )
         .bind(file_id)
         .bind(access.member_id)
         .fetch_one(&mut *tx)
         .await
         .map_err(db_error)?;
+        let full_snapshot = after.is_none_or(|seq| seq < structure_seq);
         let blocks = sqlx::query(
-            "SELECT id, body, last_seq FROM docs_blocks WHERE document_id = $1 AND last_seq > $2 ORDER BY position",
+            "SELECT id, kind, body, last_seq FROM docs_blocks WHERE document_id = $1 AND last_seq > $2 ORDER BY position",
         )
         .bind(access.document_id)
-        .bind(after.unwrap_or(-1))
+        .bind(if full_snapshot{-1}else{after.unwrap_or(-1)})
         .fetch_all(&mut *tx)
         .await
         .map_err(db_error)?
         .into_iter()
         .map(|r| Paragraph {
+            kind:r.get("kind"),
             id: r.get("id"),
             text: r.get("body"),
             last_seq: r.get("last_seq"),
@@ -398,12 +403,21 @@ impl DocsRepository for PgDocsRepository {
         .collect();
         tx.commit().await.map_err(db_error)?;
         Ok(DocumentSnapshot {
+            full_snapshot,
             title,
             is_owner,
             head,
             file_id,
             blocks,
         })
+    }
+
+    async fn edit_block(
+        &self,
+        access: DocumentAccess,
+        change: BlockChange,
+    ) -> Result<BlockApproval, DomainError> {
+        self.apply_structure(access, change).await
     }
 
     async fn apply(
@@ -417,7 +431,7 @@ impl DocsRepository for PgDocsRepository {
         let id = access.document_id;
         let digest = Sha256::digest(change.text.as_bytes()).to_vec();
         if let Some(row) = sqlx::query(
-            "SELECT seq, block_id, base_seq, input_start, input_end,
+            "SELECT seq, block_id, base_seq, input_start, input_end,block_operation,
                     COALESCE(inserted_sha256,body_sha256) AS request_hash FROM docs_changes
              WHERE document_id = $1 AND actor_id = $2 AND change_id = $3",
         )
@@ -428,7 +442,8 @@ impl DocsRepository for PgDocsRepository {
         .await
         .map_err(db_error)?
         {
-            if row.get::<Uuid, _>("block_id") != change.block_id
+            if row.get::<Option<String>, _>("block_operation").is_some()
+                || row.get::<Uuid, _>("block_id") != change.block_id
                 || row.get::<i64, _>("base_seq") != change.base_seq
                 || row.get::<Option<i32>, _>("input_start") != change.range.map(|r| r.start)
                 || row.get::<Option<i32>, _>("input_end") != change.range.map(|r| r.end)
@@ -452,7 +467,7 @@ impl DocsRepository for PgDocsRepository {
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(db_error)?
-                .ok_or_else(unavailable)?;
+                .ok_or_else(resync)?;
         let last_seq: i64 = block.get("last_seq");
         let (body, applied_start) = if change.range.is_some() {
             let range = Self::rebase(&mut tx, id, &change, last_seq).await?;

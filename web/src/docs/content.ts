@@ -1,5 +1,6 @@
 import { tableView } from './table';
-import type { Paragraph } from './paragraph';
+import { sourceView, type OpenSource } from './source';
+import { isSource, type Paragraph } from './paragraph';
 import type { Operation } from './commands';
 import { button, label } from './selection';
 
@@ -9,7 +10,9 @@ export function contentBlocks(
   issue: (p: Paragraph, op: Operation) => void,
   locked: () => boolean,
   openTable: (p: Paragraph, row?: number, col?: number) => void,
+  openSource: OpenSource,
 ) {
+  const rendered = new WeakMap<Paragraph, string>();
   const folded = new Set<string>();
   function layout() {
     const list = ordered();
@@ -54,10 +57,16 @@ export function contentBlocks(
       const kind = p.row.dataset.kind;
       const old = p.row.querySelector<HTMLElement>('.doc-marker');
       const focused = old && document.activeElement === old;
+      if (isSource(kind)) {
+        const key = JSON.stringify([kind, p.text, p.language, editable]);
+        if (old?.classList.contains('doc-source') && rendered.get(p) === key) continue;
+        rendered.set(p, key);
+      }
       old?.remove();
       p.view.dom.hidden = p.leaf;
       let marker: HTMLElement;
-      if (kind === 'table' && p.cells) marker = tableView(p, editable, openTable);
+      if (isSource(kind)) marker = sourceView(p, kind, editable, openSource);
+      else if (kind === 'table' && p.cells) marker = tableView(p, editable, openTable);
       else if (kind === 'checklist') {
         const check = button('', label(`블록 ${i + 1} 완료`, `Complete block ${i + 1}`));
         check.className = 'doc-check';

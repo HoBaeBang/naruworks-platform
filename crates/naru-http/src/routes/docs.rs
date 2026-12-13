@@ -31,6 +31,8 @@ pub struct Mark {
 #[serde(rename_all = "camelCase")]
 pub struct Block {
     #[serde(skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     cells: Option<Vec<Vec<String>>>,
     marks: Vec<Mark>,
     checked: bool,
@@ -202,6 +204,7 @@ pub async fn get_document(
                         value: m.value,
                     })
                     .collect(),
+                language: b.language,
                 cells: b.cells,
                 checked: b.checked,
                 parent_id: b.parent_id,
@@ -424,6 +427,11 @@ pub async fn rename_document(
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockCommand {
+    SetSource {
+        kind: String,
+        language: Option<String>,
+        text: String,
+    },
     SetTable {
         cells: Vec<Vec<String>>,
     },
@@ -511,6 +519,15 @@ pub async fn edit_block(
 ) -> Result<Json<EditedBlock>, ApiError> {
     use naru_core::application::docs::{BatchAction, BlockChange, BlockOperation};
     let operation = match req.operation {
+        BlockCommand::SetSource {
+            kind,
+            language,
+            text,
+        } => BlockOperation::SetSource {
+            kind,
+            language,
+            text,
+        },
         BlockCommand::SetTable { cells } => BlockOperation::SetTable { cells },
         BlockCommand::Batch { ids, command } => BlockOperation::Batch {
             ids,

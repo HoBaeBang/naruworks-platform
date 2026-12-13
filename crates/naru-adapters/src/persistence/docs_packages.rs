@@ -24,6 +24,8 @@ fn hash(bytes: &[u8]) -> String {
 #[serde(rename_all = "camelCase")]
 struct Block {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     cells: Option<naru_core::application::docs::TableCells>,
     #[serde(default)]
     checked: bool,
@@ -127,7 +129,25 @@ fn archive(doc: &Document) -> Result<Bytes, DomainError> {
             _ => "    ",
         };
         let encoded;
-        let csv_text = if let Some(cells) = &b.cells {
+        let csv_text = if naru_core::application::docs::is_source(&b.kind) {
+            let lang = b.language.as_deref().unwrap_or(&b.kind);
+            // 원문 안의 백틱으로 내보낸 코드 울타리가 닫히지 않도록 한 글자 더 길게 만든다.
+            let longest = b
+                .text
+                .split(|ch| ch != '`')
+                .map(str::len)
+                .max()
+                .unwrap_or(0);
+            let fence = "`".repeat(3.max(longest + 1));
+            markdown.push_str(&format!("{indent}{fence}{lang}\n"));
+            for line in b.text.split('\n') {
+                markdown.push_str(&indent);
+                markdown.push_str(line);
+                markdown.push('\n');
+            }
+            markdown.push_str(&format!("{indent}{fence}\n"));
+            &b.text
+        } else if let Some(cells) = &b.cells {
             markdown_table(&mut markdown, &indent, cells);
             encoded = serde_json::to_string(cells).map_err(failed)?;
             &encoded
@@ -231,7 +251,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
         return Ok(None);
     }
     let blocks = sqlx::query(
-        "SELECT id,parent_id,kind,checked,marks,cells,position,last_seq,body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
+        "SELECT id,parent_id,kind,language,checked,marks,cells,position,last_seq,body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
     )
     .bind(id)
     .fetch_all(&mut *tx)
@@ -239,7 +259,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     .map_err(failed)?
     .into_iter()
     .map(|r| Block {
-        cells:r.get::<Option<sqlx::types::Json<_>>,_>("cells").map(|j|j.0),marks:r.get::<sqlx::types::Json<_>,_>("marks").0,checked:r.get("checked"),kind:r.get("kind"),id: r.get("id"),parent_id:r.get("parent_id"),
+        language:r.get("language"),cells:r.get::<Option<sqlx::types::Json<_>>,_>("cells").map(|j|j.0),marks:r.get::<sqlx::types::Json<_>,_>("marks").0,checked:r.get("checked"),kind:r.get("kind"),id: r.get("id"),parent_id:r.get("parent_id"),
         position: r.get("position"),
         last_seq: r.get("last_seq"),
         text: r.get("body"),

@@ -600,3 +600,10 @@ mod table;
 async fn docs_table_permissions_history_and_export() {
     isolated(table::verify).await;
 }
+
+#[path = "docs/source.rs"]
+mod source;
+#[tokio::test]
+async fn docs_source_blocks_and_export() {
+    isolated(source::verify).await;
+}

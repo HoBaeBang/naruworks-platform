@@ -53,7 +53,7 @@ export function size(bytes: number | null, language: string) {
     ['B', 'KB', 'MB', 'GB'][unit]
   );
 }
-export function kind(item: Item) {
+export function kind(item: Pick<Item, 'isLitpageDoc' | 'name' | 'mimeType'>) {
   if (item.isLitpageDoc) return 'Litpage';
   const ext = /\.([a-z\d]{1,8})$/i.exec(item.name);
   return ext?.[1].toUpperCase() ?? item.mimeType;

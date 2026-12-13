@@ -124,3 +124,11 @@ export function saveFolder(
     });
   });
 }
+
+export function change(sessionId: string, path: string, init: RequestInit) {
+  return withSession(sessionId, (headers) => {
+    const merged = new Headers(init.headers);
+    merged.set('X-CSRF-Token', headers['X-CSRF-Token']);
+    return request(path, { ...init, headers: merged });
+  });
+}

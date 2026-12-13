@@ -1,3 +1,4 @@
+import { find } from './find.mjs';
 import { attachments } from './attachments.mjs';
 import { paste } from './paste.mjs';
 import { markdown } from './markdown.mjs';
@@ -34,12 +35,17 @@ await vite.listen();
 const url = 'http://127.0.0.1:' + vite.httpServer.address().port;
 const browser = await chromium.launch();
 let stage = '초기화';
-async function open(cookie) {
+async function open(cookie, readOnly = false) {
   const context = await browser.newContext({ locale: 'ko-KR' });
   const [name, value] = cookie.split('=');
   await context.addCookies([{ name, value, url, httpOnly: true, sameSite: 'Lax' }]);
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
+  if (readOnly) {
+    await page.goto(url + '/docs/' + input.doc);
+    await expect(page.locator('output')).toHaveText('보기 전용');
+    return page;
+  }
   await page.goto(url + '/tests/docs/live.html#' + input.doc);
   await expect(page.locator('output')).toHaveText('저장됨', { timeout: 12000 });
   return page;
@@ -292,6 +298,7 @@ try {
     const step = (label) => {
       stage = label;
     };
+    await find(owner, url + '/docs/' + input.doc, step, () => open(input.guest, true));
     // 기존 두 브라우저 시나리오와 실행 시간을 나눈다. 각 검사는 새 문서에서 시작한다.
     for (const [name, verify] of [
       ['출시 전 점검표', tables],
@@ -315,7 +322,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
+      /(?:find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

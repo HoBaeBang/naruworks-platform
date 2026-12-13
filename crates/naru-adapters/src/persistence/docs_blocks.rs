@@ -1,5 +1,7 @@
 use super::*;
 use naru_core::application::docs::BatchAction;
+#[path = "docs_replace.rs"]
+mod replace;
 #[path = "docs_selection.rs"]
 mod selection;
 
@@ -79,6 +81,11 @@ impl PgDocsRepository {
                     .await
                     .map_err(db_error)?
                     .unwrap_or_default();
+        } else if let BlockOperation::Replace(request) = &change.operation {
+            created_block_id = None;
+            let (text, before) = replace::apply(&mut tx, id, seq, change.block_id, request).await?;
+            previous = Some(before);
+            body = text;
         } else {
             if let BlockOperation::Mention {
                 kind, value, label, ..

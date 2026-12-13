@@ -654,3 +654,10 @@ async fn docs_attachment_access_history_and_package() {
 async fn docs_attachment_size_limits() {
     isolated(attachments::limits).await;
 }
+
+#[path = "docs/replace.rs"]
+mod replace;
+#[tokio::test]
+async fn docs_replace_is_atomic_and_undoable() {
+    isolated(replace::verify).await;
+}

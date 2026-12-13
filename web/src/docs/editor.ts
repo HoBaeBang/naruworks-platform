@@ -5,7 +5,7 @@ import {
   type HistoryControls,
   type HistoryTarget,
 } from './history';
-import { controls, type Operation } from './commands';
+import { controls, type Operation, type Replace } from './commands';
 import { ApiError, change, get, getSession } from '../api';
 import { isSource } from './paragraph';
 import { bindSources } from './source';
@@ -17,6 +17,13 @@ import { bindMarkdown } from './markdown';
 import { bindFormatting } from './formatting';
 import { difference, Paragraph, type InlineMark, type LocalEdit } from './paragraph';
 
+export type FindControls = {
+  rows: Paragraph[];
+  editable: boolean;
+  reveal: (p: Paragraph) => void;
+  replace: (p: Paragraph, op: Replace) => boolean;
+  result?: 'stale' | 'invalid' | 'done';
+};
 export type Snapshot = {
   driveFileId: string;
   title: string;
@@ -63,6 +70,7 @@ export function mountEditor(
   onRemote?: (target: number) => void,
   dirtyTitle?: () => boolean,
   showHistory?: (state: HistoryControls) => void,
+  showFind?: (state: FindControls) => void,
 ) {
   const path = '/docs/documents/' + encodeURIComponent(id);
   const abort = new AbortController();
@@ -118,6 +126,31 @@ export function mountEditor(
     path,
     abort.signal,
   );
+  let rejected: FindControls['result'];
+  function publishFind(result?: FindControls['result']) {
+    const seq = head;
+    showFind?.({
+      rows: ordered(),
+      editable: canEdit,
+      reveal: content.reveal,
+      result,
+      replace(p, op) {
+        // 검색 결과를 표시한 순번에서만 교체한다. 전송 중 다른 입력과 섞이지 않게 한다.
+        if (
+          seq !== head ||
+          target > head ||
+          busy ||
+          pending ||
+          blockLocked() ||
+          ordered().some((p) => p.dirty) ||
+          !issue(p, op)
+        )
+          return false;
+        pauseHistory();
+        return true;
+      },
+    });
+  }
   let lastControls: HistoryControls | undefined;
   function publishHistory() {
     if (stopped || !canEdit) return;
@@ -650,8 +683,12 @@ export function mountEditor(
         if (edit) task = queued.shift();
         head = snapshot.headSeq;
         history = { undo: snapshot.undo, redo: snapshot.redo };
-        if (refresh) superseded = true;
-        if (edit?.history || refresh) resumeHistory(edit?.history?.blockId);
+        if (refresh && !rejected) superseded = true;
+        const replaced = edit?.operation.action === 'replace';
+        if (edit?.history || refresh || (replaced && !undoAfterSave))
+          resumeHistory(edit?.history?.blockId);
+        publishFind(replaced ? 'done' : rejected);
+        rejected = undefined;
         refresh = false;
         if (undoAfterSave && !pending && !task && !ordered().some((p) => p.dirty)) {
           undoAfterSave = false;
@@ -678,6 +715,20 @@ export function mountEditor(
       if (stopped) return;
       if (fatal(error)) deny();
       else if (
+        error instanceof ApiError &&
+        (error.status === 409 || error.status === 422) &&
+        task?.operation.action === 'replace' &&
+        task.payload &&
+        !pending &&
+        !task.receipt
+      ) {
+        // 오래된 검색 결과로 다시 실행하지 않고 새 스냅샷에서 찾도록 한다.
+        rejected = error.status === 409 ? 'stale' : 'invalid';
+        task = undefined;
+        undoAfterSave = false;
+        refresh = true;
+        delay = 0;
+      } else if (
         task?.operation.action === 'attach' &&
         task.payload &&
         !task.receipt &&
@@ -797,6 +848,7 @@ export function mountEditor(
       head = target = doc.headSeq;
       canEdit = doc.canEdit;
       rebuild(doc);
+      publishFind();
       history = { undo: doc.undo, redo: doc.redo };
       publishHistory();
       connect();

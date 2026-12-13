@@ -3,7 +3,17 @@ import type { Markdown } from './markdown';
 import type { OpenSource } from './source';
 import { isSource, type SourceKind, type Paragraph } from './paragraph';
 import { blockSelection, button, label, type Batch } from './selection';
+export type Replace = {
+  action: 'replace';
+  query: string;
+  replacement: string;
+  all: boolean;
+  start?: number;
+  cell?: [number, number];
+  sources: boolean;
+};
 export type Operation =
+  | Replace
   | Batch
   | Markdown
   | Paste

@@ -1,5 +1,8 @@
 use super::{TextRange, invalid};
+#[path = "docs_replace.rs"]
+mod replace;
 use crate::domain::error::DomainError;
+pub use replace::Replacement;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct InlineMark {

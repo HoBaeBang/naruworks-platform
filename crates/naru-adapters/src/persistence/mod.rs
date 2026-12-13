@@ -2,6 +2,7 @@ pub mod account_repo;
 pub mod admin_repo;
 pub mod auth_repo;
 pub mod catalog_repo;
+pub mod docs_packages;
 pub mod docs_repo;
 pub mod drive_repo;
 pub mod sharing_repo;

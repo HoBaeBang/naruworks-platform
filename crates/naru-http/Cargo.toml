@@ -30,3 +30,5 @@ reqwest.workspace = true
 tokio-tungstenite = "0.29"
 tracing-subscriber.workspace = true
 url.workspace = true
+sha2.workspace = true
+zip = { version = "2.6.1", default-features = false }

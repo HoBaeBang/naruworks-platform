@@ -135,3 +135,35 @@
     padding-inline: 11px;
   }
 }
+
+.doc-tools {
+  flex-wrap: wrap;
+}
+.package-download {
+  margin-left: auto;
+  position: relative;
+}
+.package-download button {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  color: var(--nw-accent-text);
+  padding: 4px 6px;
+}
+.package-download button:disabled {
+  color: var(--nw-text-muted);
+  opacity: 0.65;
+}
+.package-download [role='alert'] {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  max-width: 54vw;
+  width: 245px;
+  padding: 12px;
+  margin: 0;
+  background: var(--nw-bg-surface);
+  box-shadow: var(--lift);
+  border-radius: 8px;
+  z-index: 1;
+}

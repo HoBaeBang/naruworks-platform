@@ -1,4 +1,4 @@
-use super::{Fixture, router};
+use super::{Fixture, LocalObjectStore, Uuid, router_with_store};
 use serde_json::json;
 use sqlx::PgPool;
 use std::{path::Path, process::Stdio, time::Duration};
@@ -26,7 +26,18 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     .await
     .unwrap();
 
-    let app = router(pool, &key);
+    let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let store = LocalObjectStore::new(&root);
+    let app = router_with_store(pool, &key, store.clone());
+    let worker_pool = pool.clone();
+    let worker = tokio::spawn(async move {
+        loop {
+            naru_adapters::persistence::docs_packages::tick(&worker_pool, &store)
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -56,6 +67,11 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         .expect("브라우저 검사 시간 초과")
         .unwrap();
     server.abort();
+    worker.abort();
+    let _ = worker.await;
+    if root.exists() {
+        std::fs::remove_dir_all(root).unwrap();
+    }
     assert!(status.success(), "나루닥스 브라우저 통합 검사 실패");
     let head: i64 = sqlx::query_scalar("SELECT head_seq FROM docs_documents WHERE id=$1")
         .bind(doc)

@@ -119,6 +119,13 @@ async fn event(ws: &mut Socket) -> Option<Value> {
 }
 
 fn router(pool: &PgPool, key: &str) -> Router {
+    router_with_store(
+        pool,
+        key,
+        LocalObjectStore::new(std::env::temp_dir().join(Uuid::new_v4().to_string())),
+    )
+}
+fn router_with_store(pool: &PgPool, key: &str, store: LocalObjectStore) -> Router {
     let clock = Arc::new(SystemClock);
     build_router(AppState {
         auth_service: Some(Arc::new(AuthService::new(
@@ -135,9 +142,7 @@ fn router(pool: &PgPool, key: &str) -> Router {
         ))),
         sharing_service: Some(Arc::new(SharingService::new(
             Arc::new(PgSharingRepository::new(pool.clone())),
-            Arc::new(LocalObjectStore::new(
-                std::env::temp_dir().join(Uuid::new_v4().to_string()),
-            )),
+            Arc::new(store.clone()),
             clock.clone(),
             key.to_owned(),
         ))),
@@ -150,9 +155,7 @@ fn router(pool: &PgPool, key: &str) -> Router {
         )))),
         drive_service: Some(Arc::new(DriveService::new(
             Arc::new(PgDriveRepository::new(pool.clone())),
-            Arc::new(LocalObjectStore::new(
-                std::env::temp_dir().join(Uuid::new_v4().to_string()),
-            )),
+            Arc::new(store),
             clock.clone(),
         ))),
         docs_repo: Some(Arc::new(PgDocsRepository::new(pool.clone(), clock))),
@@ -533,4 +536,11 @@ async fn docs_creation_storage_and_ownership() {
     assert_eq!(guest.request(&app,&path,None).await.0,404);
     assert_eq!(owner.request(&app,docs,Some(&json!({"folderId":folder,"title":"보류"}))).await.0,404);
  }).await
+}
+
+#[path = "docs/packages.rs"]
+mod packages;
+#[tokio::test]
+async fn docs_package_publication_and_recovery() {
+    isolated(packages::verify).await;
 }

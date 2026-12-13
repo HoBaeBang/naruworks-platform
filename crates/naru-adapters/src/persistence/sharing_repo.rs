@@ -923,6 +923,7 @@ impl SharingRepository for PgSharingRepository {
             LEFT JOIN member_file_shares mfs
                 ON mfs.file_id = di.id AND mfs.grantee_member_id = $2
             WHERE di.id = $1 AND di.kind = 'file'
+                AND NOT EXISTS (SELECT 1 FROM docs_documents d WHERE d.file_id=di.id)
             "#,
         )
         .bind(file_id)
@@ -1116,6 +1117,7 @@ impl SharingRepository for PgSharingRepository {
             JOIN file_revisions fr ON fr.id = df.current_revision_id
             JOIN members owner ON owner.id = di.owner_id
             WHERE pfl.link_key_digest = $1 AND di.kind = 'file'
+                AND NOT EXISTS (SELECT 1 FROM docs_documents d WHERE d.file_id=di.id)
             "#,
         )
         .bind(&link_key_digest[..])

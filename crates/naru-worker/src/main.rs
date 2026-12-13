@@ -1,8 +1,10 @@
 use std::time::Duration;
 use tracing_subscriber::EnvFilter;
 
-use naru_adapters::config::AppConfig;
 use naru_adapters::persistence::{check_db_ready, create_pg_pool};
+use naru_adapters::{
+    config::AppConfig, persistence::docs_packages, storage::local::LocalObjectStore,
+};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -19,10 +21,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(?config, "starting naru-worker");
 
     let pool = create_pg_pool(&config.database_url).await?;
+    let store = LocalObjectStore::new(config.storage_root.clone());
+    let mut packages = tokio::time::interval(Duration::from_secs(10));
+    packages.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut ticker = tokio::time::interval(Duration::from_secs(60));
 
     loop {
         tokio::select! {
+            _ = packages.tick() => {
+                if docs_packages::tick(&pool,&store).await.is_err(){
+                    tracing::warn!("나루닥스 복원 파일 작업을 다음 주기에 재시도합니다.");
+                }
+            }
             _ = ticker.tick() => {
                 let db_ok = check_db_ready(&pool).await;
                 tracing::info!(db_ready = db_ok, "naru-worker heartbeat");

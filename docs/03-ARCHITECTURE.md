@@ -97,7 +97,8 @@ naruworks-platform/
 3. **CSRF 보호(`X-CSRF-Token`)**: 서버 전용 CSRF 키 + 세션 쿠키 값의 HMAC-SHA-256으로 산출. `GET /api/v1/auth/session` 응답 헤더로 전달해 브라우저 메모리에만 보관하며, 모든 인증 변경 요청에서 상수 시간 비교 검증.
 4. **세션 수명**: `min(last_activity_at + 7일, login_started_at + 30일)` (UTC 경과 시간 기준). 자동 폴링·세션 갱신은 `last_activity_at`을 연장하지 않음.
 5. **정지 회원 5분 상한 차단 (`DEC-098·127·135`)**:
-   - 정지 저장 자체로 열린 세션을 즉시 강제 삭제하지 않되, **재로그인 · 세션 갱신(`POST /api/v1/auth/session/refresh`) · 나루닥스 진입·저장·실시간 재연결** 시 DB의 최신 `members.suspended`를 직렬화 조회해 즉시 차단(`403 MEMBER_SUSPENDED`).
+   - 정지 저장 자체로 열린 세션을 즉시 강제 삭제하지 않되, **재로그인 · 세션 갱신(`POST /api/v1/auth/session/refresh`) · 나루닥스 진입·저장·실시간 재연결** 시 DB의 최신 `members.suspended`를 직렬화 조회해 즉시 차단한다. API 응답은 `403 MEMBER_SUSPENDED`를 유지한다.
+   - 정지 회원의 Google 콜백에서 최상위 HTML 문서 이동(`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`, `Accept`에 허용된 `text/html`)만 `303 /login/blocked`로 보낸다. 주소에 `returnTo`나 인증 정보를 붙이지 않는다. 두 응답 모두 세션을 발급하지 않고 임시 쿠키를 지우며 `Cache-Control: no-store`와 `Referrer-Policy: no-referrer`를 설정한다. 보관 데이터 복구 시에만 `X-Naru-Data-Restored: true`를 반환한다.
    - 열린 세션과 편집 연결의 재판정 주기를 **5분 이내**로 설정해 정지 확정 후 최대 5분 안에 열린 세션의 차단 지점에 반영되도록 보장.
    - 열린 세션으로 나루닥스 직접 진입 차단 시 `S-10`으로 이동시키지 않고 진입 위치에서 차단 안내 반환.
 
@@ -115,6 +116,7 @@ naruworks-platform/
 ### 4.1 1 GiB 업로드 및 Cloudflare 예외 분할 업로드 (`DEC-086·090·106~108·122·128`)
 - **기본 경로 (단일 요청 스트리밍)**: `POST /api/v1/drive/uploads/file` (`multipart/form-data`). 서버는 실수신 바이트를 세며 `ObjectStore` 임시 파일에 스트리밍 기록(목표 메모리 증가 ≤ 64 MiB). `0 B`는 `422`, `> 1,073,741,824 B`는 즉시 중단 후 `413` 반환 및 임시 파일 삭제.
 - **분할 업로드 예외 (`DEC-122`)**: `CO-02` Cloudflare 플랜의 요청 본문 한도(예: Free/Pro 100 MB)로 1 GiB 단일 요청이 막히는 경우, 클라이언트가 내부적으로 청크(예: 50 MiB 이하)로 나누어 `POST /api/v1/drive/uploads/sessions` → `PUT /api/v1/drive/uploads/sessions/{uploadId}/parts/{partNumber}` → `POST .../complete`로 전송.
+  - **분할 확정과 취소**　완료 시 1부터 연속인 파트 번호, 신고 크기(입력된 경우), 각 파트의 실제 크기와 SHA-256을 대조한다. 누락·불일치는 `422`로 거절하고 세션을 취소한다. [저장소](../crates/naru-adapters/src/persistence/drive_repo.rs)는 파트 등록과 완료 시 같은 세션 행을 잠근다. 조립에 사용한 파트 목록과 기록을 다시 비교하고 파일·첫 리비전·썸네일 잡·완료 상태를 한 트랜잭션에서 저장한다. 이미 취소된 세션의 완료와 중복 완료는 `409`다. `DELETE /api/v1/drive/uploads/sessions/{uploadId}`는 취소 시 `204`, 완료가 앞선 경우 `409`(`UPLOAD_SESSION_CLOSED`)를 반환하고 화면은 완료를 표시한다.
   - **UI 계약 (`DEC-128`)**: 단일·분할 예외 모두 화면에는 **진행률(%) 없이 '업로드 중' 상태와 취소 버튼**만 표시하며, 실패 시 이어 올리기 없이 임시 청크를 정리하고 처음부터 재선택.
 - **폴더 통째 업로드**: 상대 경로 계층을 보존해 생성하며, `0 B`와 `1 GiB` 초과 파일만 제외해 응답의 `skipped` 목록에 사유와 함께 반환.
 - **이름 충돌 자동 넘버링**: 동일 부모 폴더 내 같은 이름이 있으면 DB 유니크 제약/트랜잭션으로 `(1)`, `(2)` 순의 첫 빈 번호 부여.
@@ -237,6 +239,12 @@ export PATH="$PWD/target/ff-tools/bin:$PATH"
 3. [편집 화면](../web/src/docs/content.ts)은 부모별 연속 번호를 다시 계산한다. 토글을 접어도 하위 블록은 동기화하며 접힘 상태는 화면을 닫으면 초기화한다. 문서 저장이나 다른 사용자의 화면에 영향을 주지 않는다.
 4. 복원 ZIP의 JSON과 CSV에 `checked`를 기록한다. Markdown은 번호, 체크 표시, 토글 제목과 들여쓰기, 메모 인용, 구분선을 출력한다. 이전 ZIP은 변경하지 않는다.
 
+**4.3 목차 블록**
+
+1. 빈 본문에서 목차를 선택하면 `POST /api/v1/docs/documents/{id}/blocks`에 `blockId`, `baseSeq`, `changeId`와 `operation={ "action": "convert", "kind": "toc" }`를 보낸다. [블록 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 편집 권한과 순번을 확인하고 하위 블록이 없는 빈 본문에만 변환을 허용한다. 같은 변경을 재전송하면 최초 승인 순번을 반환한다.
+2. [목차 마이그레이션](../crates/naru-adapters/migrations/20261213000018_docs_toc.sql)은 기존 `docs_blocks.kind`에 `toc`를 허용하고 본문과 서식을 비워 둔다. 목차에 직접 입력하거나 분할하거나 자식을 둘 수 없다. 블록 이동·복제와 실행 취소·다시 실행은 기존 구조 이력을 사용한다. 복원 ZIP의 JSON·CSV는 블록 종류와 ID를, Markdown은 해당 위치에 `[TOC]` 표식을 남긴다.
+3. [편집기](../web/src/docs/content.ts)는 전체 스냅샷과 부분 변경, 로컬 제목 입력을 반영한 문서 순서에서 `heading1`~`heading4`를 읽는다. [목차](../web/src/docs/toc.ts)는 제목 목록을 따로 저장하지 않는다. 항목을 누르면 현재 블록 ID로 대상을 찾고 부모 토글을 펼친 뒤 해당 제목에 초점을 둔다.
+
 **4.3 마크다운 입력**
 
 1. [입력 처리기](../web/src/docs/markdown.ts)는 편집 가능한 문단에서 선택 영역이 비어 있고 조합 중이 아닐 때 직접 입력한 공백 또는 닫는 기호를 확인한다. ProseMirror에 변환 결과를 먼저 표시하고 변환 시점의 원문을 보관한다. 붙여넣기·원격 갱신·재열기에는 규칙을 다시 적용하지 않는다.
@@ -309,6 +317,14 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 1. [북마크 편집 창](../web/src/docs/bookmarks.ts)은 웹 주소와 제목을 받는다. 제목을 비우면 호스트 이름을 넣는다. `POST /api/v1/docs/documents/{id}/blocks`에 `blockId`·`changeId`·`baseSeq`와 `operation={ "action": "setBookmark", "title": "검토 안내", "url": "https://example.org/review" }`를 보낸다. 외부 메타데이터 요청 없이 새 탭 링크에 `noopener noreferrer`를 적용한다.
 2. [블록 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 문서 편집 권한과 순번을 검사하고 자식이 없는 빈 본문 또는 기존 북마크에만 적용한다. [링크 검증](../crates/naru-core/src/application/docs_inline.rs)은 한 줄 제목 1~300자와 사용자 정보가 없는 HTTP·HTTPS 주소를 확인한다. 주소는 정규화 전후 2,048바이트까지 허용한다. 같은 변경의 재전송에는 최초 승인 순번을 돌려준다.
 3. [마이그레이션](../crates/naru-adapters/migrations/20261213000016_docs_bookmarks.sql)에서 `docs_blocks.kind`에 `bookmark`를 추가한다. 제목은 `body`, 주소는 제목 전체를 덮는 UTF-16 범위의 단일 `link` 서식에 저장한다. 기존 복제·실행 취소·다시 실행과 복원 ZIP에서 둘을 같이 보존한다. 일반 입력·서식·일괄 바꾸기와 자식 중첩은 차단한다. [내보내기](../crates/naru-adapters/src/persistence/docs_packages.rs)는 Markdown 링크와 CSV의 제목·주소 JSON을 생성한다.
+
+**4.3 동영상·오디오 첨부와 재생**
+
+1. `POST /api/v1/docs/documents/{id}/attachments`는 기존 한도(파일당 10 MiB, 문서당 32 MiB)를 적용한다. [첨부 저장소](../crates/naru-adapters/src/persistence/docs_attachments.rs)는 이미지·PDF를 제외하고 `file-format`으로 파일 내용을 판별한다. 영상은 MP4·M4V·MOV·WebM·Ogg Theora, 소리는 MP3·M4A·오디오 MP4·AAC·Ogg Vorbis/Opus/FLAC·WAV·FLAC을 구분한다. 인식하지 못한 파일과 기존 일반 첨부는 파일 카드로 유지한다.
+2. [마이그레이션](../crates/naru-adapters/migrations/20261213000017_docs_media.sql)은 `docs_blocks.media`에 재생 형식 `mime`과 대체 설명 `description`을 JSONB로 보관한다. 문서 조회 응답은 해당 블록에만 `media`를 포함한다. 원본의 업로드 MIME과 분리하며, 복제본끼리 같은 원본을 써도 설명은 독립적이다.
+3. [재생 버튼](../web/src/docs/media.ts)을 누르면 `GET /api/v1/docs/documents/{id}/attachments/{attachment}`에서 권한과 현재 참조, 크기와 SHA-256을 확인한 뒤 `application/octet-stream`과 `private, no-store`로 응답한다. 웹은 파일 전체를 받아 서버가 판별한 형식으로 Blob URL을 만들고 브라우저에서 재생·탐색한다. 브라우저에 따라 지원 코덱이 다르다. 스트리밍과 서버 변환은 사용하지 않는다.
+4. 정지·블록 삭제·문서 종료 시 요청을 취소하고 재생 주소를 해제한다. 401·403·404는 접근 불가로 처리한다. 다운로드 금지 열람자에게 제공할 변환본이 없어 기존 문서 접근 제한을 유지한다. 권한 회수 시 실시간 연결에서 권한을 다시 확인하고 플레이어를 제거한다.
+5. `POST /api/v1/docs/documents/{id}/blocks`의 `setMediaDescription`은 미디어 블록에서만 제어 문자 없는 설명을 1,000자까지 받는다. 복제·실행 취소·다시 실행과 복원 ZIP의 `document.json`에 설명과 재생 형식을 보존한다. Markdown 링크에는 설명이 있으면 설명을, 없으면 파일명을 쓴다. CSV에는 파일명과 미디어 정보를 JSON으로 담는다.
 
 **4.3 날짜와 페이지 멘션**
 
@@ -415,6 +431,9 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 
 1. **`naru-worker` 주기/비동기 작업**:
    - **만료 스위프 (매시간)**: 휴지통 30일 만료 삭제 + 탈퇴 30일 보관 만료 삭제(`Asia/Seoul` 자정 경계) + `deletion_events` 기록
+   - **일반 파일 버전 정리(매분)**　[저장소 처리기](../crates/naru-adapters/src/persistence/drive_revisions.rs)는 저장 시 현재 버전을 포함해 최신 10개를 남기고 생성 후 30일이 지난 이전 버전을 정리한다. 정확히 30일이면 조회·보관한다. 워커는 새 저장이 없어도 만료된 과거 버전을 한 번에 최대 64개 고른다. 파일 잠금으로 저장과 직렬화하며 잠긴 파일은 다음 주기에 다시 확인한다. 나루닥스 문서와 복원 ZIP은 전용 처리기가 관리한다.
+     - [일반 파일 정리 대기열](../crates/naru-adapters/migrations/20261214000001_drive_revision_cleanup.sql)에 과거 버전의 소유자·객체 UUID를 버전 행 삭제와 함께 커밋한다. 새 버전 저장 전에는 한 시간 뒤 회수하도록 등록하고 원본 또는 충돌 사본을 확정할 때 같은 트랜잭션에서 등록을 취소한다.
+     - 워커는 주기마다 최대 64건을 한 건씩 잠근다. 버전·첨부·썸네일 참조가 남아 있거나 삭제에 실패한 경우 1분 후 재시도한다. Unix에서는 저장소 아래 디렉터리를 링크를 따라가지 않고 연 뒤 파일을 지운다. 대상 파일만 이미 없는 경우에도 큐에서 제거한다. 상위 경로 장애와 비 Unix 환경에서는 큐를 유지한다.
    - **미확정 임시 파일 정리**: 실패·취소된 업로드 임시 파일 및 만료 청크 정리
    - **비동기 썸네일 & 화면용 변환**: 업로드 확정 시 잡 등록, 중복·삭제 원본 건너뜀
    - **문서 작업**　저장 버전 생성·무결성 확인, 반복 작업·알림, 참조가 끝난 첨부와 이전 변경 기록 정리

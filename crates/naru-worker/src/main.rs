@@ -1,7 +1,7 @@
 use std::time::Duration;
 use tracing_subscriber::EnvFilter;
 
-use naru_adapters::persistence::{check_db_ready, create_pg_pool, thumbnails};
+use naru_adapters::persistence::{check_db_ready, create_pg_pool, drive_revisions, thumbnails};
 use naru_adapters::{
     config::AppConfig, persistence::docs_packages, storage::local::LocalObjectStore,
 };
@@ -48,6 +48,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     packages.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut ticker = tokio::time::interval(Duration::from_secs(60));
 
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
     loop {
         tokio::select! {
             _ = packages.tick() => {
@@ -56,6 +58,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             _ = ticker.tick() => {
+                if drive_revisions::tick(&pool, &store).await.is_err() {
+                    tracing::warn!("일반 파일 버전 정리를 다음 주기에 재시도합니다.");
+                }
                 let db_ok = check_db_ready(&pool).await;
                 tracing::info!(db_ready = db_ok, "naru-worker heartbeat");
             }

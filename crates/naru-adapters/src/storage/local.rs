@@ -9,10 +9,23 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
-use naru_core::application::ports::{InputByteStream, ObjectStore, OutputByteStream};
+use naru_core::application::ports::{
+    InputByteStream, ObjectStore, OutputByteStream, UploadPartRecord,
+};
 use naru_core::domain::drive::StoredObjectMeta;
 use naru_core::domain::error::DomainError;
 use naru_core::domain::sharing::{RasterSource, ScreenPreview};
+
+// 조립 도중 읽기·쓰기 오류나 요청 취소가 발생해도 미확정 파일을 남기지 않는다.
+struct PendingAssembly(Option<PathBuf>);
+
+impl Drop for PendingAssembly {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
 
 /// 로컬 디스크 기반 스트리밍 ObjectStore 구현체 (임시 파일 기록 후 원자적 rename).
 #[derive(Debug, Clone)]
@@ -23,6 +36,34 @@ pub struct LocalObjectStore {
 impl LocalObjectStore {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
+    }
+
+    /// 일반 파일 정리는 저장소 루트 아래의 심볼릭 링크를 따라가지 않는다.
+    #[cfg(unix)]
+    pub(crate) async fn delete_revision_object(
+        &self,
+        owner: Uuid,
+        object: Uuid,
+    ) -> std::io::Result<()> {
+        use rustix::fs::{AtFlags, Mode, OFlags, open, openat, unlinkat};
+        let root = self.root.clone();
+        tokio::task::spawn_blocking(move || {
+            let flags = OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::RDONLY | OFlags::NOFOLLOW;
+            let root = open(root, flags, Mode::empty())?;
+            let objects = openat(root, "objects", flags, Mode::empty())?;
+            let dir = openat(objects, owner.to_string(), flags, Mode::empty())?;
+            // 마운트 장애와 구분하기 위해 상위 디렉터리를 모두 연 경우에만 멱등 성공으로 본다.
+            match unlinkat(dir, object.to_string(), AtFlags::empty()) {
+                Ok(()) | Err(rustix::io::Errno::NOENT) => Ok(()),
+                Err(err) => Err(err.into()),
+            }
+        })
+        .await?
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) async fn delete_revision_object(&self, _: Uuid, _: Uuid) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
     }
 
     fn resolve_safe_path(&self, key: &str) -> Result<PathBuf, DomainError> {
@@ -261,7 +302,7 @@ impl ObjectStore for LocalObjectStore {
     async fn assemble_parts(
         &self,
         upload_id: Uuid,
-        part_numbers: &[i32],
+        parts: &[UploadPartRecord],
         dest_key: &str,
         max_total_bytes: u64,
     ) -> Result<StoredObjectMeta, DomainError> {
@@ -278,6 +319,7 @@ impl ObjectStore for LocalObjectStore {
             .map_err(|e| DomainError::Internal(format!("임시 폴더 생성 실패: {e}")))?;
         let tmp_path = tmp_dir.join(format!("{}.assembled", Uuid::new_v4()));
 
+        let mut pending = PendingAssembly(Some(tmp_path.clone()));
         let mut out_file = fs::File::create(&tmp_path)
             .await
             .map_err(|e| DomainError::Internal(format!("조립 임시 파일 생성 실패: {e}")))?;
@@ -286,15 +328,16 @@ impl ObjectStore for LocalObjectStore {
         let mut total: u64 = 0;
         let mut buf = vec![0u8; 64 * 1024];
 
-        for &part_num in part_numbers {
+        for part in parts {
+            let part_num = part.number;
+            let mut part_hash = Sha256::new();
+            let start = total;
             let part_path = self
                 .upload_dir(upload_id)
                 .join(format!("part-{part_num:05}"));
             let mut part_file = match fs::File::open(&part_path).await {
                 Ok(f) => f,
                 Err(_) => {
-                    drop(out_file);
-                    let _ = fs::remove_file(&tmp_path).await;
                     return Err(DomainError::Unprocessable {
                         code: "MISSING_UPLOAD_PART",
                         message: "누락된 업로드 파트가 있어 완료할 수 없습니다.".to_string(),
@@ -312,25 +355,33 @@ impl ObjectStore for LocalObjectStore {
                 }
                 total = total.saturating_add(n as u64);
                 if total > max_total_bytes {
-                    drop(out_file);
-                    let _ = fs::remove_file(&tmp_path).await;
-                    let _ = self.cleanup_upload_parts(upload_id).await;
                     return Err(DomainError::PayloadTooLarge {
                         code: "FILE_TOO_LARGE",
                         message: "파일 크기가 최대 한도(1 GiB)를 초과했습니다.".to_string(),
                     });
                 }
+                part_hash.update(&buf[..n]);
                 hasher.update(&buf[..n]);
                 out_file
                     .write_all(&buf[..n])
                     .await
                     .map_err(|e| DomainError::Internal(format!("조립 파일 쓰기 실패: {e}")))?;
             }
+            if total - start != part.size_bytes as u64 {
+                return Err(DomainError::Unprocessable {
+                    code: "UPLOAD_SIZE_MISMATCH",
+                    message: "저장된 파트의 크기가 전송 기록과 다릅니다.".into(),
+                });
+            }
+            if hex::encode(part_hash.finalize()) != part.sha256 {
+                return Err(DomainError::Unprocessable {
+                    code: "UPLOAD_PART_MISMATCH",
+                    message: "저장된 파트의 내용이 전송 기록과 다릅니다.".into(),
+                });
+            }
         }
 
         if total == 0 {
-            drop(out_file);
-            let _ = fs::remove_file(&tmp_path).await;
             return Err(DomainError::Unprocessable {
                 code: "EMPTY_FILE",
                 message: "0바이트 파일은 올릴 수 없습니다.".to_string(),
@@ -343,12 +394,10 @@ impl ObjectStore for LocalObjectStore {
             .map_err(|e| DomainError::Internal(format!("조립 파일 flush 실패: {e}")))?;
         drop(out_file);
 
-        if let Err(e) = fs::rename(&tmp_path, &dest_path).await {
-            let _ = fs::remove_file(&tmp_path).await;
-            return Err(DomainError::Internal(format!("조립 객체 확정 실패: {e}")));
-        }
-
-        let _ = self.cleanup_upload_parts(upload_id).await;
+        fs::rename(&tmp_path, &dest_path)
+            .await
+            .map_err(|e| DomainError::Internal(format!("조립 객체 확정 실패: {e}")))?;
+        pending.0 = None;
 
         Ok(StoredObjectMeta {
             object_key: dest_key.to_string(),

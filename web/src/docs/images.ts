@@ -10,7 +10,10 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '') {
   return el;
 }
 
-const editLabel = () => label('이미지 설명 편집', 'Edit image description');
+const editLabel = (p: Paragraph) =>
+  p.media
+    ? label('미디어 설명 편집', 'Edit media description')
+    : label('이미지 설명 편집', 'Edit image description');
 
 export function imageView(
   p: Paragraph,
@@ -43,20 +46,29 @@ export function imageView(
   };
   image.src = '/api/v1' + path + '/attachments/' + encodeURIComponent(file.id) + '/preview';
   const caption = element('figcaption', p.image!.caption);
+  figure.append(image, error, caption, descriptionTools(p, download, editable, open));
+  return figure;
+}
+
+export function descriptionTools(
+  p: Paragraph,
+  download: HTMLButtonElement,
+  editable: boolean,
+  open: (p: Paragraph) => void,
+) {
   const tools = element('div');
   tools.className = 'image-tools';
-  tools.append(element('bdi', file.name));
+  if (p.image) tools.append(element('bdi', p.attachment!.name));
   if (editable) {
-    const edit = button(label('설명 편집', 'Edit description'), editLabel());
+    const edit = button(label('설명 편집', 'Edit description'), editLabel(p));
     edit.onclick = () => open(p);
     tools.append(edit);
   }
   tools.append(download);
-  figure.append(image, error, caption, tools);
-  return figure;
+  return tools;
 }
 
-export function bindImages(
+export function bindDescriptions(
   issue: (p: Paragraph, op: Operation) => boolean | undefined,
   locked: () => boolean,
   signal: AbortSignal,
@@ -68,14 +80,17 @@ export function bindImages(
   }
   signal.addEventListener('abort', close, { once: true });
   function open(p: Paragraph) {
-    if (active || locked() || !p.image || !p.view.editable || !p.row.isConnected) return;
+    if (active || locked() || (!p.image && !p.media) || !p.view.editable || !p.row.isConnected)
+      return;
     const original = p.image;
+    const media = p.media;
+    const fileId = p.attachment?.id;
     const dialog = element('dialog');
     dialog.className = 'table-editor image-editor';
-    dialog.setAttribute('aria-label', editLabel());
+    dialog.setAttribute('aria-label', editLabel(p));
     const heading = element('div');
     heading.className = 'table-heading';
-    heading.append(element('h2', editLabel()));
+    heading.append(element('h2', editLabel(p)));
     dialog.append(heading);
     function field(title: string, value: string, maxLength: number, hint: string) {
       const wrapper = element('label', title);
@@ -87,42 +102,61 @@ export function bindImages(
       dialog.append(wrapper);
       return input;
     }
-    const caption = field(
-      label('캡션', 'Caption'),
-      original.caption,
-      1000,
-      label('이미지 아래에 표시할 문구', 'Text below the image'),
-    );
-    const alt = field(
-      label('대체 텍스트', 'Alternative text'),
-      original.alt,
-      500,
-      label('이미지에서 중요한 내용을 설명해 주세요', 'Describe what matters in this image'),
-    );
-    const hint = element(
-      'p',
-      label(
-        '화면 읽기 프로그램이 대체 텍스트를 읽습니다. 장식용 이미지라면 비워 두세요.',
-        'Screen readers use the alternative text. Leave it blank for decorative images.',
-      ),
-    );
+    const caption = media
+      ? field(
+          label('대체 설명', 'Alternative description'),
+          media.description,
+          1000,
+          label('영상이나 소리의 주요 내용을 설명해 주세요', 'Describe the video or audio'),
+        )
+      : field(
+          label('캡션', 'Caption'),
+          original!.caption,
+          1000,
+          label('이미지 아래에 표시할 문구', 'Text below the image'),
+        );
+    const alt =
+      original &&
+      field(
+        label('대체 텍스트', 'Alternative text'),
+        original.alt,
+        500,
+        label('이미지에서 중요한 내용을 설명해 주세요', 'Describe what matters in this image'),
+      );
+    if (original)
+      dialog.append(
+        element(
+          'p',
+          label(
+            '화면 읽기 프로그램이 대체 텍스트를 읽습니다. 장식용 이미지라면 비워 두세요.',
+            'Screen readers use the alternative text. Leave it blank for decorative images.',
+          ),
+        ),
+      );
     const status = element('p');
     status.setAttribute('role', 'alert');
     const actions = element('div');
     actions.className = 'table-actions';
     const cancel = button(label('취소', 'Cancel'), label('취소', 'Cancel'));
-    const save = button(label('저장', 'Save'), label('이미지 설명 저장', 'Save image description'));
+    const save = button(
+      label('저장', 'Save'),
+      media
+        ? label('미디어 설명 저장', 'Save media description')
+        : label('이미지 설명 저장', 'Save image description'),
+    );
     actions.append(cancel, save);
-    dialog.append(hint, status, actions);
-    const dirty = () => alt.value !== original.alt || caption.value !== original.caption;
+    dialog.append(status, actions);
+    const dirty = () =>
+      alt?.value !== original?.alt || caption.value !== (media?.description ?? original?.caption);
     const wait = (busy: boolean) => {
-      save.disabled = cancel.disabled = alt.disabled = caption.disabled = busy;
+      save.disabled = cancel.disabled = caption.disabled = busy;
+      if (alt) alt.disabled = busy;
     };
     function reject() {
       wait(false);
       status.textContent = label(
-        '저장하지 못했습니다. 입력한 내용을 복사한 뒤 최신 이미지를 확인해 주세요.',
-        'Could not save. Copy your changes and check the latest image.',
+        '저장하지 못했습니다. 입력한 내용을 복사한 뒤 최신 블록을 확인해 주세요.',
+        'Could not save. Copy your changes and check the latest block.',
       );
     }
     dialog.oncancel = (e) => {
@@ -134,13 +168,17 @@ export function bindImages(
       if (!dirty()) return close();
       if (
         !p.row.isConnected ||
-        original.alt !== p.image?.alt ||
-        original.caption !== p.image?.caption ||
+        p.attachment?.id !== fileId ||
+        media?.description !== p.media?.description ||
+        original?.alt !== p.image?.alt ||
+        original?.caption !== p.image?.caption ||
         locked()
       )
         return reject();
-      if (!issue(p, { action: 'setImage', alt: alt.value, caption: caption.value }))
-        return reject();
+      const op: Operation = alt
+        ? { action: 'setImage', alt: alt.value, caption: caption.value }
+        : { action: 'setMediaDescription', description: caption.value };
+      if (!issue(p, op)) return reject();
       wait(true);
     };
     active = {

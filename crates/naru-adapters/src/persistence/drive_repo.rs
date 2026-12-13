@@ -5,7 +5,9 @@ use chrono::{DateTime, Utc};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-use naru_core::application::ports::{DriveRepository, NewFileRecord, UpdateFolderCommand};
+use naru_core::application::ports::{
+    DriveRepository, NewFileRecord, UpdateFolderCommand, UploadPartRecord,
+};
 use naru_core::domain::drive::{
     Breadcrumb, DriveItemKind, DriveItemPage, DriveItemSummary, FileDownloadDescriptor,
     TrashItemSummary, TrashPage, UploadSessionRecord, remaining_calendar_days,
@@ -13,6 +15,29 @@ use naru_core::domain::drive::{
 };
 use naru_core::domain::error::DomainError;
 use naru_core::domain::retention::is_retention_expired;
+
+async fn upload_parts<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    upload_id: Uuid,
+) -> Result<Vec<UploadPartRecord>, DomainError> {
+    sqlx::query("SELECT part_number, size_bytes, sha256 FROM upload_parts WHERE upload_id = $1 ORDER BY part_number")
+        .bind(upload_id)
+        .map(|r: sqlx::postgres::PgRow| UploadPartRecord {
+            number: r.get("part_number"),
+            size_bytes: r.get("size_bytes"),
+            sha256: r.get("sha256"),
+        })
+        .fetch_all(executor)
+        .await
+        .map_err(|e| DomainError::Internal(format!("업로드 파트 목록 조회 실패: {e}")))
+}
+
+fn closed_session() -> DomainError {
+    DomainError::Conflict {
+        code: "UPLOAD_SESSION_CLOSED",
+        message: "이미 종료된 업로드 세션입니다.".into(),
+    }
+}
 
 pub struct PgDriveRepository {
     pool: PgPool,
@@ -562,6 +587,30 @@ impl DriveRepository for PgDriveRepository {
             .await
             .map_err(|e| DomainError::Internal(format!("트랜잭션 시작 실패: {e}")))?;
 
+        // 동일 세션의 완료·취소 중 한 건만 전환한다. 파일 생성 실패 시 함께 롤백된다.
+        if let Some(upload) = record.upload {
+            let updated = sqlx::query(
+                "UPDATE upload_sessions SET status = 'completed', updated_at = $3
+                 WHERE id = $1 AND owner_id = $2 AND status = 'in_progress'",
+            )
+            .bind(upload.id)
+            .bind(record.owner_id)
+            .bind(now)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| DomainError::Internal(format!("업로드 세션 완료 실패: {e}")))?;
+            if updated.rows_affected() == 0 {
+                return Err(closed_session());
+            }
+            // 파트 등록과 같은 세션 행을 잠근 뒤 조립 중 교체·추가된 파트가 없는지 확인한다.
+            if upload_parts(&mut *tx, upload.id).await? != upload.parts {
+                return Err(DomainError::Unprocessable {
+                    code: "UPLOAD_PART_MISMATCH",
+                    message: "조립하는 동안 업로드 파트가 변경되었습니다.".into(),
+                });
+            }
+        }
+
         let existing =
             Self::fetch_active_sibling_names(&mut tx, record.owner_id, record.parent_id, None)
                 .await?;
@@ -1082,10 +1131,11 @@ impl DriveRepository for PgDriveRepository {
         sha256: &str,
         now: DateTime<Utc>,
     ) -> Result<(), DomainError> {
-        sqlx::query(
+        let written = sqlx::query(
             r#"
             INSERT INTO upload_parts (upload_id, part_number, size_bytes, sha256, created_at)
-            VALUES ($1, $2, $3, $4, $5)
+            SELECT id, $2, $3, $4, $5 FROM upload_sessions
+            WHERE id = $1 AND status = 'in_progress' FOR UPDATE
             ON CONFLICT (upload_id, part_number)
             DO UPDATE SET size_bytes = EXCLUDED.size_bytes, sha256 = EXCLUDED.sha256, created_at = EXCLUDED.created_at
             "#,
@@ -1098,41 +1148,17 @@ impl DriveRepository for PgDriveRepository {
         .execute(&self.pool)
         .await
         .map_err(|e| DomainError::Internal(format!("업로드 파트 저장 실패: {e}")))?;
+        if written.rows_affected() == 0 {
+            return Err(closed_session());
+        }
         Ok(())
     }
 
-    async fn list_upload_part_numbers(
+    async fn list_upload_parts(
         &self,
         upload_id: Uuid,
-    ) -> Result<Vec<(i32, i64)>, DomainError> {
-        let rows = sqlx::query(
-            "SELECT part_number, size_bytes FROM upload_parts WHERE upload_id = $1 ORDER BY part_number ASC",
-        )
-        .bind(upload_id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| DomainError::Internal(format!("업로드 파트 목록 조회 실패: {e}")))?;
-
-        Ok(rows
-            .into_iter()
-            .map(|r| (r.get("part_number"), r.get("size_bytes")))
-            .collect())
-    }
-
-    async fn mark_upload_session_completed(
-        &self,
-        upload_id: Uuid,
-        now: DateTime<Utc>,
-    ) -> Result<(), DomainError> {
-        sqlx::query(
-            "UPDATE upload_sessions SET status = 'completed', updated_at = $2 WHERE id = $1",
-        )
-        .bind(upload_id)
-        .bind(now)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| DomainError::Internal(format!("업로드 세션 완료 갱신 실패: {e}")))?;
-        Ok(())
+    ) -> Result<Vec<UploadPartRecord>, DomainError> {
+        upload_parts(&self.pool, upload_id).await
     }
 
     async fn abort_upload_session(
@@ -1142,7 +1168,8 @@ impl DriveRepository for PgDriveRepository {
         now: DateTime<Utc>,
     ) -> Result<(), DomainError> {
         let updated = sqlx::query(
-            "UPDATE upload_sessions SET status = 'aborted', updated_at = $3 WHERE id = $1 AND owner_id = $2",
+            "UPDATE upload_sessions SET status = 'aborted', updated_at = $3
+             WHERE id = $1 AND owner_id = $2 AND status <> 'completed'",
         )
         .bind(upload_id)
         .bind(owner_id)
@@ -1152,10 +1179,8 @@ impl DriveRepository for PgDriveRepository {
         .map_err(|e| DomainError::Internal(format!("업로드 세션 취소 실패: {e}")))?;
 
         if updated.rows_affected() == 0 {
-            return Err(DomainError::NotFound {
-                code: "UPLOAD_SESSION_NOT_FOUND",
-                message: "취소할 업로드 세션을 찾을 수 없습니다.".to_string(),
-            });
+            self.get_upload_session(owner_id, upload_id).await?;
+            return Err(closed_session());
         }
         Ok(())
     }

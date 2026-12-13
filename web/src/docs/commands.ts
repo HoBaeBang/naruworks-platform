@@ -2,6 +2,7 @@ import type { Paragraph } from './paragraph';
 import { blockSelection, button, label, type Batch } from './selection';
 export type Operation =
   | Batch
+  | { action: 'format'; start: number; end: number; kind: string; value?: string; remove: boolean }
   | { action: 'setChecked'; checked: boolean }
   | { action: 'convert'; kind: string }
   | { action: 'move'; position: number }

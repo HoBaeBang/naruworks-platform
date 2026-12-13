@@ -10,10 +10,16 @@ pub(super) struct State {
     kind: String,
     checked: bool,
     body: Option<String>,
+    marks: Option<Vec<InlineMark>>,
 }
 
 impl State {
-    pub(super) fn text(id: Uuid, row: &sqlx::postgres::PgRow, body: String) -> Self {
+    pub(super) fn text(
+        id: Uuid,
+        row: &sqlx::postgres::PgRow,
+        body: String,
+        marks: Vec<InlineMark>,
+    ) -> Self {
         Self {
             id,
             parent_id: row.get("parent_id"),
@@ -21,6 +27,7 @@ impl State {
             kind: row.get("kind"),
             checked: row.get("checked"),
             body: Some(body),
+            marks: Some(marks),
         }
     }
 }
@@ -33,7 +40,7 @@ pub(super) async fn capture(
     seq: i64,
 ) -> Result<Vec<State>, DomainError> {
     let rows=sqlx::query(
-        "SELECT id,parent_id,position,kind,checked,CASE WHEN id=ANY($2) OR last_seq=$3 THEN body END AS body
+        "SELECT id,parent_id,position,kind,checked,CASE WHEN id=ANY($2) OR last_seq=$3 THEN body END AS body,CASE WHEN id=ANY($2) OR last_seq=$3 THEN marks END AS marks
          FROM docs_blocks WHERE document_id=$1"
     ).bind(doc).bind(body_ids).bind(seq).fetch_all(&mut **tx).await.map_err(db_error)?;
     Ok(rows
@@ -45,6 +52,9 @@ pub(super) async fn capture(
             kind: row.get("kind"),
             checked: row.get("checked"),
             body: row.get("body"),
+            marks: row
+                .get::<Option<Json<Vec<InlineMark>>>, _>("marks")
+                .map(|j| j.0),
         })
         .collect())
 }
@@ -154,13 +164,14 @@ pub(super) async fn restore(
     .await
     .map_err(db_error)?;
     sqlx::query(
-        "INSERT INTO docs_blocks(document_id,id,parent_id,position,kind,checked,body,last_seq)
-         SELECT $1,r.id,r.parent_id,r.position,r.kind,COALESCE(r.checked,false),COALESCE(r.body,b.body),$3
-         FROM jsonb_to_recordset($2::jsonb) AS r(id uuid,parent_id uuid,position int,kind text,checked boolean,body text)
+        "INSERT INTO docs_blocks(document_id,id,parent_id,position,kind,checked,body,marks,last_seq)
+         SELECT $1,r.id,r.parent_id,r.position,r.kind,COALESCE(r.checked,false),COALESCE(r.body,b.body),
+                COALESCE(r.marks,CASE WHEN r.body IS NULL THEN b.marks END,'[]'::jsonb),$3
+         FROM jsonb_to_recordset($2::jsonb) AS r(id uuid,parent_id uuid,position int,kind text,checked boolean,body text,marks jsonb)
          LEFT JOIN docs_blocks b ON b.document_id=$1 AND b.id=r.id
          ON CONFLICT (document_id,id) DO UPDATE SET
             parent_id=excluded.parent_id,position=excluded.position,kind=excluded.kind,checked=excluded.checked,
-            body=excluded.body,last_seq=excluded.last_seq"
+            body=excluded.body,marks=excluded.marks,last_seq=excluded.last_seq"
     ).bind(access.document_id).bind(destination).bind(seq).execute(&mut **tx).await.map_err(db_error)?;
     Ok(())
 }

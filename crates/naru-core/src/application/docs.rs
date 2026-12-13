@@ -38,7 +38,10 @@ pub struct DocumentSnapshot {
     pub blocks: Vec<Paragraph>,
 }
 
+#[path = "docs_inline.rs"]
+pub mod inline;
 pub struct Paragraph {
+    pub marks: Vec<inline::InlineMark>,
     pub checked: bool,
     pub parent_id: Option<Uuid>,
     pub kind: String,
@@ -50,6 +53,10 @@ pub struct Paragraph {
 #[derive(serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
+    Format {
+        mark: inline::InlineMark,
+        remove: bool,
+    },
     SetChecked {
         checked: bool,
     },

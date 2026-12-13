@@ -20,7 +20,17 @@ use crate::extractors::{AuthenticatedSession, CsrfVerifiedSession};
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct Mark {
+    start: i32,
+    end: i32,
+    kind: String,
+    value: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Block {
+    marks: Vec<Mark>,
     checked: bool,
     parent_id: Option<Uuid>,
     kind: String,
@@ -144,6 +154,16 @@ pub async fn get_document(
             .map(|b| Block {
                 block_id: b.id,
                 kind: b.kind,
+                marks: b
+                    .marks
+                    .into_iter()
+                    .map(|m| Mark {
+                        start: m.start,
+                        end: m.end,
+                        kind: m.kind,
+                        value: m.value,
+                    })
+                    .collect(),
                 checked: b.checked,
                 parent_id: b.parent_id,
                 text: b.text,
@@ -365,6 +385,13 @@ pub async fn rename_document(
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockCommand {
+    Format {
+        start: i32,
+        end: i32,
+        kind: String,
+        value: Option<String>,
+        remove: bool,
+    },
     SetChecked {
         checked: bool,
     },
@@ -446,6 +473,21 @@ pub async fn edit_block(
         },
         BlockCommand::Undo { target_seq } => BlockOperation::Undo { target_seq },
         BlockCommand::Redo { target_seq } => BlockOperation::Redo { target_seq },
+        BlockCommand::Format {
+            start,
+            end,
+            kind,
+            value,
+            remove,
+        } => BlockOperation::Format {
+            mark: naru_core::application::docs::inline::InlineMark {
+                start,
+                end,
+                kind,
+                value,
+            },
+            remove,
+        },
         BlockCommand::SetChecked { checked } => BlockOperation::SetChecked { checked },
         BlockCommand::Indent => BlockOperation::Indent,
         BlockCommand::Outdent => BlockOperation::Outdent,

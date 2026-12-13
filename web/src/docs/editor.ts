@@ -7,7 +7,8 @@ import {
 } from './history';
 import { controls, type Operation } from './commands';
 import { ApiError, change, get, getSession } from '../api';
-import { difference, Paragraph } from './paragraph';
+import { bindFormatting } from './formatting';
+import { difference, Paragraph, type InlineMark } from './paragraph';
 
 export type Snapshot = {
   driveFileId: string;
@@ -22,6 +23,7 @@ export type Snapshot = {
     blockId: string;
     parentId: string | null;
     kind: string;
+    marks: InlineMark[];
     checked: boolean;
     text: string;
   }[];
@@ -81,6 +83,13 @@ export function mountEditor(
     issue,
     () => stopped || conflict || refresh || undoAfterSave || Boolean(task),
   );
+  const formatting = bindFormatting(
+    editor,
+    ordered,
+    issue,
+    () => stopped || conflict || refresh || undoAfterSave || Boolean(task) || !canEdit,
+    abort.signal,
+  );
   let lastControls: HistoryControls | undefined;
   function publishHistory() {
     if (stopped || !canEdit) return;
@@ -102,6 +111,7 @@ export function mountEditor(
     showHistory?.(controls);
   }
   function pauseHistory() {
+    formatting.close();
     tools.close();
     for (const p of [...ordered(), ...drafts()]) p.view.setProps({ editable: () => false });
   }
@@ -157,14 +167,22 @@ export function mountEditor(
     }
   }
   function paragraph(id: string, text: string, seq: number) {
-    const p = new Paragraph(editor, id, text, seq, canEdit, () => {
-      if (!stopped && !conflict) {
-        superseded = false;
-        report('저장 중');
-        publishHistory();
-        schedule();
-      }
-    });
+    const p = new Paragraph(
+      editor,
+      id,
+      text,
+      seq,
+      canEdit,
+      () => {
+        if (!stopped && !conflict) {
+          superseded = false;
+          report('저장 중');
+          publishHistory();
+          schedule();
+        }
+      },
+      formatting.refresh,
+    );
     if (canEdit) tools.attach(p);
     return p;
   }
@@ -286,7 +304,10 @@ export function mountEditor(
     paragraphs.clear();
     for (const [i, b] of snapshot.blocks.entries()) {
       const p = previous.get(b.blockId) ?? paragraph(b.blockId, b.text, snapshot.headSeq);
-      if (!p.dirty) p.replace(b.text, snapshot.headSeq);
+      if (!p.dirty) {
+        p.replace(b.text, snapshot.headSeq);
+        p.applyMarks(b.marks ?? []);
+      }
       p.row.dataset.kind = b.kind;
       p.checked = b.checked;
       p.row.dataset.checked = String(b.checked);
@@ -373,6 +394,7 @@ export function mountEditor(
 
   function hold() {
     conflict = true;
+    formatting.close();
     publishHistory();
     tools.close();
     for (const draft of drafts()) draft.view.setProps({ editable: () => false });
@@ -425,7 +447,9 @@ export function mountEditor(
               edit.operation.kind === 'divider' &&
               !!edit.source.text) ||
             (edit.deleting && [...edit.deleting].some(([p, text]) => p.text !== text)) ||
-            ((edit.operation.action === 'split' || edit.operation.action === 'delete') &&
+            ((edit.operation.action === 'split' ||
+              edit.operation.action === 'format' ||
+              edit.operation.action === 'delete') &&
               edit.source.text !== edit.sourceText)
           ) {
             hold();
@@ -494,6 +518,7 @@ export function mountEditor(
           } else if (!p.dirty) {
             p.replace(remote ?? p.base, snapshot.headSeq);
           }
+          if (!snapshot.fullSnapshot && incoming && !p.dirty) p.applyMarks(incoming.marks ?? []);
         }
         if (snapshot.fullSnapshot) rebuild(snapshot, edit);
         if (conflict) return;
@@ -546,6 +571,7 @@ export function mountEditor(
       }
     } finally {
       busy = false;
+      formatting.refresh();
       publishHistory();
       if (
         !stopped &&

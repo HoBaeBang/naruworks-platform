@@ -25,6 +25,8 @@ fn hash(bytes: &[u8]) -> String {
 struct Block {
     #[serde(default)]
     checked: bool,
+    #[serde(default)]
+    marks: Vec<naru_core::application::docs::inline::InlineMark>,
     parent_id: Option<Uuid>,
     kind: String,
     id: Uuid,
@@ -195,7 +197,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
         return Ok(None);
     }
     let blocks = sqlx::query(
-        "SELECT id,parent_id,kind,checked,position,last_seq,body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
+        "SELECT id,parent_id,kind,checked,marks,position,last_seq,body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
     )
     .bind(id)
     .fetch_all(&mut *tx)
@@ -203,7 +205,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     .map_err(failed)?
     .into_iter()
     .map(|r| Block {
-        checked:r.get("checked"),kind:r.get("kind"),id: r.get("id"),parent_id:r.get("parent_id"),
+        marks:r.get::<sqlx::types::Json<_>,_>("marks").0,checked:r.get("checked"),kind:r.get("kind"),id: r.get("id"),parent_id:r.get("parent_id"),
         position: r.get("position"),
         last_seq: r.get("last_seq"),
         text: r.get("body"),

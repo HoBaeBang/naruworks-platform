@@ -81,9 +81,9 @@ impl PgDocsRepository {
                     .unwrap_or_default();
         } else {
             let copy_text = match &change.operation {
-                BlockOperation::Split { .. } | BlockOperation::Delete => {
-                    std::slice::from_ref(&change.block_id)
-                }
+                BlockOperation::Format { .. }
+                | BlockOperation::Split { .. }
+                | BlockOperation::Delete => std::slice::from_ref(&change.block_id),
                 BlockOperation::Batch {
                     ids,
                     command: BatchAction::Delete,
@@ -131,7 +131,7 @@ async fn apply_command(
 ) -> Result<(String, Option<Uuid>), DomainError> {
     let mut created_block_id = None;
     let row = sqlx::query(
-            "SELECT position,body,kind,parent_id,
+            "SELECT position,body,kind,marks,parent_id,
                     EXISTS(SELECT 1 FROM docs_blocks WHERE document_id=$1 AND parent_id=$2) AS has_children
              FROM docs_blocks WHERE document_id=$1 AND id=$2",
         )
@@ -145,7 +145,21 @@ async fn apply_command(
     let body: String = row.get("body");
     let kind: String = row.get("kind");
 
+    let marks = row.get::<Json<Vec<InlineMark>>, _>("marks").0;
     match operation {
+        BlockOperation::Format { mark, remove } => {
+            let next = inline::format(&body, marks, mark, remove)?;
+            sqlx::query(
+                "UPDATE docs_blocks SET marks=$3,last_seq=$4 WHERE document_id=$1 AND id=$2",
+            )
+            .bind(id)
+            .bind(block_id)
+            .bind(Json(next))
+            .bind(seq)
+            .execute(&mut **tx)
+            .await
+            .map_err(db_error)?;
+        }
         BlockOperation::Add | BlockOperation::Split { .. } => {
             // 바로 다음 줄은 하위 블록이 있으면 첫 자식, 없으면 다음 형제다.
             let parent: Option<Uuid> = if kind == "toggle" || row.get::<bool, _>("has_children") {
@@ -153,7 +167,7 @@ async fn apply_command(
             } else {
                 row.get("parent_id")
             };
-            let (new_kind, text) = match operation {
+            let (new_kind, text, next_marks) = match operation {
                 BlockOperation::Split { offset } => {
                     if kind == "divider" {
                         return Err(invalid());
@@ -168,13 +182,14 @@ async fn apply_command(
                         end: offset,
                     }
                     .splice(body.clone(), "")?;
+                    let (first, second) = inline::split(marks, offset);
                     sqlx::query(
-                        "UPDATE docs_blocks SET body=$3,last_seq=$4 WHERE document_id=$1 AND id=$2",
+                        "UPDATE docs_blocks SET body=$3,last_seq=$4,marks=$5 WHERE document_id=$1 AND id=$2",
                     )
                     .bind(id)
                     .bind(block_id)
                     .bind(left)
-                    .bind(seq)
+                    .bind(seq).bind(Json(first))
                     .execute(&mut **tx)
                     .await
                     .map_err(db_error)?;
@@ -184,9 +199,10 @@ async fn apply_command(
                             _ => "paragraph",
                         },
                         right,
+                        second,
                     )
                 }
-                _ => ("paragraph", String::new()),
+                _ => ("paragraph", String::new(), Vec::new()),
             };
             let new_id = Uuid::new_v4();
             sqlx::query(
@@ -197,8 +213,8 @@ async fn apply_command(
             .execute(&mut **tx)
             .await
             .map_err(db_error)?;
-            sqlx::query("INSERT INTO docs_blocks(document_id,id,position,body,kind,last_seq,parent_id) VALUES($1,$2,$3,$4,$5,$6,$7)")
-                    .bind(id).bind(new_id).bind(position+1).bind(text).bind(new_kind).bind(seq).bind(parent)
+            sqlx::query("INSERT INTO docs_blocks(document_id,id,position,body,kind,last_seq,parent_id,marks) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
+                    .bind(id).bind(new_id).bind(position+1).bind(text).bind(new_kind).bind(seq).bind(parent).bind(Json(next_marks))
                     .execute(&mut **tx).await.map_err(db_error)?;
             created_block_id = Some(new_id);
         }

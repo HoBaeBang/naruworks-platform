@@ -1,3 +1,4 @@
+import { inline } from './inline.mjs';
 import { content } from './content.mjs';
 import { blocks } from './blocks.mjs';
 import { readFileSync } from 'node:fs';
@@ -209,6 +210,14 @@ try {
   await content(owner, (label) => {
     stage = label;
   });
+  stage = '서식 검증 문서 만들기';
+  await owner.goto(url + '/docs');
+  await title.fill('정식 출시 안내');
+  await click('문서 만들기');
+  await expect(owner.locator('output')).toHaveText('저장됨');
+  await inline(owner, (label) => {
+    stage = label;
+  });
   stage = '드라이브에서 기존 위치의 같은 문서 재열기';
   await link('내 드라이브').click();
   await link('naru-docs').click();
@@ -265,7 +274,9 @@ try {
     '실패한 단계',
     stage,
     error.name,
-    error.stack?.match(/(?:content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g),
+    error.stack?.match(
+      /(?:inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
+    ),
   );
   process.exitCode = 1;
 } finally {

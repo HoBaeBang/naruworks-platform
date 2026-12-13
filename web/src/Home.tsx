@@ -6,6 +6,8 @@ import { ChevronDown, LogOut, Menu, Shield, UserRound, Boxes } from 'lucide-reac
 import { ApiError, catalog, type Action, type Category, type Service, type Session } from './api';
 import { Brand, Feedback, LanguageSwitch, Modal } from './Common';
 
+import { Drive } from './drive/Drive';
+
 function Disclosure({
   label,
   trigger,
@@ -203,8 +205,8 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
   const visible = selected ? services.filter((s) => s.categoryId === selected.id) : services;
   const entries = visible.map((service) => <ServiceEntry key={service.id} service={service} />);
   const atHome = ['/', '/home'].includes(location.pathname);
-  const atDrive = location.pathname === '/drive' || location.pathname.startsWith('/drive/');
-  const pending = atDrive && services.some((s) => s.slug === 'drive');
+  const atDrive = location.pathname === '/drive' || location.pathname === '/drive/';
+  const showDrive = atDrive && services.some((s) => s.slug === 'drive');
   const denied = location.pathname.startsWith('/admin') && !session.isAdmin;
   useEffect(() => {
     if (denied) navigate('/', { replace: true });
@@ -239,13 +241,15 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
         </Disclosure>
         <Account session={session} change={change} busy={busy} />
       </header>
-      <main id="main">
+      <main id="main" className={showDrive ? 'drive-main' : undefined}>
         {query.isPending ? (
           <Feedback text={t('loading')} />
         ) : query.isError ? (
           <Feedback
             text={t(
-              query.error instanceof ApiError && query.error.status === 403 ? 'denied' : 'catalogError',
+              query.error instanceof ApiError && query.error.status === 403
+                ? 'denied'
+                : 'catalogError',
             )}
             retry={() => void query.refetch()}
           />
@@ -261,13 +265,24 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
                 <Link to="/">{t('all')}</Link>
               </div>
             )}
-            {entries.length ? <div className="tiles">{entries}</div> : <Feedback text={t('empty')} />}
+            {entries.length ? (
+              <div className="tiles">{entries}</div>
+            ) : (
+              <Feedback text={t('empty')} />
+            )}
           </section>
+        ) : showDrive ? (
+          <Drive
+            key={location.search}
+            sessionId={session.sessionId}
+            expire={expire}
+            services={services.map((service) => (
+              <ServiceEntry key={service.id} service={service} />
+            ))}
+          />
         ) : (
           <section className="feedback">
-            {pending && <img width="78" src="/brand/drive.svg" alt="" />}
-            <h1>{pending ? t('drive') : t('notFound')}</h1>
-            {pending && <p>{t('servicePending')}</p>}
+            <h1>{t('notFound')}</h1>
             <Link className="action" to="/">
               {t('back')}
             </Link>

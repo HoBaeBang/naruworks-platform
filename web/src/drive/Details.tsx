@@ -1,0 +1,185 @@
+import { useState, useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import {
+  ChevronLeft,
+  ChevronRight,
+  File,
+  FileArchive,
+  FileImage,
+  FileSpreadsheet,
+  FileText,
+  Folder,
+  MoveRight,
+  Pencil,
+  X,
+} from 'lucide-react';
+import { ApiError, get } from '../api';
+import { Feedback, Modal } from '../Common';
+import { type Item, type Scope, kind, size, useDriveError } from './model';
+import type { Task } from './FolderDialog';
+
+type View = {
+  renderMode: 'text_preview' | 'image_preview' | 'pdf_preview' | 'metadata_only';
+  previewText: string | null;
+  previewDataUrl: string | null;
+  truncated: boolean;
+  downloadAllowed: boolean;
+};
+export function Icon({ item, width = 21 }: { item: Item; width?: number }) {
+  const mime = item.mimeType ?? '';
+  const props = { size: width, strokeWidth: 1.6, 'aria-hidden': true } as const;
+  if (item.kind === 'folder')
+    return <Folder {...props} fill="currentColor" className="folder-icon" />;
+  if (mime.startsWith('image/')) return <FileImage {...props} className="image-icon" />;
+  if (/csv|spreadsheet|excel/.test(mime))
+    return <FileSpreadsheet {...props} className="sheet-icon" />;
+  if (mime.includes('pdf')) return <FileText {...props} className="pdf-icon" />;
+  if (mime.includes('zip')) return <FileArchive {...props} className="archive-icon" />;
+  if (mime.startsWith('text/')) return <FileText {...props} className="text-icon" />;
+  return <File {...props} />;
+}
+
+function Preview({ scope, item }: { scope: Scope; item: Item }) {
+  const { t } = useTranslation();
+  const [page, setPage] = useState(1);
+  const query = useQuery({
+    queryKey: ['drive', scope.sessionId, 'view', item.id, item.updatedAt, page],
+    queryFn: ({ signal }) =>
+      get<View>('/drive/files/' + encodeURIComponent(item.id) + '/view?page=' + page, signal),
+    retry: false,
+    gcTime: 0,
+  });
+  useDriveError(query.error, scope.expire);
+  const view = query.isError ? undefined : query.data;
+  const pdf = view?.renderMode === 'pdf_preview';
+  const src = view?.previewDataUrl;
+  const converted =
+    (pdf && src?.startsWith('data:image/png;base64,')) ||
+    (view?.renderMode === 'image_preview' && src?.startsWith('data:image/webp;base64,'));
+  const status = query.error instanceof ApiError ? query.error.status : 0;
+  return (
+    <>
+      {query.isPending ? (
+        <Feedback text={t('loading')} />
+      ) : query.isError ? (
+        <>
+          <Icon item={item} width={46} />
+          <Feedback
+            text={t(
+              status === 403
+                ? 'denied'
+                : status === 422 && page > 1
+                  ? 'files.noPage'
+                  : 'files.previewError',
+            )}
+            retry={() => void query.refetch()}
+          />
+        </>
+      ) : view?.renderMode === 'text_preview' ? (
+        <>
+          <pre>{view.previewText}</pre>
+          {view.truncated && <small>{t('files.truncated')}</small>}
+        </>
+      ) : converted && src ? (
+        <img alt={item.name} src={src} />
+      ) : (
+        <>
+          <Icon item={item} width={48} />
+          <small>{t('files.unsupported')}</small>
+        </>
+      )}
+      {(pdf || page > 1) && (
+        <div className="page-controls">
+          <button
+            aria-label={t('files.prev')}
+            disabled={page === 1}
+            onClick={() => setPage(page - 1)}
+          >
+            <ChevronLeft size={17} />
+          </button>
+          {t('files.page', { n: page })}
+          <button aria-label={t('files.next')} disabled={!pdf} onClick={() => setPage(page + 1)}>
+            <ChevronRight size={17} />
+          </button>
+        </div>
+      )}
+      {view && !view.downloadAllowed && <small>{t('files.restricted')}</small>}
+    </>
+  );
+}
+
+export function description(item: Item, language: string, t: (s: string) => string) {
+  return {
+    kind: item.kind === 'folder' ? t('files.folder') : kind(item) || t('files.file'),
+    size: size(item.sizeBytes, language),
+    modified: new Intl.DateTimeFormat(language === 'ko' ? 'ko-KR' : 'en-US', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(item.updatedAt)),
+    sharing: t(item.shared ? 'files.shared' : 'files.private'),
+  };
+}
+
+export function Details({
+  scope,
+  item,
+  close,
+  edit,
+}: {
+  scope: Scope;
+  item: Item;
+  close: () => void;
+  edit: (task: Task) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const [overlay, setOverlay] = useState(() => matchMedia('(max-width:1199px)').matches);
+  useEffect(() => {
+    const mq = matchMedia('(max-width:1199px)');
+    const update = () => setOverlay(mq.matches);
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+  const folder = item.kind === 'folder';
+  const content = (
+    <div className="drive-detail">
+      <div className="drive-preview">
+        {folder ? <Icon item={item} width={62} /> : <Preview scope={scope} item={item} />}
+      </div>
+      <h2>{item.name}</h2>
+      <dl>
+        {Object.entries(description(item, i18n.language, t)).map(([key, value]) => (
+          <div key={key}>
+            <dt>{t('files.' + key)}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {folder && (
+        <div className="drive-controls">
+          <button className="drive-btn" onClick={() => edit({ action: 'rename', item })}>
+            <Pencil size={15} />
+            {t('files.rename')}
+          </button>
+          <button className="drive-btn" onClick={() => edit({ action: 'move', item })}>
+            <MoveRight size={15} />
+            {t('files.move')}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+  return overlay ? (
+    <Modal title={t('files.details')} close={close}>
+      {content}
+    </Modal>
+  ) : (
+    <aside aria-label={t('files.details')} className="drive-aside">
+      <button className="detail-close" aria-label={t('close')} onClick={close}>
+        <X size={16} />
+      </button>
+      {content}
+    </aside>
+  );
+}

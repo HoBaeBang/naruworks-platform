@@ -115,6 +115,7 @@ naruworks-platform/
 ### 4.1 1 GiB 업로드 및 Cloudflare 예외 분할 업로드 (`DEC-086·090·106~108·122·128`)
 - **기본 경로 (단일 요청 스트리밍)**: `POST /api/v1/drive/uploads/file` (`multipart/form-data`). 서버는 실수신 바이트를 세며 `ObjectStore` 임시 파일에 스트리밍 기록(목표 메모리 증가 ≤ 64 MiB). `0 B`는 `422`, `> 1,073,741,824 B`는 즉시 중단 후 `413` 반환 및 임시 파일 삭제.
 - **분할 업로드 예외 (`DEC-122`)**: `CO-02` Cloudflare 플랜의 요청 본문 한도(예: Free/Pro 100 MB)로 1 GiB 단일 요청이 막히는 경우, 클라이언트가 내부적으로 청크(예: 50 MiB 이하)로 나누어 `POST /api/v1/drive/uploads/sessions` → `PUT /api/v1/drive/uploads/sessions/{uploadId}/parts/{partNumber}` → `POST .../complete`로 전송.
+  - **분할 확정과 취소**　완료 시 1부터 연속인 파트 번호, 신고 크기(입력된 경우), 각 파트의 실제 크기와 SHA-256을 대조한다. 누락·불일치는 `422`로 거절하고 세션을 취소한다. [저장소](../crates/naru-adapters/src/persistence/drive_repo.rs)는 파트 등록과 완료 시 같은 세션 행을 잠근다. 조립에 사용한 파트 목록과 기록을 다시 비교하고 파일·첫 리비전·썸네일 잡·완료 상태를 한 트랜잭션에서 저장한다. 이미 취소된 세션의 완료와 중복 완료는 `409`다. `DELETE /api/v1/drive/uploads/sessions/{uploadId}`는 취소 시 `204`, 완료가 앞선 경우 `409`(`UPLOAD_SESSION_CLOSED`)를 반환하고 화면은 완료를 표시한다.
   - **UI 계약 (`DEC-128`)**: 단일·분할 예외 모두 화면에는 **진행률(%) 없이 '업로드 중' 상태와 취소 버튼**만 표시하며, 실패 시 이어 올리기 없이 임시 청크를 정리하고 처음부터 재선택.
 - **폴더 통째 업로드**: 상대 경로 계층을 보존해 생성하며, `0 B`와 `1 GiB` 초과 파일만 제외해 응답의 `skipped` 목록에 사유와 함께 반환.
 - **이름 충돌 자동 넘버링**: 동일 부모 폴더 내 같은 이름이 있으면 DB 유니크 제약/트랜잭션으로 `(1)`, `(2)` 순의 첫 빈 번호 부여.

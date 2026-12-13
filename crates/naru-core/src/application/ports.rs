@@ -373,7 +373,7 @@ pub struct SaveRevisionCommand {
     pub requester_id: Uuid,
     pub file_id: Uuid,
     pub expected_revision_id: Uuid,
-    pub object_key: String,
+    pub object_id: Uuid,
     pub size_bytes: i64,
     pub sha256: String,
 }
@@ -440,6 +440,13 @@ pub trait SharingRepository: Send + Sync {
         file_id: Uuid,
         now: DateTime<Utc>,
     ) -> Result<Vec<FileRevisionSummary>, DomainError>;
+
+    /// 저장이 중단된 경우에도 미확정 객체를 회수할 수 있게 기록한다.
+    async fn stage_revision_object(
+        &self,
+        owner_id: Uuid,
+        object_id: Uuid,
+    ) -> Result<(), DomainError>;
 
     async fn save_revision_or_conflict_copy(
         &self,

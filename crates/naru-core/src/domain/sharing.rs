@@ -135,7 +135,6 @@ pub enum SaveRevisionOutcome {
         file: DriveItemSummary,
         revision_id: Uuid,
         revision_no: i32,
-        pruned_object_keys: Vec<String>,
     },
     ConflictCopyCreated {
         conflict_copy: DriveItemSummary,

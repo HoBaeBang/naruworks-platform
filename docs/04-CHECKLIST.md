@@ -73,7 +73,10 @@ S-10 콜백 전환과 썸네일 생성·조회는 서버 작업 후 연결한다
 - [x] Rust 5-크레이트 워크스페이스(`naru-core`, `naru-adapters`, `naru-http`, `naru-api`, `naru-worker`) 빌드·테스트 통과
 - [x] PostgreSQL 빈 DB `sqlx migrate run` 및 초기 시드(카테고리: 문서·저장소 / 서비스: Litpage·나루 드라이브) 검증
 - [x] [PR CI](../.github/workflows/pr-ci.yml)에서 Rust 포맷·Clippy·테스트(PostgreSQL 통합 테스트 포함)와 프런트엔드 타입 검사·빌드 통과
-- [ ] CI에 독립적인 `sqlx migrate run`, 프런트엔드 `lint`, API·워커·웹 Docker 빌드 검증 추가 후 통과
+- [ ] [PR CI](../.github/workflows/pr-ci.yml)의 독립 마이그레이션·웹 lint·세 이미지 빌드가 `develop`에서도 통과하는지 확인
+  - **DB**　백엔드 테스트와 분리한 빈 PostgreSQL 16 DB로 `DATABASE_URL`을 설정한 뒤 저장소 루트에서 `sqlx migrate run --source crates/naru-adapters/migrations`를 두 번 실행한다. 두 번째에는 새로 적용하는 항목이 없어야 한다.
+  - **웹**　`web/`에서 `npm ci && npm run lint && npm run typecheck && npm run build`를 실행한다. Chromium 설치 후 `npm test`로 화면 회귀를 확인한다.
+  - **이미지**　루트에서 `docker build --target naru-api -t naru-api:ci .`, `docker build --target naru-worker -t naru-worker:ci .`, `docker build -t naru-web:ci web`을 실행한다. [실행 계약](03-ARCHITECTURE.md#7-백그라운드-워커백업관측ci)에 따라 비루트 사용자, 저장 경로, 미리보기 도구와 Caddy 설정을 확인한다.
 
 ---
 
@@ -162,7 +165,7 @@ S-10 콜백 전환과 썸네일 생성·조회는 서버 작업 후 연결한다
 [저장 계약과 실험 결과](03-ARCHITECTURE.md#441-공동-편집-시험과-저장-계약)에 브라우저에서 확인한 동작과 미검증 범위를 구분했다. 다음 명령으로 결과를 재현한다.
 
 - **편집·병합**　`web/`에서 `npm ci`, `npx playwright install chromium --only-shell`, `npm run typecheck`, `npx playwright test tests/docs --repeat-each=10`을 차례로 실행한다. 세 시나리오를 각각 10회 확인한다. `npm test`에도 각 시나리오가 포함된다.
-- **두 브라우저와 실제 서버**　위 웹 의존성과 Chromium, 테스트용 PostgreSQL의 `DATABASE_URL`을 준비한다. 루트에서 `cargo test -p naru-http --test docs_sync browser_live -- --ignored --nocapture`를 실행한다. [통합 검사](../crates/naru-http/tests/docs/browser.rs)가 임시 스키마·회원·세션·문서를 만들고 Axum과 Vite를 띄운다. PR CI의 백엔드 작업에서도 별도로 실행한다.
+- **두 브라우저와 실제 서버**　위 웹 의존성과 Chromium, 테스트용 PostgreSQL의 `DATABASE_URL`을 준비한다. 루트에서 `cargo test -p naru-http --test docs_sync browser_live -- --ignored --nocapture --test-threads=1`을 실행한다. [통합 검사](../crates/naru-http/tests/docs/browser.rs)가 임시 스키마·회원·세션·문서를 만들고 Axum과 Vite를 띄운다. PR CI의 백엔드 작업에서도 별도로 실행한다.
 - **이관 자료**　Node.js 26 환경의 `services/litpage/`에서 `pnpm --filter '@nc/server...' install --frozen-lockfile --ignore-scripts`를 실행한다. 저장소 루트로 돌아와 `node --test web/tests/docs/litpage-export.mjs`로 [합성 문서 대조](03-ARCHITECTURE.md#442-litpage-내보내기-대조)를 확인한다. 이 검사는 별도 실행하며 임시 SQLite와 가상 첨부만 사용한다.
 - **문단 저장과 구독**　테스트용 PostgreSQL에 `DATABASE_URL`을 연결하고 저장소 루트에서 `cargo test -p naru-http --test docs_sync`를 실행한다. DB 연결 설정이 없으면 통합 검사를 건너뛴다.
 
@@ -191,7 +194,7 @@ S-10 콜백 전환과 썸네일 생성·조회는 서버 작업 후 연결한다
 - [x] `DOC-A1`　[블록 편집](assets/blocks/blocks.png)에서 Enter 분할, [명령 메뉴](assets/blocks/menu.png)와 슬래시로 추가·복제·변환, 손잡이 드래그와 키보드 이동, [모바일](assets/blocks/mobile.png)에서 삭제를 확인했다.
 - [x] `DOC-A1`　[브라우저 시험](../web/tests/docs/blocks.mjs)에서 [슬래시 검색](assets/slash/desktop.png)의 즉시 입력, 한·영 이름과 별칭, 방향키 순환·Enter·취소, 비활성 항목·결과 없음, 조합 중 Enter, 다른 탭의 본문 보존과 [모바일 너비](assets/slash/mobile.png)를 확인했다.
 - [x] `DOC-A2`　본문·제목 1~4·글머리 목록·인용을 지원한다. [API 통합 시험](../crates/naru-http/tests/docs/blocks.rs)에서 권한, 마지막 블록 삭제 거부, 이모지 분할 경계, 중복 요청, 순서와 복원 ZIP을 검증했다.
-- [x] [브라우저 시험](../web/tests/docs/blocks.mjs)에서 두 탭 동기화와 재열기를 확인했다. 응답을 지연하고 연속 Enter로 두 문단을 입력한 뒤 첫 응답이 유실돼도 중복 없이 저장되는지 검증했다. 실행 명령은 `cargo test -p naru-http --test docs_sync browser_live -- --ignored --nocapture`이다.
+- [x] [브라우저 시험](../web/tests/docs/blocks.mjs)에서 두 탭 동기화와 재열기를 확인했다. 응답을 지연하고 연속 Enter로 두 문단을 입력한 뒤 첫 응답이 유실돼도 중복 없이 저장되는지 검증했다. 실행 명령은 `cargo test -p naru-http --test docs_sync browser_live -- --ignored --nocapture --test-threads=1`이다.
 - [x] `DOC-A1`　[브라우저 시험](../web/tests/docs/selection.mjs)에서 [키보드 범위 선택](assets/selection/desktop.png), [모바일 비연속 선택](assets/selection/mobile.png), 이동·복제·삭제 취소와 확정, 재열기, 원격 순서 변경 시 선택 해제를 확인했다.
 - [x] [다중 선택 API 시험](../crates/naru-http/tests/docs/selection.rs)에서 읽기 권한의 변경 거부, 잘못된 대상·전체 삭제·이동 경계 차단, 오래된 요청의 충돌, 동시 복제 재전송과 삭제 후 순서 정합성을 확인했다.
 - [x] `DOC-A1`　[브라우저 시험](../web/tests/docs/nesting.mjs)에서 [Tab·Shift+Tab](assets/nesting/desktop.png)과 [모바일 메뉴](assets/nesting/mobile.png)의 들여쓰기·내어쓰기, 자식을 포함한 형제 이동, 두 탭 동기화, 재열기, 부모 복제·삭제 후 자식 보존을 확인했다.

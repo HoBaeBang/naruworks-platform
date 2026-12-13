@@ -9,6 +9,7 @@ export function isSource(kind?: string): kind is SourceKind {
 export type LocalEdit = { before: string; apply: () => void };
 export type InlineMark = { kind: string; start: number; end: number; value: string | null };
 export function linkAddress(raw: string) {
+  // eslint-disable-next-line no-control-regex -- URL 파싱 전에 ASCII 제어 문자를 거부한다.
   if (raw.length > 2048 || /[\x00-\x1f\x7f]/.test(raw)) return;
   try {
     const url = new URL(raw);

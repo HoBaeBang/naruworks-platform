@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { upload } from './drive-browser.mjs';
+import { trashAndRestore, upload } from './drive-browser.mjs';
 
 export async function memberSharing(owner, guest, recipient, step) {
   const name = '회의 기록.txt';
@@ -14,6 +14,20 @@ export async function memberSharing(owner, guest, recipient, step) {
   const { id } = await upload(owner, name, 'text/plain', Buffer.from(original));
   const path = new URL('/api/v1/drive/files/' + id, guest.url());
   const status = async (action) => (await guest.request.get(path.href + '/' + action)).status();
+
+  async function expectAccessBlocked() {
+    const [rejected] = await Promise.all([
+      guest.waitForResponse('**/drive/files/' + id + '/revisions'),
+      click(guest, '저장'),
+    ]);
+    expect(rejected.status()).toBe(404);
+    await expect(guest.getByText(/편집 권한을 확인/)).toBeVisible();
+    await expect(editor).toHaveCount(0);
+    for (const action of ['view', 'edit-content', 'download'])
+      expect(await status(action)).toBe(404);
+    await guest.reload();
+    await expect(guest.getByText('공유받은 파일이 없습니다.')).toBeVisible();
+  }
 
   step('회원 검색과 기본 보기 권한');
   await click(owner, name);
@@ -52,6 +66,14 @@ export async function memberSharing(owner, guest, recipient, step) {
   await owner.keyboard.press('Escape');
   await expect(owner.locator('aside pre')).toHaveText(updated);
 
+  step('회원 공유 파일을 휴지통에 옮긴 뒤 접근 차단과 복원 후 편집 재개');
+  await editor.fill('휴지통 이동 후 저장 시도');
+  await trashAndRestore(owner, name, expectAccessBlocked);
+  await guest.reload();
+  await click(guest, name);
+  await expect(editor).toHaveValue(updated);
+  expect(await status('download')).toBe(200);
+
   step('회수 후 열어 둔 편집기의 쓰기와 다시 읽기 차단');
   await editor.fill('회수 후 저장 시도');
   await click(owner, '회원 공유');
@@ -59,16 +81,7 @@ export async function memberSharing(owner, guest, recipient, step) {
   await click(dialog, '공유 취소');
   await click(dialog, '공유 취소');
   await expect(dialog.getByText('공유 중인 회원 0명')).toBeVisible();
-  const [rejected] = await Promise.all([
-    guest.waitForResponse('**/drive/files/' + id + '/revisions'),
-    click(guest, '저장'),
-  ]);
-  expect(rejected.status()).toBe(404);
-  await expect(guest.getByText(/편집 권한을 확인/)).toBeVisible();
-  await expect(editor).toHaveCount(0);
-  for (const action of ['view', 'edit-content', 'download']) expect(await status(action)).toBe(404);
-  await guest.reload();
-  await expect(guest.getByText('공유받은 파일이 없습니다.')).toBeVisible();
+  await expectAccessBlocked();
   await owner.keyboard.press('Escape');
   await expect(owner.locator('aside pre')).toHaveText(updated);
 }

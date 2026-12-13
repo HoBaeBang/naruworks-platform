@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { isolateClipboard, upload } from './drive-browser.mjs';
+import { isolateClipboard, trashAndRestore, upload } from './drive-browser.mjs';
 import { sample as samplePdf } from './docs/pdf.mjs';
 
 export async function publicLinks(owner, visitor, step) {
@@ -44,8 +44,9 @@ export async function publicLinks(owner, visitor, step) {
       (await visitor.request.get(local + '/api/v1/drive/files/' + id + '/edit-content')).status(),
     ).toBe(401);
     const endpoint = local + '/api/v1/public/links/' + new URL(address).hash.slice(1);
-    expect((await visitor.request.get(endpoint + '/download')).status()).toBe(403);
-    return { address, image };
+    const status = async (path) => (await visitor.request.get(endpoint + path)).status();
+    expect(await status('/download')).toBe(403);
+    return { address, image, status };
   }
 
   step('다운로드 금지 이미지 링크의 복사와 실제 WebP 축소본');
@@ -58,7 +59,8 @@ export async function publicLinks(owner, visitor, step) {
     ctx.fillRect(0, 0, 1600, 800);
     return canvas.toDataURL().split(',')[1];
   });
-  const picture = await publish('시안.png', 'image/png', Buffer.from(png, 'base64'));
+  const name = '시안.png';
+  const picture = await publish(name, 'image/png', Buffer.from(png, 'base64'));
   await expect
     .poll(() =>
       picture.image.evaluate(
@@ -89,12 +91,27 @@ export async function publicLinks(owner, visitor, step) {
   await expect(picture.image).toBeVisible();
   await expect(download).toHaveCount(0);
 
+  step('공개 파일을 휴지통에 옮긴 뒤 접근 차단과 복원 후 같은 주소 열람');
+  await owner.keyboard.press('Escape');
+  await trashAndRestore(owner, name, async () => {
+    for (const path of ['', '/view', '/download']) expect(await picture.status(path)).toBe(404);
+    await visitor.reload();
+    await expect(alert.getByText('이 링크를 열 수 없습니다.')).toBeVisible();
+    await expect(visitor.getByRole('article')).toHaveCount(0);
+  });
+  const blocked = await alert.textContent();
+  await visitor.reload();
+  expect(visitor.url() === picture.address).toBe(true);
+  await expect(picture.image).toBeVisible();
+  await expect(download).toHaveCount(0);
+  expect(await picture.status('/download')).toBe(403);
+
   step('링크 중단·재개·삭제와 열람 불가 안내 일치');
+  await click(owner, '공개 링크');
   await click(dialog, '링크 끄기');
   await expect(dialog.getByRole('button', { name: '링크 다시 켜기' })).toBeVisible();
   await visitor.reload();
-  await expect(alert.getByText('이 링크를 열 수 없습니다.')).toBeVisible();
-  const blocked = await alert.textContent();
+  await expect(alert).toHaveText(blocked);
   await expect(visitor.getByRole('article')).toHaveCount(0);
   await click(dialog, '링크 다시 켜기');
   await expect(dialog.getByLabel('공유 주소')).toBeVisible();

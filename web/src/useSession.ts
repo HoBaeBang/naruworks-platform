@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { ApiError, changeSession, getSession, type Action } from './api';
@@ -21,13 +21,18 @@ export function useSession() {
   useEffect(() => {
     if (query.isSuccess && !session?.dataRestored) sessionStorage.removeItem('naru.restoreSeen');
   }, [query.isSuccess, session?.dataRestored]);
-  function end(reason: 'expired' | 'blocked' | null) {
-    setNotice(reason);
-    void client.cancelQueries({ queryKey: sessionKey });
-    client.removeQueries({ queryKey: ['catalog'] });
-    client.setQueryData(sessionKey, null);
-    if (!reason) navigate('/login', { replace: true });
-  }
+  const end = useCallback(
+    (reason: 'expired' | 'blocked' | null) => {
+      setNotice(reason);
+      void client.cancelQueries({ queryKey: sessionKey });
+      client.removeQueries({ queryKey: ['catalog'] });
+      client.removeQueries({ queryKey: ['drive'] });
+      client.setQueryData(sessionKey, null);
+      if (!reason) navigate('/login', { replace: true });
+    },
+    [client, navigate],
+  );
+  const expire = useCallback(() => end('expired'), [end]);
   const { mutate, isPending } = useMutation({
     mutationFn: async (action: Action) => {
       if (!id) throw new ApiError(401, 'AUTH_REQUIRED');
@@ -76,6 +81,6 @@ export function useSession() {
     dismiss: () => setNotice(null),
     change: mutate,
     isPending,
-    expire: () => end('expired'),
+    expire,
   };
 }

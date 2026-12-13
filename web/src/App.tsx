@@ -28,7 +28,9 @@ function Login({ expired }: { expired: boolean }) {
   const { t } = useTranslation();
   const { pathname, search } = useLocation();
   const path =
-    pathname === '/login' ? (new URLSearchParams(search).get('returnTo') ?? '/') : pathname + search;
+    pathname === '/login'
+      ? (new URLSearchParams(search).get('returnTo') ?? '/')
+      : pathname + search;
   return (
     <main id="main">
       <section className="login">
@@ -49,7 +51,8 @@ export function App() {
   const { i18n, t } = useTranslation();
   const { pathname, search } = useLocation();
   const { query, session, notice, dismiss, change, isPending, expire } = useSession();
-  const doc = pathname === '/legal/terms' ? 'terms' : pathname === '/legal/privacy' ? 'privacy' : null;
+  const doc =
+    pathname === '/legal/terms' ? 'terms' : pathname === '/legal/privacy' ? 'privacy' : null;
   const param = doc && new URLSearchParams(search).get('lang');
   const [guestLang, setGuestLang] = useState<Language>(() =>
     param === 'ko' || param === 'en'
@@ -171,7 +174,7 @@ export function App() {
     );
   }
   return (
-    <div className={doc ? 'shell plain' : 'shell'}>
+    <div className={doc || (session && pathname.startsWith('/drive')) ? 'shell plain' : 'shell'}>
       <a className="skip" href="#main">
         {t('skip')}
       </a>

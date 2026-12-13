@@ -35,7 +35,7 @@ async function request(path: string, init: RequestInit = {}) {
   return response;
 }
 
-async function get<T>(path: string, signal: AbortSignal): Promise<T> {
+export async function get<T>(path: string, signal: AbortSignal): Promise<T> {
   return (await request(path, { signal })).json();
 }
 
@@ -81,12 +81,21 @@ export async function getSession(signal: AbortSignal) {
 }
 
 export type Action = 'refresh' | 'logout' | { language: Language } | { theme: Theme };
-export async function changeSession(sessionId: string, action: Action) {
+async function withSession<T>(
+  sessionId: string,
+  send: (headers: Record<string, string>) => Promise<T>,
+) {
   async function run() {
     const { session, csrf } = await read();
     if (session.sessionId !== sessionId) throw new ApiError(409, 'SESSION_CHANGED');
     if (!csrf) throw new ApiError(403, 'CSRF_REJECTED');
-    const headers = { 'X-CSRF-Token': csrf };
+    return send({ 'X-CSRF-Token': csrf });
+  }
+  return navigator.locks ? navigator.locks.request('naru-session', run) : run();
+}
+
+export function changeSession(sessionId: string, action: Action) {
+  return withSession(sessionId, async (headers) => {
     if (typeof action === 'object') {
       await request('/account/profile', {
         method: 'PATCH',
@@ -99,6 +108,19 @@ export async function changeSession(sessionId: string, action: Action) {
         headers,
       });
     }
-  }
-  return navigator.locks ? navigator.locks.request('naru-session', run) : run();
+  });
+}
+
+export function saveFolder(
+  sessionId: string,
+  id: string | undefined,
+  change: { name?: string; parentId?: string | null },
+) {
+  return withSession(sessionId, async (headers) => {
+    await request('/drive/folders' + (id ? '/' + encodeURIComponent(id) : ''), {
+      method: id ? 'PATCH' : 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(change),
+    });
+  });
 }

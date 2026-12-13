@@ -1052,6 +1052,107 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
     .await;
     assert!(!page2["items"].as_array().unwrap().is_empty());
 
+    // 내장 서비스는 새 경로에서만 변경하고 드라이브는 항상 제외한다.
+    let managed = read_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/services")
+                    .header(header::COOKIE, format!("naru_session={sess_admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    let services = managed["items"].as_array().unwrap();
+    assert!(!services.iter().any(|s| s["slug"] == "drive"));
+    let docs = services.iter().find(|s| s["slug"] == "naru-docs").unwrap();
+    let docs_id = docs["id"].as_str().unwrap();
+    let initial = docs["visible"].as_bool().unwrap();
+    let drive: Uuid = sqlx::query_scalar("SELECT id FROM services WHERE slug='drive'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for (path, token, csrf, visible, status) in [
+        (
+            format!("open-sources/{docs_id}"),
+            &sess_admin,
+            &csrf_admin,
+            true,
+            404,
+        ),
+        (
+            format!("services/{drive}"),
+            &sess_admin,
+            &csrf_admin,
+            false,
+            404,
+        ),
+        (
+            format!("services/{docs_id}"),
+            &sess_guest,
+            &csrf_guest,
+            true,
+            403,
+        ),
+        (
+            format!("services/{docs_id}"),
+            &sess_admin,
+            &csrf_guest,
+            true,
+            403,
+        ),
+        (
+            format!("services/{docs_id}"),
+            &sess_admin,
+            &csrf_admin,
+            !initial,
+            200,
+        ),
+        (
+            format!("services/{docs_id}"),
+            &sess_admin,
+            &csrf_admin,
+            initial,
+            200,
+        ),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/admin/{path}/visibility"))
+                    .header(header::COOKIE, format!("naru_session={token}"))
+                    .header("x-csrf-token", csrf)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({"visible":visible}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), status);
+        if status == 200 {
+            let catalog = read_json(
+                app.clone()
+                    .oneshot(
+                        Request::builder()
+                            .uri("/api/v1/catalog/services")
+                            .header(header::COOKIE, format!("naru_session={sess_admin}"))
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            let items = catalog["items"].as_array().unwrap();
+            assert_eq!(items.iter().any(|s| s["slug"] == "naru-docs"), visible);
+            assert_eq!(items.iter().any(|s| s["slug"] == "litpage"), !visible);
+        }
+    }
     // 8. 회원 정지·해제 + 열린 세션 refresh 즉시 차단 + 감사 기록 (FR-ADM-002)
     let self_suspend = app
         .clone()
@@ -1132,6 +1233,13 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
             .unwrap(),
     )
     .await;
+    assert!(
+        !oss_list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["slug"] == "naru-docs")
+    );
     let litpage_id = oss_list["items"]
         .as_array()
         .unwrap()
@@ -1209,7 +1317,7 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
         .unwrap();
     assert_eq!(show_litpage.status(), StatusCode::OK);
 
-    // 감사 로그 4건(member_suspend, member_unsuspend, oss_hide, oss_show) 확인
+    // 감사 로그(member_suspend, member_unsuspend, oss_hide, oss_show) 확인
     let audit_logs = read_json(
         app.clone()
             .oneshot(
@@ -1234,6 +1342,8 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
     assert!(actions.contains(&"member_unsuspend"));
     assert!(actions.contains(&"oss_hide"));
     assert!(actions.contains(&"oss_show"));
+    assert!(actions.contains(&"service_show"));
+    assert!(actions.contains(&"service_hide"));
 
     // 10. 카테고리 CRUD · 배정 서비스 있는 카테고리 삭제 차단(409) · 서비스 배정 변경 (FR-ADM-004)
     let unique_cat_name = format!("협업테스트-{}", &Uuid::new_v4().to_string()[..8]);

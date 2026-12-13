@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::domain::admin::{
     AdminAuditLogRecord, AdminCategorySummary, AdminMemberPage, AdminMemberSummary,
-    AdminOpenSourceSummary, AdminServiceAssignment,
+    AdminOpenSourceSummary, AdminServiceAssignment, VisibilityScope,
 };
 use crate::domain::auth::{
     ActiveSessionContext, GoogleOidcIdentity, Language, Member, MemberSettings, SessionRecord,
@@ -496,10 +496,14 @@ pub trait AdminRepository: Send + Sync {
         now: DateTime<Utc>,
     ) -> Result<AdminMemberSummary, DomainError>;
 
-    async fn list_open_sources(&self) -> Result<Vec<AdminOpenSourceSummary>, DomainError>;
-
-    async fn set_open_source_visibility(
+    async fn list_visibility_services(
         &self,
+        scope: VisibilityScope,
+    ) -> Result<Vec<AdminOpenSourceSummary>, DomainError>;
+
+    async fn set_service_visibility(
+        &self,
+        scope: VisibilityScope,
         actor_id: Uuid,
         service_id: Uuid,
         visible: bool,

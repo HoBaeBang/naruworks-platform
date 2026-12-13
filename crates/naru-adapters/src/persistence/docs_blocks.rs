@@ -382,6 +382,7 @@ async fn apply_command(
                 BlockOperation::Attach {
                     id: file_id,
                     image,
+                    pdf,
                     name,
                     mime,
                     size,
@@ -392,6 +393,7 @@ async fn apply_command(
                         id,
                         Attachment {
                             id: file_id,
+                            pdf,
                             name,
                             mime,
                             size,

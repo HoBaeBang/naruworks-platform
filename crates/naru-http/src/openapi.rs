@@ -27,7 +27,7 @@ use crate::routes::catalog::{
 use crate::routes::docs::{
     __path_apply_change, __path_create_document, __path_download_attachment, __path_edit_block,
     __path_get_document, __path_live_document, __path_mention_targets, __path_preview_image,
-    __path_rename_document, __path_set_storage_folder, __path_storage_folder,
+    __path_preview_pdf, __path_rename_document, __path_set_storage_folder, __path_storage_folder,
     __path_upload_attachment, Approval, AttachmentInfo, BatchCommand, Block, BlockCommand, Change,
     CreatedDocument, DocumentTitle, EditBlock, EditRange, EditedBlock, FolderChoice, FormatRange,
     HistoryTarget, ImageInfo, Mark, MentionItem, NewDocument, RenameDocument, SelectFolder,
@@ -79,7 +79,7 @@ use crate::routes::trash::{
         list_categories,
         list_services,
         get_legal_document,
-        storage_folder, set_storage_folder, create_document, rename_document, get_document, mention_targets, upload_attachment, download_attachment, preview_image, edit_block, apply_change, live_document,
+        storage_folder, set_storage_folder, create_document, rename_document, get_document, mention_targets, upload_attachment, download_attachment, preview_image, preview_pdf, edit_block, apply_change, live_document,
         list_drive_items,
         create_folder,
         update_folder,

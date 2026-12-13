@@ -126,7 +126,7 @@ naruworks-platform/
 - **회원·비회원 미리보기** — `GET /api/v1/drive/files/{fileId}/view`와 `GET /api/v1/public/links/{linkKey}/view`는 권한 확인 후 같은 변환 과정을 거친다. 요청 로그에는 HTTP 메서드와 라우트 패턴만 남기며 실제 경로와 쿼리는 남기지 않는다.
   - 텍스트는 처음 256 KiB까지만 읽는다. 화면에서는 `previewText`를 일반 텍스트로 표시하고, `truncated`가 참이면 일부만 표시했음을 알린다.
   - JPEG·PNG·GIF·WebP·BMP는 WebP로, PDF는 `?page=1`부터 한 쪽씩 PNG로 변환한다. 응답의 `previewDataUrl`에 긴 변이 최대 1,280 px인 변환본을 담는다. PDF의 `page` 기본값은 1이다. 잘못된 쪽 번호는 `400`, 없는 쪽이나 변환할 수 없는 파일은 `422`로 처리하고 원본을 대신 반환하지 않는다.
-  - API 실행 환경과 통합 테스트 환경에 Poppler의 `pdftoppm`이 필요하다. macOS는 `brew install poppler`, Debian·Ubuntu는 `apt-get install poppler-utils`로 설치한다. 프로세스당 최대 두 건을 동시에 변환하고 PDF 한 쪽의 변환 시간은 10초로 제한한다.
+  - API 실행 환경과 통합 테스트 환경에 Poppler의 `pdftoppm`과 나루닥스 쪽 수 확인용 `pdfinfo`가 필요하다. macOS는 `brew install poppler`, Debian·Ubuntu는 `apt-get install poppler-utils`로 설치한다. 프로세스당 최대 두 건을 동시에 변환하고 PDF 한 쪽의 변환 시간은 10초로 제한한다.
 
 ### 4.3 날짜 경계 & 보존 규칙 (`DEC-096·126·129`)
 - **달력 30일 경계**: 휴지통과 탈퇴 보관 모두 **`Asia/Seoul` 자정 경계, 시작일을 1일째로 산입**해 30일째가 끝나는 자정(`(start_date_kst + 30 days) 00:00:00+09:00`)에 만료 판정.
@@ -278,6 +278,13 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 2. [이미지 블록](../web/src/docs/images.ts)은 `GET /api/v1/docs/documents/{id}/attachments/{attachment}/preview`를 요청한다. 서버는 원본과 같은 세션·문서 권한, 현재 이미지 블록 참조, 원본 크기와 SHA-256을 확인한다. [드라이브와 공유하는 변환기](../crates/naru-adapters/src/storage/preview.rs)는 긴 변을 최대 1,280px로 줄이고 정적 WebP를 반환한다. 응답은 `private, no-store`와 `nosniff`를 사용한다. 접근이 불가능하면 404, 디코딩 실패 시 422를 반환한다. 미리보기 실패 시 원본을 자동으로 요청하지 않는다.
 3. 편집자는 `POST /api/v1/docs/documents/{id}/blocks`에 `blockId`·`changeId`·`baseSeq`와 `operation={ "action": "setImage", "alt": "종이배", "caption": "첫 시안" }`을 보낸다. [블록 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 대체 텍스트 500자, 캡션 1,000자까지 허용하고 제어 문자는 거부한다. 기존 승인 순번·재전송·실행 취소 규칙을 적용한다. 설명만 바꿔도 다른 탭에 반영하며 원본을 다시 전송하지 않는다.
 4. 블록을 복제하면 설명은 독립적으로 편집하며 첨부 ID는 공유한다. ZIP은 `document.json`의 블록별 설명과 고유 원본을 보존한다. `document.md`에는 대체 텍스트를 담은 이미지 링크와 캡션, `blocks.csv`에는 설명 JSON을 기록한다.
+
+**4.3 PDF 첨부 미리보기**
+
+1. [첨부 저장소](../crates/naru-adapters/src/persistence/docs_attachments.rs)는 업로드 바이트가 `%PDF-`로 시작하면 [`docs_attachments.pdf`](../crates/naru-adapters/migrations/20261213000015_docs_pdf.sql)를 참으로 기록한다. 확장자나 요청 MIME만으로 판별하지 않는다. 기존 행은 기본값 `false`를 유지한다. 문서 응답의 `attachment`와 복원 ZIP의 `document.json`에는 해당 첨부에만 `pdf: true`를 포함한다. 복제한 블록은 같은 첨부를 참조하고 ZIP은 원본을 한 번만 담는다.
+2. [본문 미리보기](../web/src/docs/pdf.ts)가 `GET /api/v1/docs/documents/{id}/attachments/{attachment}/preview/pdf?page=1`을 요청한다. 쪽 번호의 기본값은 1이다. [저장소](../crates/naru-adapters/src/persistence/docs_repo.rs)는 기존 문서 접근 규칙에 따라 세션·권한과 현재 블록의 PDF 참조를 확인한다. 원본 크기와 SHA-256을 대조하고 변환이 끝나면 권한과 참조를 다시 확인한다. 다운로드 금지 열람자에게는 문서와 첨부를 제공하지 않는다.
+3. [변환기](../crates/naru-adapters/src/storage/preview.rs)는 드라이브와 동시 실행 한도 두 건을 공유한다. 검증한 바이트를 Poppler 표준 입력으로 보내 `pdfinfo`로 쪽 수를 읽고 `pdftoppm`으로 요청한 한 쪽을 변환한다. 두 작업을 합쳐 10초로 제한한다. 응답은 긴 변 최대 1,280px의 `image/png`와 `X-Page-Count`, `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`를 사용한다.
+4. 쪽 번호 형식 오류나 1 미만은 400, 조회할 수 없는 문서·첨부는 404, 없는 쪽이나 변환 실패는 422로 응답한다. 미리보기에 원본을 반환하지 않는다. 쪽 이동은 문서 순번이나 편집 이력을 바꾸지 않는다.
 
 **4.3 날짜와 페이지 멘션**
 

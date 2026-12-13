@@ -320,10 +320,10 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
         text: r.get("body"),
     })
     .collect();
-    let (attachments,keys)=sqlx::query("SELECT id,name,mime,sha256,size_bytes,object_key FROM docs_attachments WHERE document_id=$1
+    let (attachments,keys)=sqlx::query("SELECT id,name,mime,sha256,size_bytes,object_key,pdf FROM docs_attachments WHERE document_id=$1
       AND id IN (SELECT attachment_id FROM docs_blocks WHERE document_id=$1) ORDER BY id")
         .bind(id).fetch_all(&mut *tx).await.map_err(failed)?.into_iter()
-        .map(|r|(naru_core::application::docs::Attachment{id:r.get("id"),name:r.get("name"),mime:r.get("mime"),sha256:r.get("sha256"),size:r.get("size_bytes")},r.get("object_key"))).unzip();
+        .map(|r|(naru_core::application::docs::Attachment{pdf:r.get("pdf"),id:r.get("id"),name:r.get("name"),mime:r.get("mime"),sha256:r.get("sha256"),size:r.get("size_bytes")},r.get("object_key"))).unzip();
     tx.commit().await.map_err(failed)?;
     Ok(Some(Candidate {
         keys,

@@ -119,6 +119,7 @@ export class Paragraph {
   checked = false;
   language?: string;
   image?: import('./images').ImageDescription;
+  preview?: AbortController;
   attachment?: import('./attachments').Attachment;
   cells?: string[][];
   get leaf() {
@@ -141,7 +142,7 @@ export class Paragraph {
     if (this.leaf) {
       this.row
         .querySelector<HTMLElement>(
-          '.doc-divider,.doc-table,.doc-source,.doc-attachment,.image-tools button',
+          '.doc-divider,.doc-table,.doc-source,.doc-attachment,.doc-pdf button,.image-tools button',
         )
         ?.focus();
       return;
@@ -158,6 +159,7 @@ export class Paragraph {
     view.focus();
   }
   destroy() {
+    this.preview?.abort();
     this.view.destroy();
     this.row.remove();
   }

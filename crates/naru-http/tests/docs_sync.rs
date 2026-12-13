@@ -450,3 +450,16 @@ async fn verify(pool: &PgPool, fixture: Fixture) {
     );
     handle.abort();
 }
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    isolated(browser::verify).await;
+}
+
+#[path = "docs/browser.rs"]
+mod browser;

@@ -1,0 +1,79 @@
+import { Schema } from 'prosemirror-model';
+import { EditorState } from 'prosemirror-state';
+import { EditorView } from 'prosemirror-view';
+
+const schema = new Schema({
+  nodes: {
+    doc: { content: 'paragraph' },
+    paragraph: { content: 'text*', parseDOM: [{ tag: 'p' }], toDOM: () => ['p', 0] },
+    text: {},
+  },
+});
+
+// 공통 접두·접미사를 코드 포인트 단위로 찾아 이모지의 서로게이트 쌍을 보존한다.
+export function difference(before: string, after: string) {
+  const a = Array.from(before),
+    b = Array.from(after);
+  let left = 0,
+    right = 0;
+  while (left < a.length && a[left] === b[left]) left++;
+  while (
+    right < Math.min(a.length, b.length) - left &&
+    a[a.length - right - 1] === b[b.length - right - 1]
+  )
+    right++;
+  const start = a.slice(0, left).join('').length;
+  const end = before.length - a.slice(a.length - right).join('').length;
+  return { range: { start, end }, text: b.slice(left, b.length - right).join('') };
+}
+
+export class Paragraph {
+  readonly view: EditorView;
+  private ime = false;
+  constructor(
+    parent: HTMLElement,
+    readonly id: string,
+    public base: string,
+    public seq: number,
+    editable: boolean,
+    notify: () => void,
+  ) {
+    const doc = schema.node('doc', null, [
+      schema.node('paragraph', null, base ? [schema.text(base)] : []),
+    ]);
+    this.view = new EditorView(parent, {
+      state: EditorState.create({ schema, doc }),
+      attributes: { role: 'textbox', 'aria-label': '문단 ' + (parent.childElementCount + 1) },
+      editable: () => editable,
+      dispatchTransaction: (tr) => {
+        this.view.updateState(this.view.state.apply(tr));
+        if (tr.docChanged && !tr.getMeta('remote')) notify();
+      },
+    });
+    this.view.dom.addEventListener('compositionstart', () => {
+      this.ime = true;
+    });
+    this.view.dom.addEventListener('compositionend', () => {
+      this.ime = false;
+      notify();
+    });
+  }
+  get composing() {
+    return this.ime || this.view.composing;
+  }
+  get text() {
+    return this.view.state.doc.textContent;
+  }
+  get dirty() {
+    return this.text !== this.base;
+  }
+  replace(next: string, seq: number) {
+    if (this.text !== next) {
+      const { range, text } = difference(this.text, next);
+      const tr = this.view.state.tr.insertText(text, range.start + 1, range.end + 1);
+      this.view.dispatch(tr.setMeta('remote', true));
+    }
+    this.base = next;
+    this.seq = seq;
+  }
+}

@@ -468,7 +468,7 @@ pub trait SharingRepository: Send + Sync {
         requester_id: Uuid,
         file_id: Uuid,
         now: DateTime<Utc>,
-    ) -> Result<PublicLinkAccessInfo, DomainError>;
+    ) -> Result<(PublicLinkAccessInfo, Option<String>), DomainError>;
 
     async fn get_public_link_row(
         &self,

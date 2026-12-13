@@ -42,9 +42,9 @@ use crate::routes::drive::{
 use crate::routes::health::{livez, readyz};
 use crate::routes::sharing::{
     delete_file_public_link, delete_file_share, download_public_link, get_edit_content,
-    get_file_public_link, get_public_link_metadata, list_file_revisions, list_file_shares,
-    list_shared_with_me, lookup_share_recipient, save_file_revision, upsert_file_public_link,
-    upsert_file_share, view_member_file, view_public_link,
+    get_file_public_link, get_public_link_metadata, get_thumbnail, list_file_revisions,
+    list_file_shares, list_shared_with_me, lookup_share_recipient, save_file_revision,
+    upsert_file_public_link, upsert_file_share, view_member_file, view_public_link,
 };
 use crate::routes::trash::{list_trash, restore_trash_item, trash_item};
 
@@ -185,6 +185,7 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/drive/files/{fileId}/revisions",
             get(list_file_revisions).post(save_file_revision),
         )
+        .route("/api/v1/drive/files/{fileId}/thumbnail", get(get_thumbnail))
         .route("/api/v1/drive/files/{fileId}/view", get(view_member_file))
         .route(
             "/api/v1/drive/files/{fileId}/link",

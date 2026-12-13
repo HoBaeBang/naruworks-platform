@@ -88,7 +88,7 @@ impl LocalObjectStore {
         Ok(self.root.join(rel))
     }
 
-    async fn open_object(&self, key: &str) -> Result<fs::File, DomainError> {
+    pub(super) async fn open_object(&self, key: &str) -> Result<fs::File, DomainError> {
         fs::File::open(self.resolve_safe_path(key)?)
             .await
             .map_err(|e| {

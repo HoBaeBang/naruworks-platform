@@ -35,21 +35,7 @@ fn clean(mut marks: Vec<InlineMark>) -> Vec<InlineMark> {
     result
 }
 
-// 다른 종류의 서식은 겹칠 수 있다. 같은 종류만 선택 구간에서 교체하거나 해제한다.
-pub fn format(
-    text: &str,
-    marks: Vec<InlineMark>,
-    mut mark: InlineMark,
-    remove: bool,
-) -> Result<Vec<InlineMark>, DomainError> {
-    if mark.start < 0 || mark.start >= mark.end {
-        return Err(invalid());
-    }
-    TextRange {
-        start: mark.start,
-        end: mark.end,
-    }
-    .splice(text.to_owned(), "")?;
+fn validate_value(mark: &mut InlineMark, remove: bool) -> Result<(), DomainError> {
     match (mark.kind.as_str(), mark.value.as_deref(), remove) {
         ("bold" | "italic" | "underline" | "strike" | "code", None, _) => (),
         ("link" | "color" | "highlight" | "date" | "page", None, true) => (),
@@ -71,6 +57,77 @@ pub fn format(
         }
         _ => return Err(invalid()),
     }
+    Ok(())
+}
+
+// 클립보드 서식은 삽입 문자열을 기준으로 한다. 주변 링크와 색이 붙여넣은 내용으로 번지지 않게 경계를 자른다.
+pub fn paste(
+    body: String,
+    marks: Vec<InlineMark>,
+    range: TextRange,
+    text: &str,
+    mut incoming: Vec<InlineMark>,
+) -> Result<(String, Vec<InlineMark>), DomainError> {
+    if text.is_empty() || text.contains(['\0', '\r']) || incoming.len() > 512 {
+        return Err(invalid());
+    }
+    let body = range.splice(body, text)?;
+    // 여러 서식이 같은 문자열을 공유하므로 UTF-16 경계는 한 번만 계산한다.
+    let mut boundary = vec![true];
+    for c in text.chars() {
+        if c.len_utf16() == 2 {
+            boundary.push(false);
+        }
+        boundary.push(true);
+    }
+    let valid = |pos: i32| boundary.get(pos as usize) == Some(&true);
+    incoming.sort_by(|a, b| (&a.kind, a.start).cmp(&(&b.kind, b.start)));
+    if incoming
+        .windows(2)
+        .any(|pair| pair[0].kind == pair[1].kind && pair[0].end > pair[1].start)
+    {
+        return Err(invalid());
+    }
+    for mark in &mut incoming {
+        if mark.start >= mark.end || !valid(mark.start) || !valid(mark.end) {
+            return Err(invalid());
+        }
+        validate_value(mark, false)?;
+        mark.start += range.start;
+        mark.end += range.start;
+    }
+    let (mut left, rest) = split(marks, range.start);
+    let (_, mut right) = split(rest, range.end - range.start);
+    for mark in &mut right {
+        let shift = range.start + (boundary.len() - 1) as i32;
+        mark.start += shift;
+        mark.end += shift;
+    }
+    left.extend(incoming);
+    left.extend(right);
+    let result = clean(left);
+    if result.len() > 512 {
+        return Err(invalid());
+    }
+    Ok((body, result))
+}
+
+// 다른 종류의 서식은 겹칠 수 있다. 같은 종류만 선택 구간에서 교체하거나 해제한다.
+pub fn format(
+    text: &str,
+    marks: Vec<InlineMark>,
+    mut mark: InlineMark,
+    remove: bool,
+) -> Result<Vec<InlineMark>, DomainError> {
+    if mark.start < 0 || mark.start >= mark.end {
+        return Err(invalid());
+    }
+    TextRange {
+        start: mark.start,
+        end: mark.end,
+    }
+    .splice(text.to_owned(), "")?;
+    validate_value(&mut mark, remove)?;
     let mut result = Vec::new();
     for m in marks {
         // 페이지 멘션과 외부 링크를 중첩하지 않는다. 멘션은 일부만 해제해도 평문으로 남긴다.

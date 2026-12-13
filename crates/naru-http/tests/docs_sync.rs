@@ -494,7 +494,7 @@ async fn browser_live() {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
-async fn browser_live_markdown() {
+async fn browser_live_markdown_and_paste() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
         "테스트용 PostgreSQL이 필요합니다."
@@ -630,4 +630,11 @@ mod markdown;
 #[tokio::test]
 async fn docs_markdown_conversion_and_history() {
     isolated(markdown::verify).await;
+}
+
+#[path = "docs/paste.rs"]
+mod paste;
+#[tokio::test]
+async fn docs_paste_formats_and_history() {
+    isolated(paste::verify).await;
 }

@@ -18,8 +18,8 @@ use crate::AppState;
 use crate::error::ApiError;
 use crate::extractors::{AuthenticatedSession, CsrfVerifiedSession};
 
-#[derive(Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Mark {
     start: i32,
     end: i32,
@@ -450,6 +450,12 @@ pub enum BlockCommand {
         value: String,
         label: String,
     },
+    Paste {
+        start: i32,
+        end: i32,
+        text: String,
+        marks: Vec<Mark>,
+    },
     Markdown {
         marker: String,
         start: i32,
@@ -571,6 +577,25 @@ pub async fn edit_block(
             kind,
             value,
             label,
+        },
+        BlockCommand::Paste {
+            start,
+            end,
+            text,
+            marks,
+        } => BlockOperation::Paste {
+            start,
+            end,
+            text,
+            marks: marks
+                .into_iter()
+                .map(|m| naru_core::application::docs::inline::InlineMark {
+                    start: m.start,
+                    end: m.end,
+                    kind: m.kind,
+                    value: m.value,
+                })
+                .collect(),
         },
         BlockCommand::Markdown { marker, start, end } => {
             BlockOperation::Markdown { marker, start, end }

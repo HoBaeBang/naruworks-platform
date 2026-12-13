@@ -1316,3 +1316,11 @@
     padding: 0 5px;
   }
 }
+
+.paste-notice {
+  margin: 4px 0 10px;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 500;
+  color: var(--nw-status-danger);
+}

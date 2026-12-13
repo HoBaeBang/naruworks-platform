@@ -1,3 +1,4 @@
+import { copySpans } from './clipboard';
 import { bindRanges, paint, type Span } from './ranges';
 import { linkAddress, type Paragraph } from './paragraph';
 import { button, label } from './selection';
@@ -325,10 +326,7 @@ export function bindFormatting(
       )
         return;
       e.preventDefault();
-      e.clipboardData.setData(
-        'text/plain',
-        target.map((s) => s.text.slice(s.start, s.end)).join('\n'),
-      );
+      copySpans(e.clipboardData, target);
     },
     { signal },
   );

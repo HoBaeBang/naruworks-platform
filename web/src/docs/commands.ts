@@ -1,3 +1,4 @@
+import type { Paste } from './paste';
 import type { Markdown } from './markdown';
 import type { OpenSource } from './source';
 import { isSource, type SourceKind, type Paragraph } from './paragraph';
@@ -5,6 +6,7 @@ import { blockSelection, button, label, type Batch } from './selection';
 export type Operation =
   | Batch
   | Markdown
+  | Paste
   | {
       action: 'formatRanges';
       ranges: { blockId: string; start: number; end: number }[];

@@ -28,6 +28,10 @@ enum Suite {
 }
 
 async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
+    // CI에서 Chromium과 Vite를 동시에 세 묶음 이상 띄우면 기존 편집기 검사가 지연된다.
+    // 대기 중에는 서버와 워커를 시작하지 않고, 실행 후 각 묶음의 90초 제한은 유지한다.
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let _slot = SLOTS.acquire().await.unwrap();
     let editor_suite = matches!(suite, Suite::Editor);
     let toc_suite = matches!(suite, Suite::Toc);
     let Fixture {

@@ -135,6 +135,18 @@ fn router(pool: &PgPool, key: &str) -> Router {
 
 #[tokio::test]
 async fn docs_sync_and_access() {
+    isolated(verify).await;
+}
+
+#[tokio::test]
+async fn docs_concurrent_text_and_reconnect() {
+    isolated(recovery::verify).await;
+}
+
+#[path = "docs/recovery.rs"]
+mod recovery;
+
+async fn isolated(test: impl AsyncFnOnce(&PgPool, Fixture)) {
     let Ok(url) = std::env::var("DATABASE_URL") else {
         eprintln!("DATABASE_URL이 없어 나루닥스 통합 검사를 건너뜁니다.");
         return;
@@ -159,7 +171,8 @@ async fn docs_sync_and_access() {
         .await
         .unwrap();
     run_migrations(&pool).await.unwrap();
-    verify(&pool).await;
+    let fixture = fixture(&pool).await;
+    test(&pool, fixture).await;
     pool.close().await;
     sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
         .execute(&admin)
@@ -167,11 +180,22 @@ async fn docs_sync_and_access() {
         .unwrap();
 }
 
-async fn verify(pool: &PgPool) {
+struct Fixture {
+    key: String,
+    owner: Client,
+    guest: Client,
+    file: Uuid,
+    doc: Uuid,
+    a: Uuid,
+    b: Uuid,
+    rev: Uuid,
+}
+
+async fn fixture(pool: &PgPool) -> Fixture {
     let key = Uuid::new_v4().to_string();
     let owner = Client::new(pool, &key, Uuid::new_v4()).await;
     let guest = Client::new(pool, &key, Uuid::new_v4()).await;
-    let app = router(pool, &key);
+
     let (file, doc, a, b, rev) = (
         Uuid::new_v4(),
         Uuid::new_v4(),
@@ -213,6 +237,30 @@ async fn verify(pool: &PgPool) {
     .execute(pool)
     .await
     .unwrap();
+    Fixture {
+        key,
+        owner,
+        guest,
+        file,
+        doc,
+        a,
+        b,
+        rev,
+    }
+}
+
+async fn verify(pool: &PgPool, fixture: Fixture) {
+    let Fixture {
+        key,
+        owner,
+        guest,
+        file,
+        doc,
+        a,
+        b,
+        rev,
+    } = fixture;
+    let app = router(pool, &key);
     let path = format!("/api/v1/docs/documents/{doc}");
     let changes = format!("{path}/changes");
     let drive = format!("/api/v1/drive/files/{file}");

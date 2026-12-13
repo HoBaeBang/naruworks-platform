@@ -3,10 +3,10 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
-use naru_core::application::docs::{DocsRepository, DocumentAccess, ReplaceParagraph};
+use naru_core::application::docs::{DocsRepository, DocumentAccess, ParagraphChange, TextRange};
 use naru_core::domain::auth::ActiveSessionContext;
 use naru_core::domain::error::DomainError;
 use serde::{Deserialize, Serialize};
@@ -39,10 +39,33 @@ pub struct Snapshot {
 
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditRange {
+    /// UTF-16 시작 위치
+    start: i32,
+    /// UTF-16 끝 위치(제외)
+    end: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotQuery {
+    after_seq: Option<i64>,
+}
+
+// 명시적인 null을 문단 전체 교체로 해석하지 않는다.
+fn parse_range<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<EditRange>, D::Error> {
+    EditRange::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Change {
     change_id: Uuid,
     block_id: Uuid,
     base_seq: i64,
+    /// 생략 시 문단 전체를 교체한다. 같은 시작과 끝은 삽입이다.
+    #[serde(default, deserialize_with = "parse_range")]
+    range: Option<EditRange>,
     text: String,
 }
 
@@ -69,16 +92,18 @@ fn repository(state: AppState, request_id: &str) -> Result<Arc<dyn DocsRepositor
 }
 
 #[utoipa::path(get, path="/api/v1/docs/documents/{id}", tag="docs",
-    params(("id" = Uuid, Path, description = "문서 ID")),
-    responses((status=200, body=Snapshot, description="문단과 마지막 승인 순번"),
+    params(("id" = Uuid, Path, description = "문서 ID"),
+           ("afterSeq" = Option<i64>, Query, description = "이 순번 이후 바뀐 문단의 최신 상태만 조회")),
+    responses((status=409, description="잘못된 기준 순번"),(status=200, body=Snapshot, description="문단과 마지막 승인 순번"),
               (status=404, description="열 수 없는 문서")))]
 pub async fn get_document(
     State(state): State<AppState>,
     session: AuthenticatedSession,
     Path(id): Path<Uuid>,
+    Query(query): Query<SnapshotQuery>,
 ) -> Result<Response, ApiError> {
     let doc = repository(state, &session.request_id)?
-        .snapshot(access(id, &session.context))
+        .snapshot(access(id, &session.context), query.after_seq)
         .await
         .map_err(|e| ApiError::from_domain(e, session.request_id))?;
     let snapshot = Snapshot {
@@ -116,11 +141,15 @@ pub async fn apply_change(
     let seq = repository(state, &session.request_id)?
         .apply(
             access(id, &session.context),
-            ReplaceParagraph {
+            ParagraphChange {
                 change_id: change.change_id,
                 block_id: change.block_id,
                 base_seq: change.base_seq,
                 text: change.text,
+                range: change.range.map(|r| TextRange {
+                    start: r.start,
+                    end: r.end,
+                }),
             },
         )
         .await

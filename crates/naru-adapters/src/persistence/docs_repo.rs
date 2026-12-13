@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use naru_core::application::docs::{
-    DocsRepository, DocumentAccess, DocumentHead, DocumentSnapshot, Paragraph, ReplaceParagraph,
+    DocsRepository, DocumentAccess, DocumentHead, DocumentSnapshot, Paragraph, ParagraphChange,
+    TextRange, resync,
 };
 use naru_core::application::ports::Clock;
 use naru_core::domain::error::DomainError;
@@ -32,6 +33,58 @@ fn unavailable() -> DomainError {
 impl PgDocsRepository {
     pub fn new(pool: PgPool, clock: Arc<dyn Clock>) -> Self {
         Self { pool, clock }
+    }
+
+    // 문서 잠금 안에서 같은 문단에 승인된 범위만 순서대로 반영한다.
+    async fn rebase(
+        tx: &mut Transaction<'_, Postgres>,
+        id: Uuid,
+        change: &ParagraphChange,
+        last_seq: i64,
+    ) -> Result<TextRange, DomainError> {
+        let mut range = change.range.ok_or_else(resync)?;
+        if last_seq <= change.base_seq {
+            return Ok(range);
+        }
+        const MAX_HISTORY: usize = 256;
+        let rows = sqlx::query(
+            "SELECT seq, previous_block_seq, applied_start, input_end - input_start AS removed, inserted_units
+             FROM docs_changes WHERE document_id=$1 AND block_id=$2 AND seq>$3
+             ORDER BY seq LIMIT $4"
+        )
+        .bind(id)
+        .bind(change.block_id)
+        .bind(change.base_seq)
+        .bind(MAX_HISTORY as i64 + 1)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(db_error)?;
+        if rows.len() > MAX_HISTORY {
+            return Err(resync());
+        }
+        let mut previous = None;
+        for row in rows {
+            // 전체 교체 또는 중간 이력이 사라진 경우에는 위치를 추정하지 않는다.
+            let parent = row
+                .get::<Option<i64>, _>("previous_block_seq")
+                .ok_or_else(resync)?;
+            if previous.map_or(parent > change.base_seq, |seq| seq != parent) {
+                return Err(resync());
+            }
+            let start: i32 = row.get("applied_start");
+            range.rebase(
+                TextRange {
+                    start,
+                    end: start + row.get::<i32, _>("removed"),
+                },
+                row.get("inserted_units"),
+            )?;
+            previous = Some(row.get::<i64, _>("seq"));
+        }
+        if previous != Some(last_seq) {
+            return Err(resync());
+        }
+        Ok(range)
     }
 
     // 세션 갱신 시에도 유지되는 기기별 세션 ID를 검사한다. 구독은 활동 시각을 연장하지 않는다.
@@ -111,13 +164,21 @@ impl DocsRepository for PgDocsRepository {
         Ok(head)
     }
 
-    async fn snapshot(&self, access: DocumentAccess) -> Result<DocumentSnapshot, DomainError> {
+    async fn snapshot(
+        &self,
+        access: DocumentAccess,
+        after: Option<i64>,
+    ) -> Result<DocumentSnapshot, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         let (file_id, head) = self.authorize(&mut tx, access, false).await?;
+        if after.is_some_and(|seq| !(0..=head.head_seq).contains(&seq)) {
+            return Err(resync());
+        }
         let blocks = sqlx::query(
-            "SELECT id, body, last_seq FROM docs_blocks WHERE document_id = $1 ORDER BY position",
+            "SELECT id, body, last_seq FROM docs_blocks WHERE document_id = $1 AND last_seq > $2 ORDER BY position",
         )
         .bind(access.document_id)
+        .bind(after.unwrap_or(-1))
         .fetch_all(&mut *tx)
         .await
         .map_err(db_error)?
@@ -139,7 +200,7 @@ impl DocsRepository for PgDocsRepository {
     async fn apply(
         &self,
         access: DocumentAccess,
-        change: ReplaceParagraph,
+        change: ParagraphChange,
     ) -> Result<i64, DomainError> {
         change.validate()?;
         let mut tx = self.pool.begin().await.map_err(db_error)?;
@@ -147,7 +208,8 @@ impl DocsRepository for PgDocsRepository {
         let id = access.document_id;
         let digest = Sha256::digest(change.text.as_bytes()).to_vec();
         if let Some(row) = sqlx::query(
-            "SELECT seq, block_id, base_seq, body_sha256 FROM docs_changes
+            "SELECT seq, block_id, base_seq, input_start, input_end,
+                    COALESCE(inserted_sha256,body_sha256) AS request_hash FROM docs_changes
              WHERE document_id = $1 AND actor_id = $2 AND change_id = $3",
         )
         .bind(id)
@@ -159,7 +221,9 @@ impl DocsRepository for PgDocsRepository {
         {
             if row.get::<Uuid, _>("block_id") != change.block_id
                 || row.get::<i64, _>("base_seq") != change.base_seq
-                || row.get::<Vec<u8>, _>("body_sha256") != digest
+                || row.get::<Option<i32>, _>("input_start") != change.range.map(|r| r.start)
+                || row.get::<Option<i32>, _>("input_end") != change.range.map(|r| r.end)
+                || row.get::<Vec<u8>, _>("request_hash") != digest
             {
                 return Err(DomainError::Conflict {
                     code: "CHANGE_ID_REUSED",
@@ -169,16 +233,30 @@ impl DocsRepository for PgDocsRepository {
             tx.commit().await.map_err(db_error)?;
             return Ok(row.get("seq"));
         }
-        let last_seq = sqlx::query_scalar(
-            "SELECT last_seq FROM docs_blocks WHERE document_id = $1 AND id = $2",
-        )
-        .bind(id)
-        .bind(change.block_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_error)?
-        .ok_or_else(unavailable)?;
-        change.check_version(last_seq, head.head_seq)?;
+        if change.base_seq > head.head_seq {
+            return Err(resync());
+        }
+        let block =
+            sqlx::query("SELECT last_seq,body FROM docs_blocks WHERE document_id=$1 AND id=$2")
+                .bind(id)
+                .bind(change.block_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db_error)?
+                .ok_or_else(unavailable)?;
+        let last_seq: i64 = block.get("last_seq");
+        let (body, applied_start) = if change.range.is_some() {
+            let range = Self::rebase(&mut tx, id, &change, last_seq).await?;
+            (
+                range.splice(block.get("body"), &change.text)?,
+                Some(range.start),
+            )
+        } else {
+            if change.base_seq < last_seq {
+                return Err(resync());
+            }
+            (change.text.clone(), None)
+        };
         let seq: i64 = sqlx::query_scalar(
             "UPDATE docs_documents SET head_seq = head_seq + 1 WHERE id = $1 RETURNING head_seq",
         )
@@ -191,15 +269,32 @@ impl DocsRepository for PgDocsRepository {
         )
         .bind(id)
         .bind(change.block_id)
-        .bind(&change.text)
+        .bind(&body)
         .bind(seq)
         .execute(&mut *tx)
         .await
         .map_err(db_error)?;
-        sqlx::query("INSERT INTO docs_changes (document_id, seq, actor_id, change_id, block_id, base_seq, body, body_sha256)
-                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)")
-            .bind(id).bind(seq).bind(access.member_id).bind(change.change_id).bind(change.block_id)
-            .bind(change.base_seq).bind(change.text).bind(digest).execute(&mut *tx).await.map_err(db_error)?;
+        sqlx::query(
+            "INSERT INTO docs_changes
+             (document_id, seq, actor_id, change_id, block_id, base_seq, body, body_sha256,
+              input_start, input_end, applied_start, inserted_units, inserted_sha256, previous_block_seq)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)"
+        )
+        .bind(id)
+        .bind(seq)
+        .bind(access.member_id)
+        .bind(change.change_id)
+        .bind(change.block_id)
+        .bind(change.base_seq)
+        .bind(&body)
+        .bind(Sha256::digest(body.as_bytes()).to_vec())
+        .bind(change.range.map(|r|r.start))
+        .bind(change.range.map(|r|r.end))
+        .bind(applied_start)
+        .bind(change.range.map(|_|change.text.encode_utf16().count() as i32))
+        .bind(change.range.map(|_|digest))
+        .bind(change.range.map(|_|last_seq))
+        .execute(&mut *tx).await.map_err(db_error)?;
         tx.commit().await.map_err(db_error)?;
         Ok(seq)
     }

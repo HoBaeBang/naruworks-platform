@@ -243,6 +243,20 @@ naruworks-platform/
 3. [서식 검증](../crates/naru-core/src/application/docs_inline.rs)은 이모지 경계, 같은 종류의 서식 중복, 링크·색상, 교체 후 본문 65,536바이트와 서식 512개 한도를 확인한다. 외부 멘션 생성과 표·구분선·원문 블록 편집은 허용하지 않는다. 교체 구간에 걸친 기존 서식은 양쪽으로 나누고 잘린 멘션은 해제한다.
 4. [블록 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 `docs_blocks`의 본문과 서식을 같은 트랜잭션에서 갱신하고 승인 순번과 이력을 하나씩 기록한다. 같은 `changeId`의 재전송은 기존 승인 결과를 반환한다. 다른 탭에서 변경 내용을 조회하고 실행 취소·다시 실행으로 본문과 서식을 함께 복원할 수 있다.
 
+**4.3 한글 조합과 커서**
+
+1. [문단](../web/src/docs/paragraph.ts)이 조합 중이면 [편집기](../web/src/docs/editor.ts)는 본문 저장을 미룬다. 조합 확정 후 `POST /api/v1/docs/documents/{id}/changes`로 본문을 저장한다.
+2. Linux IBus 두벌식과 Chromium에서 조합 중 Enter를 한 번 누르면 `Process`(229)와 `Enter`가 같은 키 코드(`code`)와 시각(`timeStamp`)으로 이어질 수 있다. [키보드 처리기](../web/src/docs/commands.ts)는 같은 문단에서 키를 떼기 전 두 조건을 만족하는 후속 Enter만 소비한다. 다음 Enter는 기존대로 `POST /api/v1/docs/documents/{id}/blocks`에 `action=split`과 UTF-16 커서 위치를 보낸다.
+3. [일반 브라우저 시험](../web/tests/docs/blocks.mjs)은 중복 키 이벤트를 재현한다. [Linux 입력기 시험](../web/tests/docs/ime/check.mjs)은 별도 Xvfb 화면에서 xdotool로 키를 보내 IBus와 Chromium을 거친다. 서버에 미확정 글자가 저장되지 않는지 확인하고 커서 이동, 받침 삭제, 이모지 앞에서 확정과 분할, 재열기 결과를 PostgreSQL과 대조한다. 호스트의 입력기 설정은 변경하지 않는다.
+
+Docker와 테스트 전용 PostgreSQL을 준비하고 `DATABASE_URL`을 설정한 뒤 저장소 루트에서 실행한다. 웹 코드를 바꾼 뒤에는 다시 빌드한다.
+
+```sh
+(cd web && npm ci && npm run build)
+docker build -t naru-docs-ime:local - < web/tests/docs/ime/Dockerfile
+cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
+```
+
 **4.3 문서 내 찾기·바꾸기**
 
 1. [검색창](../web/src/docs/Find.tsx)과 [결과 표시](../web/src/docs/findMatches.ts)는 열린 문서의 문단과 표 셀을 순서대로 훑는다. 검색만 할 때는 서버에 검색어를 전송하지 않는다. 대소문자를 구분하고 서로 겹치지 않는 일치만 센다. 결과 수와 이동은 전체를 기준으로 하며 동시에 강조하는 DOM 범위는 현재 위치 주변 최대 300개다. 표시는 저장 본문에 포함되지 않는다.

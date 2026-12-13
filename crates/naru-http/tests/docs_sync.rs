@@ -506,6 +506,16 @@ async fn browser_live_editor() {
     isolated(browser::verify_editor).await;
 }
 
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Linux 한글 입력기 이미지가 필요합니다."]
+async fn native_ime() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    isolated(browser::verify_ime).await;
+}
+
 #[path = "docs/browser.rs"]
 mod browser;
 

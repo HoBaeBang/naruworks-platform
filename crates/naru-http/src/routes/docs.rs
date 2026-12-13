@@ -450,6 +450,11 @@ pub enum BlockCommand {
         value: String,
         label: String,
     },
+    Markdown {
+        marker: String,
+        start: i32,
+        end: i32,
+    },
     FormatRanges {
         ranges: Vec<FormatRange>,
         kind: String,
@@ -567,6 +572,9 @@ pub async fn edit_block(
             value,
             label,
         },
+        BlockCommand::Markdown { marker, start, end } => {
+            BlockOperation::Markdown { marker, start, end }
+        }
         BlockCommand::FormatRanges {
             ranges,
             kind,

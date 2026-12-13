@@ -8,7 +8,7 @@
 
 ## 화면별 준비 상태
 
-`develop`의 [#135](https://github.com/HoBaeBang/naruworks-platform/pull/135) 반영 시점(`2a6fa7e`)을 기준으로 [실행 서버](../crates/naru-api/src/main.rs), [등록된 라우트](../crates/naru-http/src/lib.rs), [웹 화면](../web/src/App.tsx)을 구분한다. **웹 반영**은 해당 화면이 머지된 상태, **연결 가능**은 필요한 API가 있는 상태다. 실서비스 검증과 신규 나루닥스 작업은 아래에서 별도로 추적한다.
+`develop`의 [#136](https://github.com/HoBaeBang/naruworks-platform/pull/136) 반영 시점(`b8b48c6`)을 기준으로 [실행 서버](../crates/naru-api/src/main.rs), [등록된 라우트](../crates/naru-http/src/lib.rs), [웹 화면](../web/src/App.tsx)을 구분한다. **웹 반영**은 해당 화면이 머지된 상태, **연결 가능**은 필요한 API가 있는 상태다. 실서비스 검증과 신규 나루닥스 작업은 아래에서 별도로 추적한다.
 
 경로는 `/api/v1` 기준이다. `S-05S`는 `S-05`에 딸린 별도 보기다.
 
@@ -18,7 +18,7 @@
 | S-02 홈·공통 탐색 | 웹 반영 | `/auth/session`의 `effectiveName`·`language`·`theme`·`isAdmin`·`dataRestored`와 `/catalog/categories`·`/catalog/services`를 사용한다. 숨김과 카테고리 변경을 모든 메뉴에 반영한다. |
 | 공통 법적 문서 | 웹 반영 | `/legal/{document}`에서 `terms`·`privacy`·`licenses`를 한·영으로 조회한다. 출시 문안 확정은 별도다. |
 | S-03 저장 폴더 선택 | 검증 환경 연결 | `/docs/storage-folder`와 드라이브 폴더 조회·생성을 연결했다. |
-| S-04 나루닥스 | 검증 환경 연결 | 기본 숨김이다. 활성화하면 첫 문서 편집, 드라이브 재열기와 복원 ZIP을 사용할 수 있다. 블록 편집·다중 선택·중첩에 이어 [#130](https://github.com/HoBaeBang/naruworks-platform/pull/130)에서 실행 취소와 다시 실행을 반영했다. [#131](https://github.com/HoBaeBang/naruworks-platform/pull/131)에서 체크리스트·토글·콜아웃·구분선·번호 목록을 추가했고 [#132](https://github.com/HoBaeBang/naruworks-platform/pull/132)에서 문단 내 글자 서식·색상·링크를 반영했다. [#133](https://github.com/HoBaeBang/naruworks-platform/pull/133)에서 날짜·페이지 멘션과 문서 검색을 추가했다. [#134](https://github.com/HoBaeBang/naruworks-platform/pull/134)에서 일반 표 편집과 내보내기를 반영했다. [#135](https://github.com/HoBaeBang/naruworks-platform/pull/135)에서 코드·수식·Mermaid 원문과 미리보기를 추가했다. |
+| S-04 나루닥스 | 검증 환경 연결 | 기본 숨김이다. 활성화하면 첫 문서 편집, 드라이브 재열기와 복원 ZIP을 사용할 수 있다. 블록 편집·다중 선택·중첩에 이어 [#130](https://github.com/HoBaeBang/naruworks-platform/pull/130)에서 실행 취소와 다시 실행을 반영했다. [#131](https://github.com/HoBaeBang/naruworks-platform/pull/131)에서 체크리스트·토글·콜아웃·구분선·번호 목록을 추가했고 [#132](https://github.com/HoBaeBang/naruworks-platform/pull/132)에서 문단 내 글자 서식·색상·링크를 반영했다. [#133](https://github.com/HoBaeBang/naruworks-platform/pull/133)에서 날짜·페이지 멘션과 문서 검색을 추가했다. [#134](https://github.com/HoBaeBang/naruworks-platform/pull/134)에서 일반 표 편집과 내보내기를 반영했다. [#135](https://github.com/HoBaeBang/naruworks-platform/pull/135)에서 코드·수식·Mermaid 원문과 미리보기를 추가했다. [#136](https://github.com/HoBaeBang/naruworks-platform/pull/136)에서 여러 문단의 선택 서식과 일괄 실행 취소를 반영했다. |
 | S-04D DB와 업무 | 신규 개발 | 4.4~4.5에서 원본·속성·보기·권한·워크플로를 구현한다. |
 | S-04C 협업과 기록 | 신규 개발 | 실시간 병합은 4.1에서 검증하고 4.6에서 댓글·제안·권한·복원과 통합한다. |
 | S-04F 폼 응답 | 신규 개발 | 4.5에서 폼 제출 전용 경로와 응답자 접근 범위를 검증한다. |
@@ -197,7 +197,9 @@ S-10 콜백 전환과 썸네일 생성·조회는 서버 작업 후 연결한다
 - [x] [중첩 API 시험](../crates/naru-http/tests/docs/nesting.rs)에서 이동 경계·기준 순번 충돌, 부모와 자식 동시 선택 시 중복 복제 방지, 삭제 후 자식 승격, 분할·재전송과 복원 ZIP의 부모 ID를 대조했다.
 - [x] `DOC-A1`　[브라우저 시험](../web/tests/docs/history.mjs)에서 [단축키와 버튼](assets/history/desktop.png), [모바일](assets/history/mobile.png), 저장 직전 실행 취소, 새로고침 후 다시 실행, 응답 유실 재전송, [동시 편집 시 중단](assets/history/conflict.png)을 확인했다.
 - [x] [이력 API 시험](../crates/naru-http/tests/docs/history.rs)에서 본문·분할·중첩·복제·일괄 삭제·순서 복원, 권한과 세션 경계, 오래된 요청 거부, 새 입력 뒤 다시 실행 차단과 50건 보관을 확인했다.
-- [ ] `DOC-A1`　실제 한글 입력기 조합, 마크다운 변환·붙여넣기·드롭·찾기·바꾸기를 검증한다.
+- [x] `DOC-A1`　[마크다운 규칙](../crates/naru-core/src/application/docs_markdown.rs)과 [API 시험](../crates/naru-http/tests/docs/markdown.rs)에서 블록·인라인 기호, 권한·중복 요청·기준 순번, 이모지 경계, 기존 밑줄·체크 상태 보존과 실행 취소·다시 실행을 검증했다.
+- [x] `DOC-A1`　[브라우저 시험](../web/tests/docs/markdown.mjs)에서 [마크다운 변환](assets/markdown/desktop.png), [모바일 표시](assets/markdown/mobile.png), 응답이 늦을 때 연속 입력·문단 분할, 원문 복원, 두 탭 반영과 재열기, 조합 이벤트·붙여넣기 제외를 확인했다.
+- [ ] `DOC-A1`　실제 한글 입력기 조합, 붙여넣기·파일 드롭·찾기·바꾸기를 검증한다.
 - [x] `DOC-A2`　[블록 API 시험](../crates/naru-http/tests/docs/content.rs)에서 번호 목록 연속 입력, 체크 상태 권한·재전송·복제·실행 취소, 토글의 첫 자식 생성, 구분선 입력 차단과 복원 ZIP을 확인했다.
 - [x] `DOC-A2`　[브라우저 시험](../web/tests/docs/content.mjs)에서 [다섯 가지 블록](assets/content/desktop.png), [모바일 화면](assets/content/mobile.png), [접힌 토글](assets/content/collapsed.png)의 하위 내용 동기화와 다른 탭의 체크 상태 반영을 확인했다.
 - [x] `DOC-A2`　[서식 API 시험](../crates/naru-http/tests/docs/inline.rs)에서 권한·재전송·오래된 요청·이모지 경계·링크 주소 검증, 본문 삽입과 분할·복제·실행 취소·다시 실행, 복원 ZIP의 JSON을 대조했다.

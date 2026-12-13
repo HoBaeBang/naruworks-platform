@@ -40,6 +40,8 @@ pub struct DocumentSnapshot {
 
 #[path = "docs_inline.rs"]
 pub mod inline;
+#[path = "docs_markdown.rs"]
+pub mod markdown;
 pub type TableCells = Vec<Vec<String>>;
 
 pub fn validate_table(cells: &[Vec<String>]) -> Result<(), DomainError> {
@@ -129,6 +131,11 @@ pub enum BlockOperation {
         kind: String,
         value: String,
         label: String,
+    },
+    Markdown {
+        marker: String,
+        start: i32,
+        end: i32,
     },
     FormatRanges {
         ranges: Vec<FormatRange>,

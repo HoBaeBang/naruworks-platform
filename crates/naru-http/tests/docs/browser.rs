@@ -5,6 +5,14 @@ use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{io::AsyncWriteExt, net::TcpListener, process::Command, time::timeout};
 
 pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, false).await;
+}
+
+pub(super) async fn verify_markdown(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, true).await;
+}
+
+async fn run(pool: &PgPool, fixture: Fixture, markdown: bool) {
     let Fixture {
         key,
         owner,
@@ -53,7 +61,7 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         .expect("Node.js 실행 실패");
     let config = json!({
         "origin": format!("http://{addr}"),"doc":doc,"file":file,"member":guest.member,
-        "owner":owner.cookie,"guest":guest.cookie
+        "owner":owner.cookie,"guest":guest.cookie,"markdown":markdown
     });
     child
         .stdin
@@ -73,6 +81,16 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         std::fs::remove_dir_all(root).unwrap();
     }
     assert!(status.success(), "나루닥스 브라우저 통합 검사 실패");
+    if markdown {
+        let found: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM docs_blocks WHERE kind='checklist' AND checked)",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert!(found, "완료된 체크 항목이 저장되어야 한다.");
+        return;
+    }
     let head: i64 = sqlx::query_scalar("SELECT head_seq FROM docs_documents WHERE id=$1")
         .bind(doc)
         .fetch_one(pool)

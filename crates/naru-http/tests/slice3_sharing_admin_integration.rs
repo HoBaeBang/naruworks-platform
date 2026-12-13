@@ -7,6 +7,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderValue, Request, StatusCode, header};
 use chrono::{DateTime, TimeZone, Utc};
+use futures_util::FutureExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use url::Url;
@@ -34,6 +35,8 @@ use naru_http::{AppState, build_router};
 
 #[path = "slice3/preview.rs"]
 mod preview;
+#[path = "slice3/thumbnail_latency.rs"]
+mod thumbnail_latency;
 
 struct FixedClock(Mutex<DateTime<Utc>>);
 
@@ -218,8 +221,22 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
         return;
     };
 
+    isolated_sharing(&database_url, sharing_flow).await;
+}
+
+struct SharingFixture {
+    pool: sqlx::PgPool,
+    storage_root: PathBuf,
+    object_store: Arc<LocalObjectStore>,
+    app: Router,
+    fake_google: Arc<FakeGoogleOidcClient>,
+    admin_email: String,
+    base_now: DateTime<Utc>,
+}
+
+async fn isolated_sharing(database_url: &str, test: impl AsyncFnOnce(SharingFixture)) {
     // 워커가 테스트 밖의 대기 작업을 선점하지 않도록 별도 스키마에 격리한다.
-    let control = create_pg_pool(&database_url).await.expect("connect pg");
+    let control = create_pg_pool(database_url).await.expect("connect pg");
     let schema = format!("sharing_test_{}", Uuid::new_v4().simple());
     sqlx::query(&format!("CREATE SCHEMA {schema}"))
         .execute(&control)
@@ -240,13 +257,7 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
     let clock = Arc::new(FixedClock::new(base_now));
     let fake_google = Arc::new(FakeGoogleOidcClient::new());
 
-    let admin_sub = format!("s3-admin-{}", Uuid::new_v4());
     let admin_email = format!("s3-admin-{}@example.com", Uuid::new_v4());
-    let owner_sub = format!("s3-owner-{}", Uuid::new_v4());
-    let owner_email = format!("s3-owner-{}@example.com", Uuid::new_v4());
-    let guest_sub = format!("s3-guest-{}", Uuid::new_v4());
-    let guest_email = format!("s3-guest-{}@example.com", Uuid::new_v4());
-
     let auth_service = Arc::new(AuthService::new(
         Arc::new(PgAuthRepository::new(pool.clone())),
         fake_google.clone(),
@@ -289,6 +300,44 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
         admin_service: Some(admin_service),
         cookie_secure: false,
     });
+
+    let result = std::panic::AssertUnwindSafe(test(SharingFixture {
+        pool: pool.clone(),
+        storage_root: storage_root.clone(),
+        object_store,
+        app,
+        fake_google,
+        admin_email,
+        base_now,
+    }))
+    .catch_unwind()
+    .await;
+    let _ = tokio::fs::remove_dir_all(&storage_root).await;
+    pool.close().await;
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&control)
+        .await
+        .unwrap();
+    if let Err(cause) = result {
+        std::panic::resume_unwind(cause);
+    }
+}
+
+async fn sharing_flow(fixture: SharingFixture) {
+    let SharingFixture {
+        pool,
+        storage_root,
+        object_store,
+        app,
+        fake_google,
+        admin_email,
+        base_now,
+    } = fixture;
+    let admin_sub = format!("s3-admin-{}", Uuid::new_v4());
+    let owner_sub = format!("s3-owner-{}", Uuid::new_v4());
+    let owner_email = format!("s3-owner-{}@example.com", Uuid::new_v4());
+    let guest_sub = format!("s3-guest-{}", Uuid::new_v4());
+    let guest_email = format!("s3-guest-{}@example.com", Uuid::new_v4());
 
     let (sess_admin, csrf_admin, admin_id) = login_and_get_session(
         &app,
@@ -1509,10 +1558,4 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
         .execute(&pool)
         .await
         .ok();
-    let _ = tokio::fs::remove_dir_all(&storage_root).await;
-    pool.close().await;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
-        .execute(&control)
-        .await
-        .unwrap();
 }

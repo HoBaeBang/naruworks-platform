@@ -6,6 +6,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderValue, Request, StatusCode, header};
 use axum::response::Response;
+use axum_extra::extract::cookie::{Cookie, SameSite};
 use chrono::{DateTime, Duration, Utc};
 use serde_json::Value;
 use tower::ServiceExt;
@@ -197,6 +198,73 @@ async fn assert_error(response: Response, status: StatusCode, code: &str) {
     assert_eq!(body["code"], code);
 }
 
+// 실패 시 헤더나 쿠키 원문을 출력하지 않고 속성만 검증한다.
+fn secure_session_cookie(response: &Response, deleted: bool) -> String {
+    let cookie = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| Cookie::parse(value.to_str().ok()?).ok())
+        .find(|cookie| cookie.name() == "naru_session")
+        .expect("세션 쿠키 누락");
+    assert!(cookie.secure() == Some(true) && cookie.http_only() == Some(true));
+    assert!(cookie.same_site() == Some(SameSite::Lax));
+    assert!(cookie.path() == Some("/") && cookie.domain().is_none());
+    assert!(cookie.value().is_empty() == deleted);
+    let age = cookie.max_age().expect("세션 쿠키 만료 시간 누락");
+    if deleted {
+        assert!(age.is_zero());
+    } else {
+        assert!(age.is_positive());
+    }
+    cookie.value().to_owned()
+}
+
+async fn check_secure_cookie_rotation(
+    app: &Router,
+    fake_google: &FakeGoogleOidcClient,
+    identity: &GoogleOidcIdentity,
+) {
+    let login = google_callback(app, fake_google, Some(identity), None, NAVIGATION).await;
+    assert_eq!(login.status(), StatusCode::SEE_OTHER);
+    let issued = secure_session_cookie(&login, false);
+    let request = |path: &str, cookie: &str, csrf: Option<&HeaderValue>| {
+        let mut builder = Request::builder()
+            .uri(path)
+            .header(header::COOKIE, format!("naru_session={cookie}"));
+        if let Some(csrf) = csrf {
+            builder = builder.method("POST").header("x-csrf-token", csrf);
+        }
+        app.clone().oneshot(builder.body(Body::empty()).unwrap())
+    };
+    let session_path = "/api/v1/auth/session";
+    let session = request(session_path, &issued, None).await.unwrap();
+    assert_eq!(session.status(), StatusCode::OK);
+    let old = &session.headers()["x-csrf-token"];
+    let refresh = "/api/v1/auth/session/refresh";
+    let first = request(refresh, &issued, Some(old)).await.unwrap();
+    assert_eq!(first.status(), StatusCode::NO_CONTENT);
+    let rotated = secure_session_cookie(&first, false);
+    assert!(rotated != issued);
+
+    let stale = request(refresh, &rotated, Some(old)).await.unwrap();
+    assert!(!stale.headers().contains_key(header::SET_COOKIE));
+    assert_error(stale, StatusCode::FORBIDDEN, "CSRF_REJECTED").await;
+    let fresh = &first.headers()["x-csrf-token"];
+    let next = request(refresh, &rotated, Some(fresh)).await.unwrap();
+    assert_eq!(next.status(), StatusCode::NO_CONTENT);
+    let current = secure_session_cookie(&next, false);
+    assert!(current != rotated);
+    let latest = &next.headers()["x-csrf-token"];
+    let logout = request("/api/v1/auth/logout", &current, Some(latest))
+        .await
+        .unwrap();
+    assert_eq!(logout.status(), StatusCode::NO_CONTENT);
+    secure_session_cookie(&logout, true);
+    let revoked = request(session_path, &current, None).await.unwrap();
+    assert_error(revoked, StatusCode::UNAUTHORIZED, "AUTH_REQUIRED").await;
+}
+
 async fn check_session_deadlines(
     app: &Router,
     fake_google: &FakeGoogleOidcClient,
@@ -281,7 +349,7 @@ async fn slice1_end_to_end_postgres_flows() {
         pool.clone(),
     ))));
 
-    let app = build_router(AppState {
+    let state = AppState {
         db_pool: Some(pool.clone()),
         auth_service: Some(auth_service),
         account_service: Some(account_service),
@@ -291,7 +359,8 @@ async fn slice1_end_to_end_postgres_flows() {
         sharing_service: None,
         admin_service: None,
         cookie_secure: false,
-    });
+    };
+    let app = build_router(state.clone());
 
     // 1. 신규 Google 로그인 + returnTo 복귀 + 세션/CSRF 조회
     let sub_a = format!("sub-a-{}", Uuid::new_v4());
@@ -348,7 +417,7 @@ async fn slice1_end_to_end_postgres_flows() {
         .await
         .unwrap();
     let session_json: Value = serde_json::from_slice(&session_body_bytes).unwrap();
-    assert_eq!(session_json["email"], email_a);
+    assert!(session_json["email"] == email_a);
     assert_eq!(session_json["dataRestored"], false);
     assert_eq!(session_json["isAdmin"], false);
     let member_a_id = Uuid::parse_str(session_json["memberId"].as_str().unwrap()).unwrap();
@@ -418,7 +487,7 @@ async fn slice1_end_to_end_postgres_flows() {
         .to_str()
         .unwrap()
         .to_string();
-    assert_ne!(sess_a, sess_a_rotated);
+    assert!(sess_a != sess_a_rotated);
 
     let old_cookie_check = app
         .clone()
@@ -658,6 +727,13 @@ async fn slice1_end_to_end_postgres_flows() {
         .await
         .unwrap();
     check_session_deadlines(&app, &fake_google, &identity_a, &clock).await;
+
+    // 10. 동일한 모의 인증·DB로 HTTPS용 쿠키 설정을 검증한다. 실제 TLS 연결은 사용하지 않는다.
+    let secure = build_router(AppState {
+        cookie_secure: true,
+        ..state
+    });
+    check_secure_cookie_rotation(&secure, &fake_google, &identity_a).await;
 
     // 테스트 회원 정리
     sqlx::query("DELETE FROM members WHERE id = $1")

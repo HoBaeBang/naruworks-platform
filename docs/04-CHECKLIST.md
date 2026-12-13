@@ -87,7 +87,7 @@
 - [ ] 정지 회원의 Google 콜백에서 S-10 연결 및 로그인 복귀 확인. [모의 OIDC와 PostgreSQL 통합 시험](../crates/naru-http/tests/slice1_integration.rs)에서 세션 미발급·임시 쿠키 삭제·복구 헤더와 API 응답을 확인하고 [브라우저 시험](../web/tests/home.spec.ts)에서 한·영 전환, 모바일·키보드 복귀와 나루닥스 직접 진입 시 제자리 안내를 확인했다. `develop` 반영 대기.
 - [ ] 실제 Google OIDC 로그인으로 신규 가입 직후 승인 없이 사용 가능한지, 보호 URL·공유 링크로 복귀하는지, 로그인 상태에서 로그인 화면 접근 시 홈으로 이동하는지 확인
 - [x] 세션 갱신 후 기존 쿠키 무효화, 기기별 로그아웃, CSRF 헤더 누락 시 프로필 변경 거부 검증
-- [ ] HTTPS에서 세션 쿠키(`naru_session` `Secure; HttpOnly; SameSite=Lax; Path=/`)와 모든 변경 요청의 `X-CSRF-Token` 검증
+- [ ] HTTPS에서 세션 쿠키(`naru_session` `Secure; HttpOnly; SameSite=Lax; Path=/`)와 모든 변경 요청의 `X-CSRF-Token` 검증. [모의 인증·PostgreSQL 통합 시험](../crates/naru-http/tests/slice1_integration.rs)에서 `cookie_secure=true` 설정의 발급·갱신·삭제 응답 속성, 회전 전 CSRF 거부와 새 값으로 재갱신을 확인했다. 실제 HTTPS 연결과 전체 변경 API는 별도 검증 대상이다.
 - [x] 단위 테스트로 세션 유휴 7일·최대 30일 만료 경계 검증
 - [ ] [주입 시계와 PostgreSQL 통합 시험](../crates/naru-http/tests/slice1_integration.rs)에서 유휴 7일·절대 30일 경계 1초 전 자동 조회·갱신 성공과 경계 시점 만료·폐기를 확인했다. `develop` 반영 대기.
 - [ ] 로그인·비회원 링크·차단 안내 포함 전 화면 한·영 전환, 로그인 후 계정 언어 우선 적용

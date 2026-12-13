@@ -1,4 +1,5 @@
 """부모 Axum 프로세스의 업로드 경계와 RSS를 검사한다. Python 표준 라이브러리만 사용한다."""
+import hashlib
 import http.client
 import json
 import os
@@ -85,12 +86,18 @@ assert not (storage / ".uploads" / upload_id).exists()
 assert listing() == {}
 
 expected = {}
+expected_sha256 = {}
 baseline = rss()
 peak = baseline
 for size, status in [(0, 422), (1, 201), (GIB, 201), (GIB + 1, 413)]:
     conn = begin(size)
+    sent = hashlib.sha256()
     for offset in range(0, size, len(BLOCK)):
-        conn.send(BLOCK[:size - offset])
+        # 위치마다 다른 합성 바이트를 만들어 청크 순서가 바뀌어도 검출한다.
+        source = hashlib.shake_256(offset.to_bytes(8, "big"))
+        chunk = source.digest(min(len(BLOCK), size - offset))
+        sent.update(chunk)
+        conn.send(chunk)
         if offset % (8 * 1024 * 1024) == 0:
             peak = max(peak, rss())
     conn.send(END)
@@ -103,6 +110,7 @@ for size, status in [(0, 422), (1, 201), (GIB, 201), (GIB + 1, 413)]:
     if status == 201:
         assert result["sizeBytes"] == size
         expected[f"size-{size}.bin"] = size
+        expected_sha256[size] = sent.digest()
     else:
         assert result["code"] == ("EMPTY_FILE" if size == 0 else "FILE_TOO_LARGE")
     assert listing() == expected
@@ -112,3 +120,14 @@ for size, status in [(0, 422), (1, 201), (GIB, 201), (GIB + 1, 413)]:
 
 print(f"서버 RSS(KiB) 기준 {baseline}, 최대 관측 {peak}, 증가 {peak - baseline}")
 assert peak - baseline <= 64 * 1024
+
+# RSS 측정 후 수락된 두 크기의 실제 객체를 한 청크씩 독립적으로 읽는다.
+for path in (storage / "objects").glob("*/*"):
+    size = path.stat().st_size
+    stored = hashlib.sha256()
+    with path.open("rb") as file:
+        while chunk := file.read(len(BLOCK)):
+            stored.update(chunk)
+    assert stored.digest() == expected_sha256.pop(size), f"{size} B 저장 내용 불일치"
+    print(f"{size} B 전송·저장 SHA-256 일치")
+assert not expected_sha256

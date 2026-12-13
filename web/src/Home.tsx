@@ -6,6 +6,7 @@ import { ChevronDown, LogOut, Menu, Shield, UserRound, Boxes } from 'lucide-reac
 import { ApiError, catalog, type Action, type Category, type Service, type Session } from './api';
 import { Brand, Feedback, LanguageSwitch, Modal } from './Common';
 
+import { Profile, Settings } from './Profile';
 import { Drive } from './drive/Drive';
 
 function Disclosure({
@@ -85,11 +86,10 @@ function Account({ session, change, busy }: AccountProps) {
       }
     >
       <div className="account-name">{session.effectiveName}</div>
-      <button disabled>
+      <Link to="/profile">
         <UserRound size={16} />
         {t('profile')}
-        <small>{t('preparing')}</small>
-      </button>
+      </Link>
       {session.isAdmin && (
         <button disabled>
           <Shield size={16} />
@@ -242,7 +242,11 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
         <Account session={session} change={change} busy={busy} />
       </header>
       <main id="main" className={showDrive ? 'drive-main' : undefined}>
-        {query.isPending ? (
+        {location.pathname === '/profile' ? (
+          <Profile session={session} expire={expire} />
+        ) : location.pathname === '/profile/settings' ? (
+          <Settings scope={{ sessionId: session.sessionId, expire }} />
+        ) : query.isPending ? (
           <Feedback text={t('loading')} />
         ) : query.isError ? (
           <Feedback

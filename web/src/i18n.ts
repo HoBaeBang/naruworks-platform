@@ -4,6 +4,24 @@ import { initReactI18next } from 'react-i18next';
 export const deviceLanguage = navigator.language.toLowerCase().startsWith('en') ? 'en' : 'ko';
 
 const ko = {
+  prefs: {
+    name: '표시 이름',
+    rules: '한글·영문·숫자로 2~20자까지 입력하세요. 한글은 두 자리로 계산합니다.',
+    taken: '이미 사용 중이거나 예약된 이름입니다.',
+    usage: '드라이브 사용량',
+    saved: '변경 사항을 저장했습니다.',
+    settings: '계정 설정',
+    leave: '회원 탈퇴',
+    leaveInfo:
+      '탈퇴하면 모든 기기에서 로그아웃됩니다. 데이터 보관과 공유 변경 사항을 확인해 주세요.',
+    sure: '나루웍스에서 탈퇴할까요?',
+    retention:
+      '한국 시간으로 탈퇴한 날을 포함해 30일간 데이터를 보관합니다. 그 안에 같은 Google 계정으로 돌아오면 복구되며, 30일째가 끝나는 자정부터 영구 삭제 대상이 됩니다.',
+    links: '내가 공유한 파일은 보기만 가능해지고 편집과 다운로드가 중단됩니다.',
+    received: '다른 회원에게 받은 공유는 즉시 취소되며 재가입해도 복구되지 않습니다.',
+    confirm: '탈퇴 확정',
+    complete: '회원 탈퇴가 완료되었습니다.',
+  },
   public: {
     title: '공개 링크',
     create: '링크 만들기',
@@ -183,6 +201,25 @@ const ko = {
   skip: '본문으로 이동',
 };
 const en: typeof ko = {
+  prefs: {
+    name: 'Display name',
+    rules: 'Use 2–20 letters or digits. Each Korean syllable counts as two characters.',
+    taken: 'This name is already in use or reserved.',
+    usage: 'Drive usage',
+    saved: 'Changes saved.',
+    settings: 'Account settings',
+    leave: 'Delete account',
+    leaveInfo:
+      'Deleting your account signs you out on all devices. Review what happens to your data and shared files.',
+    sure: 'Delete your NaruWorks account?',
+    retention:
+      'We keep your data for 30 calendar days, including today in Korea. Sign in with the same Google account during that time to recover it. Permanent deletion starts at midnight after day 30.',
+    links: 'Files you shared become view-only. Editing and downloads stop.',
+    received:
+      'You immediately lose access to files shared with you. Rejoining will not restore access.',
+    confirm: 'Confirm deletion',
+    complete: 'Your account has been deleted.',
+  },
   public: {
     title: 'Public link',
     create: 'Create link',

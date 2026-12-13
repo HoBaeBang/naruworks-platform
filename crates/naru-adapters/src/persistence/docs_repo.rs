@@ -30,7 +30,7 @@ mod blocks;
 mod history;
 use super::drive_repo::PgDriveRepository;
 use super::sharing_repo::PgSharingRepository;
-use naru_core::application::docs::StorageFolder;
+use naru_core::application::docs::{StorageFolder, templates};
 use naru_core::domain::auth::SessionRecord;
 use naru_core::domain::drive::{resolve_conflict_name, validate_entry_name};
 
@@ -318,6 +318,16 @@ impl DocsRepository for PgDocsRepository {
     ) -> Result<(String, Vec<u8>), DomainError> {
         self.download_attachment(access, attachment, None).await
     }
+    async fn templates(
+        &self,
+        session: &SessionRecord,
+    ) -> Result<Vec<templates::Template>, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        self.authorize_member(&mut tx, session).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(templates::catalog().collect())
+    }
+
     async fn storage(&self, session: &SessionRecord) -> Result<Option<StorageFolder>, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         self.authorize_member(&mut tx, session).await?;
@@ -354,10 +364,12 @@ impl DocsRepository for PgDocsRepository {
         session: &SessionRecord,
         folder: Option<Uuid>,
         title: &str,
+        template_id: Option<&str>,
     ) -> Result<Uuid, DomainError> {
         let title = validate_entry_name(title)?;
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         self.authorize_member(&mut tx, session).await?;
+        let blocks = templates::initial_blocks(template_id)?;
         let owner = session.member_id;
         let parent = Self::select_folder(&mut tx, owner, folder).await?.id;
         let siblings =
@@ -384,8 +396,20 @@ impl DocsRepository for PgDocsRepository {
             .execute(&mut *tx)
             .await
             .map_err(db_error)?;
-        sqlx::query("INSERT INTO docs_blocks(document_id,id,position,body) VALUES($1,gen_random_uuid(),0,'')")
-            .bind(doc).execute(&mut *tx).await.map_err(db_error)?;
+        let mut insert = sqlx::QueryBuilder::new(
+            "INSERT INTO docs_blocks(document_id,id,position,parent_id,kind,body,marks,checked) ",
+        );
+        insert.push_values(blocks.iter().enumerate(), |mut row, (position, block)| {
+            row.push_bind(doc)
+                .push_bind(block.id)
+                .push_bind(position as i32)
+                .push_bind(block.parent_id)
+                .push_bind(&block.kind)
+                .push_bind(&block.text)
+                .push_bind(Json(&block.marks))
+                .push_bind(block.checked);
+        });
+        insert.build().execute(&mut *tx).await.map_err(db_error)?;
         tx.commit().await.map_err(db_error)?;
         Ok(doc)
     }

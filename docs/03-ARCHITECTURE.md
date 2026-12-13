@@ -181,9 +181,15 @@ naruworks-platform/
 **4.2 첫 문서 구현 범위**
 
 - `naru-docs`를 기본 숨김 상태로 등록한다. 공개된 경우 홈에서 Litpage 준비 타일 대신 나루닥스를 표시한다. 기존 파일과 서비스 설정은 보존한다. 운영 전환은 4.7에서 별도로 진행한다.
-- 새 문서 화면은 회원별 저장 위치를 조회한다. 미설정 또는 휴지통에 든 위치는 `null`을 반환한다. 생성 요청에 활성 폴더 ID를 보내면 본인 소유인지 확인한다. `null`이면 루트의 `naru-docs` 폴더를 재사용하거나 만든다. 선택 위치, 드라이브 항목, 파일, 문서, 첫 문단을 한 트랜잭션으로 저장한다. 위치 설정만 바꾸면 기존 파일은 이동하지 않는다.
-- 제목은 드라이브 항목 이름으로 관리한다. 소유자만 `expectedTitle`과 현재 이름이 일치할 때 변경할 수 있다. 본문은 줄바꿈을 포함한 일반 텍스트 한 문단(UTF-8 64 KiB)으로 시작한다. `headSeq`는 본문의 승인 순번이다. 재열기와 용량 계산은 PostgreSQL의 문단을 사용한다.
+- 새 문서 화면은 회원별 저장 위치를 조회한다. 미설정 또는 휴지통에 든 위치는 `null`을 반환한다. 생성 요청에 활성 폴더 ID를 보내면 본인 소유인지 확인한다. `null`이면 루트의 `naru-docs` 폴더를 재사용하거나 만든다. 선택 위치, 드라이브 항목, 파일, 문서, 초기 블록을 한 트랜잭션으로 저장한다. 위치 설정만 바꾸면 기존 파일은 이동하지 않는다.
+- 제목은 드라이브 항목 이름으로 관리한다. 소유자만 `expectedTitle`과 현재 이름이 일치할 때 변경할 수 있다. 빈 문서는 줄바꿈을 포함한 일반 텍스트 한 문단(UTF-8 64 KiB)으로 시작한다. `headSeq`는 본문의 승인 순번이다. 재열기와 용량 계산은 PostgreSQL의 문단을 사용한다.
 - 패키지 생성 전에는 `current_revision_id`가 비어 있다. 일반 파일 미리보기와 공개 링크는 제공하지 않는다. 공유받은 문서는 편집 또는 원문 읽기 권한이 있는 경우에만 열린다.
+
+**4.3 DOC-C2 내장 문서 템플릿**
+
+1. `GET /api/v1/docs/templates`는 로그인 세션과 나루닥스 이용 권한을 확인한다. [내장 목록](../crates/naru-core/src/application/docs_templates.rs)에서 언어와 버전이 포함된 ID, 언어, 제목, 설명, 문서 조회와 같은 형식의 블록을 반환한다. [미리보기](../web/src/docs/Templates.tsx)는 이 블록을 읽기 전용으로 그린다. 폴더와 파일을 만들거나 외부 서비스를 호출하지 않는다.
+2. `POST /api/v1/docs/documents`에 `title`, `folderId`와 선택한 `templateId`를 보낸다. ID를 생략하면 기존대로 빈 문단 하나로 시작한다. 서버는 CSRF와 회원 권한을 다시 확인하고, 등록되지 않은 템플릿은 422로 거부한다. 숨긴 서비스나 타인의 폴더는 404를 반환한다. 클라이언트가 보낸 블록은 허용하지 않는다.
+3. [문서 저장소](../crates/naru-adapters/src/persistence/docs_repo.rs)는 같은 버전의 원본에서 새 블록 ID와 부모 관계를 만들고 순서·종류·본문·서식·체크 상태를 `docs_blocks`에 일괄 저장한다. 기존 생성 트랜잭션이 커밋되면 201과 `documentId`를 반환한다. 도중에 실패하면 새 기본 폴더와 문서까지 롤백한다. 별도 테이블이나 원본과의 연결 없이 회원 소유의 일반 문서로 편집·재열기·복원 ZIP 생성을 처리한다.
 
 **4.2 문단 복원 버전**
 
@@ -386,7 +392,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
     - 문서 조회 시 각 블록에 `checked`를 반환한다. `setChecked`는 목표 상태를 불리언으로 보낸다. 같은 `changeId` 재전송은 최초 승인을 반환하고 체크리스트 이외의 대상은 422로 거부한다.
     - `batch`는 `operation.ids`에 선택한 ID를 문서 순서대로 넣고 첫 ID를 `blockId`로 보낸다. `operation.command`는 `up`, `down`, `duplicate`, `delete`를 지원한다. `createdBlockId`는 `null`이다. 클라이언트는 변경 전 기준 순번으로 전체 블록을 다시 조회해 복제본 ID와 순서를 반영한다.
     - 문서 조회의 `undo`와 `redo`는 실행 가능한 대상의 `seq`·`blockId`를 반환하고 대상이 없거나 보기 전용이면 `null`을 반환한다. 취소·다시 실행 요청은 원본 `blockId`, 현재 `baseSeq`, 새 `changeId`와 `operation.action`, `operation.targetSeq`를 보낸다. 응답의 `seq`는 새 승인 순번이고 `createdBlockId`는 `null`이다.
-  - **나루닥스 첫 문서**　`GET/PUT /docs/storage-folder`, `POST /docs/documents`, `PATCH /docs/documents/{id}`. 드라이브는 파일과 연결된 `documentId`로 연다.
+  - **나루닥스 첫 문서**　`GET/PUT /docs/storage-folder`, `GET /docs/templates`, `POST /docs/documents`(선택 항목 `templateId`), `PATCH /docs/documents/{id}`. 드라이브는 파일과 연결된 `documentId`로 연다.
   - **복원 제안**　`POST /docs/documents/{id}/restore`.
   - **추가 설계 대상**　DB·보기·폼·권한·자동화, 댓글·제안·검색·알림, 가져오기·내보내기는 각 단계에서 OpenAPI와 권한별 응답을 먼저 정의한다. 실시간 메시지는 별도로 버전 관리한다.
   - **Admin**: `GET /admin/members` (**20명 고정 페이지네이션**), `PUT /admin/members/{id}/suspension`, `GET /admin/open-sources`, `PUT /admin/open-sources/{id}/visibility`, `GET/POST/PATCH/DELETE /admin/categories[/{id}]`, `GET /admin/service-assignments`, `PUT /admin/services/{id}/category`

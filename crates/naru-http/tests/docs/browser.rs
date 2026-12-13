@@ -12,6 +12,10 @@ pub(super) async fn verify_editor(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::Editor).await;
 }
 
+pub(super) async fn verify_templates(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Templates).await;
+}
+
 pub(super) async fn verify_ime(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::KoreanIme).await;
 }
@@ -20,6 +24,7 @@ enum Suite {
     Live,
     Editor,
     KoreanIme,
+    Templates,
 }
 
 async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
@@ -80,6 +85,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .spawn()
         .expect("Node.js 실행 실패");
     let config = json!({
+        "templates": matches!(suite, Suite::Templates),
         "origin": format!("http://{addr}"),"doc":doc,"file":file,"member":guest.member,
         "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite
     });
@@ -110,6 +116,15 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .await
         .unwrap();
         assert_eq!(bodies, ["한 줄의 글", "나루", "🌊"]);
+        return;
+    }
+    if matches!(suite, Suite::Templates) {
+        let copies: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM docs_documents d JOIN drive_items f ON f.id=d.file_id
+                JOIN docs_storage_folders s ON s.member_id=f.owner_id AND s.folder_item_id=f.parent_id
+                WHERE f.owner_id=$1 AND d.id<>$2"
+        ).bind(owner.member).bind(doc).fetch_one(pool).await.unwrap();
+        assert_eq!(copies, 2, "확인한 두 사본만 선택한 폴더에 저장한다.");
         return;
     }
     if editor_suite {

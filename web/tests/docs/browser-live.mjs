@@ -15,11 +15,16 @@ import { blocks } from './blocks.mjs';
 import { readFileSync } from 'node:fs';
 import { chromium, expect } from '@playwright/test';
 import { createServer } from 'vite';
+import { templates } from './templates.mjs';
 
 const input = JSON.parse(readFileSync(0, 'utf8'));
 const vite = await createServer({
   logLevel: 'silent',
-  cacheDir: input.editorSuite ? 'node_modules/.vite-editor' : undefined,
+  cacheDir: input.templates
+    ? 'node_modules/.vite-templates'
+    : input.editorSuite
+      ? 'node_modules/.vite-editor'
+      : undefined,
   envFile: false,
   server: {
     host: '127.0.0.1',
@@ -328,6 +333,10 @@ try {
     await markdown(owner, url, step);
     await paste(owner, url, step);
     await attachments(owner, url, step);
+  } else if (input.templates) {
+    await templates(await open(input.owner), url, (label) => {
+      stage = label;
+    });
   } else await run();
 } catch (error) {
   console.error(
@@ -335,7 +344,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
+      /(?:bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

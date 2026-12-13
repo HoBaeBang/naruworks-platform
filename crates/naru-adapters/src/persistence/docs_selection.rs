@@ -179,7 +179,7 @@ pub(super) async fn apply(
         op => {
             if let Some(parent) = relocate(&rows, &mut children, first, op)? {
                 let leaf: bool = sqlx::query_scalar(
-                    "SELECT kind IN ('divider','table','code','math','mermaid','attachment','bookmark') FROM docs_blocks WHERE document_id=$1 AND id=$2",
+                    "SELECT kind IN ('divider','toc','table','code','math','mermaid','attachment','bookmark') FROM docs_blocks WHERE document_id=$1 AND id=$2",
                 )
                 .bind(document)
                 .bind(parent)
@@ -226,8 +226,8 @@ pub(super) async fn apply(
                 }
                 let (sources, targets): (Vec<_>, Vec<_>) = copies.into_iter().unzip();
                 sqlx::query(
-                    "INSERT INTO docs_blocks(document_id,id,position,body,kind,language,checked,marks,cells,attachment_id,image,last_seq,page_id)
-                     SELECT b.document_id,c.target,b.position+$4,b.body,b.kind,b.language,b.checked,b.marks,b.cells,b.attachment_id,b.image,$5,b.page_id
+                    "INSERT INTO docs_blocks(document_id,id,position,body,kind,language,checked,marks,cells,attachment_id,image,media,last_seq,page_id)
+                     SELECT b.document_id,c.target,b.position+$4,b.body,b.kind,b.language,b.checked,b.marks,b.cells,b.attachment_id,b.image,b.media,$5,b.page_id
                      FROM docs_blocks b JOIN unnest($2::uuid[],$3::uuid[]) c(source,target) ON b.id=c.source
                      WHERE b.document_id=$1"
                 ).bind(document).bind(sources).bind(targets).bind(rows.len() as i32).bind(seq)

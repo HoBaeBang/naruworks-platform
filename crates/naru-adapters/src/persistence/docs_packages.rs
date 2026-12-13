@@ -30,6 +30,8 @@ struct Block {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     image: Option<naru_core::application::docs::ImageDescription>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    media: Option<naru_core::application::docs::Media>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cells: Option<naru_core::application::docs::TableCells>,
@@ -169,6 +171,7 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
                 "> "
             }
             "divider" => "---",
+            "toc" => "[TOC]",
             "heading1" => "# ",
             "heading2" => "## ",
             "heading3" => "### ",
@@ -188,6 +191,10 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
             let label = if let Some(image) = &b.image {
                 markdown.push('!');
                 &image.alt
+            } else if let Some(media) = &b.media
+                && !media.description.is_empty()
+            {
+                &media.description
             } else {
                 &file.name
             };
@@ -211,6 +218,11 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
                     markdown.push('\n');
                 }
                 encoded = serde_json::to_string(image).map_err(failed)?;
+                &encoded
+            } else if let Some(media) = &b.media {
+                encoded =
+                    serde_json::to_string(&serde_json::json!({"name":file.name,"media":media}))
+                        .map_err(failed)?;
                 &encoded
             } else {
                 &file.name
@@ -366,7 +378,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     }
     let pages = super::docs_repo::pages::list(&mut tx, id).await?;
     let blocks = sqlx::query(
-        "SELECT page_id,id,attachment_id,image,parent_id,kind,language,checked,marks,cells,position,last_seq,body FROM docs_blocks
+        "SELECT page_id,id,attachment_id,image,media,parent_id,kind,language,checked,marks,cells,position,last_seq,body FROM docs_blocks
          LEFT JOIN unnest($2::uuid[]) WITH ORDINALITY AS tree(page,rank) ON page_id=tree.page
          WHERE document_id=$1 ORDER BY tree.rank NULLS FIRST,position",
     )
@@ -379,6 +391,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     .map(|r| Block {
         page_id:r.get("page_id"),
         attachment_id:r.get("attachment_id"),
+        media:r.get::<Option<sqlx::types::Json<naru_core::application::docs::Media>>,_>("media").map(|j|j.0),
         image:r.get::<Option<sqlx::types::Json<naru_core::application::docs::ImageDescription>>,_>("image").map(|j|j.0),
         language:r.get("language"),cells:r.get::<Option<sqlx::types::Json<_>>,_>("cells").map(|j|j.0),marks:r.get::<sqlx::types::Json<_>,_>("marks").0,checked:r.get("checked"),kind:r.get("kind"),id: r.get("id"),parent_id:r.get("parent_id"),
         position: r.get("position"),

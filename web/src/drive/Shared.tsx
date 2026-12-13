@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { FilePenLine, Download, Eye, Users } from 'lucide-react';
+import { FileRow } from './FileRow';
 import { Feedback, Modal } from '../Common';
 import { get, change, ApiError } from '../api';
 import { type Item, type Scope, useDriveError } from './model';
@@ -106,12 +107,14 @@ export function Shared({ scope }: { scope: Scope }) {
                 const edit = editable(file);
                 const Action = edit ? FilePenLine : Eye;
                 return (
-                  <tr
+                  <FileRow
                     key={file.fileId}
+                    item={item}
+                    expire={scope.expire}
                     onClick={() =>
                       file.documentId ? navigate('/docs/' + file.documentId) : select(file.fileId)
                     }
-                    data-active={file.fileId === id}
+                    active={file.fileId === id}
                   >
                     <td>
                       <button className="item-name">
@@ -133,7 +136,7 @@ export function Shared({ scope }: { scope: Scope }) {
                         <Action size={17} />
                       </button>
                     </td>
-                  </tr>
+                  </FileRow>
                 );
               })}
             </tbody>

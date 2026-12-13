@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use naru_core::application::docs::inline::{self, InlineMark};
 use naru_core::application::docs::{
-    Attachment, FileUpload, ImageDescription, MAX_ATTACHMENT_BYTES, PdfPage,
+    Attachment, FileUpload, ImageDescription, MAX_ATTACHMENT_BYTES, Media, PdfPage,
 };
 use naru_core::application::docs::{
     DocsRepository, DocumentAccess, DocumentHead, DocumentSnapshot, Paragraph, ParagraphChange,
@@ -473,7 +473,7 @@ impl DocsRepository for PgDocsRepository {
         let pages = pages::list(&mut tx, access.document_id).await?;
         let full_snapshot = after.is_none_or(|seq| seq < structure_seq);
         let blocks = sqlx::query(
-            "SELECT b.id, parent_id, kind, language, checked, marks, cells, body, last_seq, b.image,
+            "SELECT b.id, parent_id, kind, language, checked, marks, cells, body, last_seq, b.image, b.media,
               CASE WHEN a.id IS NOT NULL THEN jsonb_build_object('pdf',a.pdf,'id',a.id,'name',a.name,'size',a.size_bytes,'mime',a.mime,'sha256',a.sha256) END AS attachment
             FROM docs_blocks b LEFT JOIN docs_attachments a ON a.document_id=b.document_id AND a.id=b.attachment_id
             WHERE b.document_id = $1 AND last_seq > $2 AND b.page_id IS NOT DISTINCT FROM $3 ORDER BY position",
@@ -485,6 +485,7 @@ impl DocsRepository for PgDocsRepository {
         .map_err(db_error)?
         .into_iter()
         .map(|r| Paragraph {
+            media:r.get::<Option<Json<Media>>,_>("media").map(|j|j.0),
             image:r.get::<Option<Json<ImageDescription>>,_>("image").map(|j|j.0),
             attachment:r.get::<Option<Json<Attachment>>,_>("attachment").map(|j|j.0),
             marks:r.get::<Json<Vec<InlineMark>>,_>("marks").0, parent_id:r.get("parent_id"),
@@ -595,6 +596,15 @@ impl DocsRepository for PgDocsRepository {
             return Err(DomainError::Unprocessable {
                 code: "TABLE_TEXT",
                 message: "일반 표는 표 편집에서 변경해 주세요.".into(),
+            });
+        }
+        if block.get::<&str, _>("kind") == "toc" {
+            if change.base_seq < head.head_seq {
+                return Err(resync());
+            }
+            return Err(DomainError::Unprocessable {
+                code: "TOC_TEXT",
+                message: "목차에는 본문을 입력할 수 없습니다.".into(),
             });
         }
         if block.get::<String, _>("kind") == "divider" {

@@ -40,6 +40,12 @@ pub struct AttachmentInfo {
 }
 
 #[derive(Serialize, ToSchema)]
+pub struct MediaInfo {
+    mime: String,
+    description: String,
+}
+
+#[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageInfo {
     alt: String,
@@ -49,6 +55,8 @@ pub struct ImageInfo {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Block {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    media: Option<MediaInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     image: Option<ImageInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -246,6 +254,10 @@ pub async fn get_document(
             .into_iter()
             .map(|b| Block {
                 block_id: b.id,
+                media: b.media.map(|m| MediaInfo {
+                    mime: m.mime,
+                    description: m.description,
+                }),
                 image: b.image.map(|i| ImageInfo {
                     alt: i.alt,
                     caption: i.caption,
@@ -533,6 +545,9 @@ pub enum BlockCommand {
         language: Option<String>,
         text: String,
     },
+    SetMediaDescription {
+        description: String,
+    },
     SetImage {
         alt: String,
         caption: String,
@@ -676,6 +691,9 @@ pub async fn edit_block(
             language,
             text,
         },
+        BlockCommand::SetMediaDescription { description } => {
+            BlockOperation::SetMediaDescription { description }
+        }
         BlockCommand::SetImage { alt, caption } => {
             BlockOperation::SetImage(naru_core::application::docs::ImageDescription {
                 alt,

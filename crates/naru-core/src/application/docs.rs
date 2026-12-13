@@ -138,7 +138,14 @@ pub struct ImageDescription {
     pub caption: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+pub struct Media {
+    pub mime: String,
+    pub description: String,
+}
+
 pub struct Paragraph {
+    pub media: Option<Media>,
     pub image: Option<ImageDescription>,
     pub attachment: Option<Attachment>,
     pub language: Option<String>,
@@ -176,8 +183,13 @@ pub enum BlockOperation {
         position: i32,
     },
     Replace(inline::Replacement),
+    SetMediaDescription {
+        description: String,
+    },
     SetImage(ImageDescription),
     Attach {
+        #[serde(skip)]
+        media: Option<Media>,
         #[serde(skip)]
         image: bool,
         #[serde(skip)]

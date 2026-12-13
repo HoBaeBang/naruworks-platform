@@ -2,7 +2,15 @@ import { useLayoutEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight, Download, Link2Off, LayoutGrid, Eye } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Link2Off,
+  LayoutGrid,
+  ListTree,
+  Eye,
+} from 'lucide-react';
 import { Brand, Feedback, Footer, LanguageSwitch } from './Common';
 import { deviceLanguage } from './i18n';
 import { ApiError } from './api';
@@ -68,10 +76,16 @@ export function PublicViewer({ linkKey }: { linkKey: string }) {
     <div className="shell plain public-shell">
       <header>
         <Brand to="/login" />
-        <Link to="/login" className="public-apps" aria-label={t('switcher')}>
-          <LayoutGrid size={18} />
-          <span>{t('switcher')}</span>
-        </Link>
+        <nav className="public-nav">
+          <Link to="/login" className="public-apps" aria-label={t('switcher')}>
+            <LayoutGrid size={18} />
+            <span>{t('switcher')}</span>
+          </Link>
+          <Link to="/login" className="public-apps" aria-label={t('category')}>
+            <ListTree size={18} />
+            <span>{t('category')}</span>
+          </Link>
+        </nav>
         <LanguageSwitch
           select={(lang) => {
             sessionStorage.setItem('naru.language', lang);

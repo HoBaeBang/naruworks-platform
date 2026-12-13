@@ -44,7 +44,7 @@ async function open(cookie, readOnly = false, observe) {
   await context.addCookies([{ name, value, url, httpOnly: true, sameSite: 'Lax' }]);
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
-  if (input.recipient) {
+  if (input.recipient || input.publicLinks) {
     await page.goto(url + '/drive');
     return page;
   }
@@ -301,7 +301,13 @@ async function run() {
   expect((await snapshot()).headSeq).toBe(saved.headSeq + 1);
 }
 try {
-  if (input.recipient) {
+  if (input.publicLinks) {
+    const { publicLinks } = await import('../public-links-live.mjs');
+    const visitor = await browser.newContext({ locale: 'ko-KR' });
+    await publicLinks(await open(input.owner), await visitor.newPage(), (label) => {
+      stage = label;
+    });
+  } else if (input.recipient) {
     const { memberSharing } = await import('../member-sharing-live.mjs');
     await memberSharing(await open(input.owner), await open(input.guest), input.recipient, (label) => {
       stage = label;
@@ -344,7 +350,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:member-sharing-live|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
+      /(?:public-links-live|drive-browser|member-sharing-live|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

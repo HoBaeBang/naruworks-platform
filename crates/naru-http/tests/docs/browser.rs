@@ -20,7 +20,12 @@ pub(super) async fn verify_member_sharing(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::MemberSharing).await;
 }
 
+pub(super) async fn verify_public_links(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::PublicLinks).await;
+}
+
 enum Suite {
+    PublicLinks,
     MemberSharing,
     Live,
     Editor,
@@ -37,7 +42,10 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         doc,
         ..
     } = fixture;
-    let recipient = if matches!(suite, Suite::MemberSharing) {
+    let public_links = matches!(suite, Suite::PublicLinks);
+    let recipient = if public_links {
+        None
+    } else if matches!(suite, Suite::MemberSharing) {
         // 실제 회원 검색이 가능한 합성 주소만 만들고 공유 권한은 화면에서 부여한다.
         let address = format!("{}@example.invalid", guest.member);
         sqlx::query("UPDATE members SET google_email=$1 WHERE id=$2")
@@ -100,10 +108,14 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .kill_on_drop(true)
         .spawn()
         .expect("Node.js 실행 실패");
-    let config = json!({
-        "origin": format!("http://{addr}"),"doc":doc,"file":file,"member":guest.member,
-        "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite,"recipient":recipient
-    });
+    let config = if public_links {
+        json!({"origin": format!("http://{addr}"), "owner":owner.cookie, "publicLinks":true})
+    } else {
+        json!({
+            "origin": format!("http://{addr}"), "doc":doc, "file":file, "member":guest.member,
+            "owner":owner.cookie, "guest":guest.cookie, "editorSuite":editor_suite, "recipient":recipient
+        })
+    };
     child
         .stdin
         .take()
@@ -122,7 +134,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         std::fs::remove_dir_all(root).unwrap();
     }
     assert!(status.success(), "브라우저 통합 검사 실패");
-    if matches!(suite, Suite::MemberSharing) {
+    if public_links || matches!(suite, Suite::MemberSharing) {
         return;
     }
     if matches!(suite, Suite::KoreanIme) {

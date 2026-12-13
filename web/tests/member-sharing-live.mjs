@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+import { upload } from './drive-browser.mjs';
 
 export async function memberSharing(owner, guest, recipient, step) {
   const name = '회의 기록.txt';
@@ -10,19 +11,7 @@ export async function memberSharing(owner, guest, recipient, step) {
   const role = dialog.getByRole('combobox', { name: '권한' });
   const editor = guest.getByRole('textbox', { name: '파일 내용' });
   step('소유자 파일 업로드');
-  await click(owner, '업로드');
-  const [response] = await Promise.all([
-    owner.waitForResponse('**/drive/uploads/file'),
-    owner.getByLabel('파일 선택').setInputFiles({
-      name,
-      mimeType: 'text/plain',
-      buffer: Buffer.from(original),
-    }),
-  ]);
-  expect(response.status()).toBe(201);
-  await expect(dialog.getByText('파일 1개를 올렸습니다.')).toBeVisible();
-  await owner.keyboard.press('Escape');
-  const { id } = await response.json();
+  const { id } = await upload(owner, name, 'text/plain', Buffer.from(original));
   const path = new URL('/api/v1/drive/files/' + id, guest.url());
   const status = async (action) => (await guest.request.get(path.href + '/' + action)).status();
 

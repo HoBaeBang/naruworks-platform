@@ -145,8 +145,11 @@ S-10 콜백 전환과 썸네일 생성·조회는 서버 작업 후 연결한다
   - 전용 PostgreSQL 16 시험 DB와 웹 의존성·Chromium을 준비한 뒤 저장소 루트에서 `cargo test -p naru-http --test docs_sync browser_live_member_sharing -- --ignored --test-threads=1`로 실행한다. 실제 Axum·Vite 서버와 임시 스키마·저장소를 사용한다. `develop` 반영 전이다.
 - [x] [공개 링크 브라우저 시험](../web/tests/public.spec.ts)에서 소유자 설정·복사·비활성화·삭제, 비회원 전용 열람, 한영 전환, PDF 이동과 다운로드 제한, 열람 불가 안내를 모의 API로 확인했다.
 - [ ] 실제 두 브라우저에서 공개 링크 주소 복사·다운로드 허용 토글, 만료·비밀번호 없는 보기 전용 화면과 편집 차단, 다운로드 금지 시 이미지·PDF 쪽 표시 확인
+  - [공개 링크 연동 시험](../web/tests/public-links-live.mjs)은 위 시험 환경에 Poppler의 `pdftoppm`을 준비하고 `cargo test -p naru-http --test docs_sync browser_live_public_links -- --ignored --test-threads=1`로 실행한다. 소유자의 복사 결과는 시험 페이지 메모리에서만 보관한다. 세션이 없는 별도 Chromium 컨텍스트로 열어 이미지 축소본, [PDF 쪽 이동](assets/public-links/visitor-header.png), 다운로드 금지·허용·재차단과 편집 차단을 확인한다.
 - [ ] 꺼짐·휴지통·삭제·탈퇴 삭제 등 불가 사유와 무관한 비회원 단일 안내 확인
+  - 공개 링크 끄기와 링크 삭제에서 같은 안내를 확인했다. 휴지통·탈퇴 삭제는 이 시험에 포함하지 않는다.
 - [ ] 비회원 링크 헤더에 로그인 버튼 표시, 로고·카테고리·서비스 전환 클릭 시 로그인 화면 이동 확인
+  - [좁은 화면](assets/public-links/visitor-mobile.png)에서 한영 전환과 헤더 네 경로의 로그인 화면 이동을 확인했다. 실제 로그인과 로그인 후 원래 주소 복귀는 별도 검증 대상이다. `develop` 반영 전이다.
 - [x] [웹 7차 브라우저 시험](../web/tests/admin.spec.ts)에서 일반 회원 홈 이동, [회원 목록](assets/admin/members.png) 20명 고정 페이지, 정지 취소·확인과 해제, [서비스 노출 전환](assets/admin/services.png), [카테고리](assets/admin/categories.png) 중복·삭제 차단과 재배정을 모의 API로 확인했다.
 - [x] PostgreSQL 통합 시험에서 나루닥스 숨김·노출, 감사 기록, 기존 오픈소스 API 호환, 드라이브 제외, 일반 회원 및 CSRF 거부, 홈 타일 중복 방지를 확인했다.
 - [ ] 정지 확인창, 정지 후 **5분 이내** 열린 세션 갱신·나루닥스 진입 차단, 탈퇴·재가입 시 정지 유지 확인

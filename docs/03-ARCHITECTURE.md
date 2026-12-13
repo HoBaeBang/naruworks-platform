@@ -300,6 +300,14 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 2. [블록 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 문서 편집 권한과 순번을 검사하고 자식이 없는 빈 본문 또는 기존 북마크에만 적용한다. [링크 검증](../crates/naru-core/src/application/docs_inline.rs)은 한 줄 제목 1~300자와 사용자 정보가 없는 HTTP·HTTPS 주소를 확인한다. 주소는 정규화 전후 2,048바이트까지 허용한다. 같은 변경의 재전송에는 최초 승인 순번을 돌려준다.
 3. [마이그레이션](../crates/naru-adapters/migrations/20261213000016_docs_bookmarks.sql)에서 `docs_blocks.kind`에 `bookmark`를 추가한다. 제목은 `body`, 주소는 제목 전체를 덮는 UTF-16 범위의 단일 `link` 서식에 저장한다. 기존 복제·실행 취소·다시 실행과 복원 ZIP에서 둘을 같이 보존한다. 일반 입력·서식·일괄 바꾸기와 자식 중첩은 차단한다. [내보내기](../crates/naru-adapters/src/persistence/docs_packages.rs)는 Markdown 링크와 CSV의 제목·주소 JSON을 생성한다.
 
+**4.3 동영상·오디오 첨부와 재생**
+
+1. `POST /api/v1/docs/documents/{id}/attachments`는 기존 한도(파일당 10 MiB, 문서당 32 MiB)를 적용한다. [첨부 저장소](../crates/naru-adapters/src/persistence/docs_attachments.rs)는 이미지·PDF를 제외하고 `file-format`으로 파일 내용을 판별한다. 영상은 MP4·M4V·MOV·WebM·Ogg Theora, 소리는 MP3·M4A·오디오 MP4·AAC·Ogg Vorbis/Opus/FLAC·WAV·FLAC을 구분한다. 인식하지 못한 파일과 기존 일반 첨부는 파일 카드로 유지한다.
+2. [마이그레이션](../crates/naru-adapters/migrations/20261213000017_docs_media.sql)은 `docs_blocks.media`에 재생 형식 `mime`과 대체 설명 `description`을 JSONB로 보관한다. 문서 조회 응답은 해당 블록에만 `media`를 포함한다. 원본의 업로드 MIME과 분리하며, 복제본끼리 같은 원본을 써도 설명은 독립적이다.
+3. [재생 버튼](../web/src/docs/media.ts)을 누르면 `GET /api/v1/docs/documents/{id}/attachments/{attachment}`에서 권한과 현재 참조, 크기와 SHA-256을 확인한 뒤 `application/octet-stream`과 `private, no-store`로 응답한다. 웹은 파일 전체를 받아 서버가 판별한 형식으로 Blob URL을 만들고 브라우저에서 재생·탐색한다. 브라우저에 따라 지원 코덱이 다르다. 스트리밍과 서버 변환은 사용하지 않는다.
+4. 정지·블록 삭제·문서 종료 시 요청을 취소하고 재생 주소를 해제한다. 401·403·404는 접근 불가로 처리한다. 다운로드 금지 열람자에게 제공할 변환본이 없어 기존 문서 접근 제한을 유지한다. 권한 회수 시 실시간 연결에서 권한을 다시 확인하고 플레이어를 제거한다.
+5. `POST /api/v1/docs/documents/{id}/blocks`의 `setMediaDescription`은 미디어 블록에서만 제어 문자 없는 설명을 1,000자까지 받는다. 복제·실행 취소·다시 실행과 복원 ZIP의 `document.json`에 설명과 재생 형식을 보존한다. Markdown 링크에는 설명이 있으면 설명을, 없으면 파일명을 쓴다. CSV에는 파일명과 미디어 정보를 JSON으로 담는다.
+
 **4.3 날짜와 페이지 멘션**
 
 1. `GET /api/v1/docs/documents/{id}/mention-targets?q=`는 현재 문서의 편집 권한을 확인한 뒤 [대상 검색](../crates/naru-adapters/src/persistence/docs_mentions.rs)을 실행한다. 현재 문서를 제외하고 제목에 검색어가 포함된 문서를 최근 수정 순으로 최대 12개 반환한다. 소유자, 편집자, 다운로드가 허용된 열람자만 조회할 수 있다. 휴지통의 문서와 하위 항목은 제외한다.

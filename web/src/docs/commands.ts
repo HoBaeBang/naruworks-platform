@@ -20,6 +20,7 @@ export type Operation =
   | Markdown
   | Paste
   | import('./attachments').Attach
+  | { action: 'setMediaDescription'; description: string }
   | ({ action: 'setImage' } & import('./images').ImageDescription)
   | {
       action: 'formatRanges';
@@ -63,7 +64,7 @@ export function controls(
   table: (p: Paragraph) => void,
   source: OpenSource,
   format: (rows: Paragraph[]) => void,
-  pick: (p: Paragraph) => void,
+  pick: (p: Paragraph, accept?: string) => void,
   bookmark: (p: Paragraph) => void,
 ) {
   const visible = () => ordered().filter((p) => !p.row.hidden);
@@ -107,7 +108,16 @@ export function controls(
     function option(
       icon: string,
       name: string,
-      op: Operation | SourceKind | 'select' | 'mention' | 'table' | 'file' | 'bookmark',
+      op:
+        | Operation
+        | SourceKind
+        | 'select'
+        | 'mention'
+        | 'table'
+        | 'file'
+        | 'video'
+        | 'audio'
+        | 'bookmark',
       disabled = false,
     ) {
       const el = button('', name);
@@ -155,6 +165,7 @@ export function controls(
       el.onclick = () => {
         close();
         if (op === 'bookmark') return bookmark(p);
+        if (op === 'video' || op === 'audio') return pick(p, op + '/*');
         if (op === 'file') return pick(p);
         if (op === 'table') return table(p);
         if (op === 'mention') return mention(p);
@@ -231,6 +242,8 @@ export function controls(
     actions.textContent = label('블록 편집', 'Edit block');
     box.append(actions);
     option('@', command('날짜·페이지 멘션', 'Date or page mention'), 'mention', p.leaf);
+    option('▶', command('동영상', 'Video', '영상', '비디오', 'mp4', 'webm'), 'video');
+    option('♫', command('오디오', 'Audio', '음성', '음원', '음악', 'mp3', 'wav'), 'audio');
     option('＋', command('파일 첨부', 'Attach file', '이미지', 'image', 'pdf'), 'file');
     option('+', command('아래에 추가', 'Add below'), { action: 'add' });
     option('⧉', command('복제', 'Duplicate'), { action: 'duplicate' });

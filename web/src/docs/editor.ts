@@ -12,7 +12,7 @@ import { bindBookmarks } from './bookmarks';
 import { bindSources } from './source';
 import { bindTables } from './table';
 import { bindMentions } from './mentions';
-import { bindImages, type ImageDescription } from './images';
+import { bindDescriptions, type ImageDescription } from './images';
 import { bindAttachments, upload, type Attachment } from './attachments';
 import { bindPaste } from './paste';
 import { bindMarkdown } from './markdown';
@@ -42,6 +42,7 @@ export type Snapshot = {
     marks: InlineMark[];
     language?: string;
     attachment?: Attachment;
+    media?: import('./media').Media;
     image?: ImageDescription;
     cells?: string[][];
     checked: boolean;
@@ -100,7 +101,7 @@ export function mountEditor(
   const blockLocked = () => locked() || ordered().some((p) => p.composing);
   const bookmarks = bindBookmarks(issue, blockLocked, abort.signal);
   const sources = bindSources(issue, blockLocked, abort.signal);
-  const images = bindImages(issue, blockLocked, abort.signal);
+  const descriptions = bindDescriptions(issue, blockLocked, abort.signal);
   const tables = bindTables(issue, blockLocked, abort.signal);
   const formatting = bindFormatting(
     editor,
@@ -129,7 +130,7 @@ export function mountEditor(
     () => stopped || conflict || refresh || undoAfterSave || Boolean(task),
     tables.open,
     sources.open,
-    images.open,
+    descriptions.open,
     bookmarks.open,
     path,
     abort.signal,
@@ -413,6 +414,7 @@ export function mountEditor(
       p.language = b.language;
       p.attachment = b.attachment;
       p.image = b.image;
+      p.media = b.media;
       p.checked = b.checked;
       p.row.dataset.checked = String(b.checked);
       p.nest(b.parentId, b.parentId ? (paragraphs.get(b.parentId)?.depth ?? 0) + 1 : 0);
@@ -442,8 +444,11 @@ export function mountEditor(
       keep.has(applied.source.id)
     )
       applied.source.view.setProps({ editable: () => true });
-    if (applied?.operation.action === 'setImage') {
-      images.close();
+    if (
+      applied?.operation.action === 'setImage' ||
+      applied?.operation.action === 'setMediaDescription'
+    ) {
+      descriptions.close();
       if (!undoAfterSave && keep.has(applied.source.id) && !applied.source.row.hidden)
         applied.source.row.querySelector<HTMLButtonElement>('.image-tools button')?.focus();
     } else if (
@@ -525,7 +530,7 @@ export function mountEditor(
   function hold() {
     conflict = true;
     bookmarks.reject();
-    images.reject();
+    descriptions.reject();
     tables.reject();
     sources.reject();
     mentions.close();
@@ -776,6 +781,7 @@ export function mountEditor(
         [409, 422].includes(error.status) &&
         (task?.operation.action === 'setBookmark' ||
           task?.operation.action === 'setImage' ||
+          task?.operation.action === 'setMediaDescription' ||
           task?.operation.action === 'setTable' ||
           task?.operation.action === 'setSource') &&
         !task.receipt &&
@@ -785,7 +791,7 @@ export function mountEditor(
         task = undefined;
         resumeHistory();
         bookmarks.reject();
-        images.reject();
+        descriptions.reject();
         tables.reject();
         sources.reject();
         refresh = true;
@@ -892,7 +898,7 @@ export function mountEditor(
       (bookmarks.dirty() ||
         sources.dirty() ||
         tables.dirty() ||
-        images.dirty() ||
+        descriptions.dirty() ||
         dirtyTitle?.() ||
         task ||
         pending ||

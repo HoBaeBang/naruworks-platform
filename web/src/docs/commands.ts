@@ -2,6 +2,7 @@ import type { Paragraph } from './paragraph';
 import { blockSelection, button, label, type Batch } from './selection';
 export type Operation =
   | Batch
+  | { action: 'setChecked'; checked: boolean }
   | { action: 'convert'; kind: string }
   | { action: 'move'; position: number }
   | { action: 'split'; offset: number }
@@ -22,14 +23,17 @@ export function controls(
   issue: (p: Paragraph, op: Operation) => void,
   locked: () => boolean,
 ) {
-  const selection = blockSelection(editor, ordered, issue, locked);
+  const visible = () => ordered().filter((p) => !p.row.hidden);
+  const selection = blockSelection(editor, visible, issue, locked);
   let menu: HTMLDivElement | undefined;
   let dragging: Paragraph | undefined;
   function close() {
     selection.reset();
     menu?.remove();
     menu = undefined;
-    editor.querySelector('[aria-expanded=true]')?.setAttribute('aria-expanded', 'false');
+    editor
+      .querySelector('.block-handle[aria-expanded=true]')
+      ?.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', outside, true);
     document.removeEventListener('focusin', outside, true);
   }
@@ -58,12 +62,19 @@ export function controls(
       el.append(marker, name);
       el.setAttribute('role', 'menuitem');
       el.disabled = disabled;
+      if (disabled && op !== 'select' && op.action === 'convert' && op.kind === 'divider') {
+        el.title = label(
+          '하위 블록이 없는 빈 문단에서만 사용할 수 있습니다.',
+          'Use an empty block without children.',
+        );
+      }
       if (op !== 'select' && op.action === 'convert' && p.row.dataset.kind === op.kind)
         el.dataset.selected = 'true';
       el.onclick = () => {
         close();
         if (op === 'select') return selection.toggle(p);
-        p.view.focus();
+        if (p.row.dataset.kind === 'divider') p.focus(0);
+        else p.view.focus();
         issue(p, op);
       };
       box.append(el);
@@ -73,6 +84,16 @@ export function controls(
       option('H' + n, label('제목 ', 'Heading ') + n, { action: 'convert', kind: 'heading' + n });
     option('•', label('글머리 목록', 'Bulleted list'), { action: 'convert', kind: 'bullet' });
     option('❝', label('인용', 'Quote'), { action: 'convert', kind: 'quote' });
+    option('1.', label('번호 목록', 'Numbered list'), { action: 'convert', kind: 'numbered' });
+    option('☑', label('체크리스트', 'Checklist'), { action: 'convert', kind: 'checklist' });
+    option('▸', label('토글', 'Toggle'), { action: 'convert', kind: 'toggle' });
+    option('ⓘ', label('콜아웃', 'Callout'), { action: 'convert', kind: 'callout' });
+    option(
+      '―',
+      label('구분선', 'Divider'),
+      { action: 'convert', kind: 'divider' },
+      Boolean(p.text) || list[index + 1]?.parentId === p.id,
+    );
     const actions = document.createElement('strong');
     actions.textContent = label('블록 편집', 'Edit block');
     box.append(actions);
@@ -82,7 +103,12 @@ export function controls(
       down = neighbor(list, index, 1);
     option('↑', label('위로 이동', 'Move up'), { action: 'move', position: up }, up < 0);
     option('↓', label('아래로 이동', 'Move down'), { action: 'move', position: down }, down < 0);
-    option('→', label('들여쓰기', 'Indent'), { action: 'indent' }, up < 0);
+    option(
+      '→',
+      label('들여쓰기', 'Indent'),
+      { action: 'indent' },
+      up < 0 || list[up].row.dataset.kind === 'divider',
+    );
     option('←', label('내어쓰기', 'Outdent'), { action: 'outdent' }, !p.parentId);
     option('−', label('삭제', 'Delete'), { action: 'delete' }, list.length === 1);
     option('☑', label('여러 블록 선택', 'Select blocks'), 'select');
@@ -91,7 +117,8 @@ export function controls(
       const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
       if (e.key === 'Escape') {
         close();
-        p.view.focus();
+        if (p.row.dataset.kind === 'divider') p.focus(0);
+        else p.view.focus();
         e.preventDefault();
       }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -184,7 +211,8 @@ export function controls(
       'keydown',
       (e) => {
         if (
-          !p.view.dom.contains(e.target as Node) ||
+          (!p.view.dom.contains(e.target as Node) &&
+            !(e.target instanceof Element && e.target.matches('.doc-divider'))) ||
           !p.view.editable ||
           e.isComposing ||
           p.composing ||
@@ -199,13 +227,36 @@ export function controls(
           e.stopPropagation();
         }
         if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey && !locked()) {
-          if (e.shiftKey ? p.parentId !== null : neighbor(ordered(), index, -1) >= 0) {
+          const list = ordered(),
+            prev = neighbor(list, index, -1);
+          if (
+            e.shiftKey
+              ? p.parentId !== null
+              : prev >= 0 && list[prev].row.dataset.kind !== 'divider'
+          ) {
             consume();
             issue(p, { action: e.shiftKey ? 'outdent' : 'indent' });
           }
         } else if (e.key === '/' && !p.text && !e.metaKey && !e.ctrlKey && !locked()) {
           consume();
           open(p, handle);
+        } else if (e.key === 'Enter' && p.row.dataset.kind === 'divider') {
+          consume();
+          issue(p, { action: 'add' });
+        } else if (
+          e.key === 'Enter' &&
+          (e.ctrlKey || e.metaKey) &&
+          p.row.dataset.kind === 'checklist'
+        ) {
+          consume();
+          if (!locked()) issue(p, { action: 'setChecked', checked: !p.checked });
+        } else if (
+          e.key === 'Enter' &&
+          (e.ctrlKey || e.metaKey) &&
+          p.row.dataset.kind === 'toggle'
+        ) {
+          consume();
+          p.row.querySelector<HTMLButtonElement>('.doc-toggle')?.click();
         } else if (e.key === 'Enter' && !e.shiftKey && selection.empty) {
           consume();
           issue(p, { action: 'split', offset: selection.from - 1 });
@@ -224,7 +275,8 @@ export function controls(
           !e.metaKey
         ) {
           const up = e.key === 'ArrowUp';
-          const other = ordered()[index + (up ? -1 : 1)];
+          const list = visible();
+          const other = list[list.indexOf(p) + (up ? -1 : 1)];
           if (other && selection.from === (up ? 1 : p.text.length + 1)) {
             consume();
             other.focus(up ? other.text.length : 0);

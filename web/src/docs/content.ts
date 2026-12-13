@@ -1,0 +1,104 @@
+import type { Paragraph } from './paragraph';
+import type { Operation } from './commands';
+import { button, label } from './selection';
+
+// 접힌 상태는 이 편집기를 열어 둔 동안에만 유지한다. 숨은 자식도 동기화는 계속한다.
+export function contentBlocks(
+  ordered: () => Paragraph[],
+  issue: (p: Paragraph, op: Operation) => void,
+  locked: () => boolean,
+) {
+  const folded = new Set<string>();
+  function layout() {
+    const list = ordered();
+    let hiddenBelow = Infinity;
+    const numbers = new Map<string | null, number>();
+    for (const p of list) {
+      const kind = p.row.dataset.kind;
+      if (p.depth <= hiddenBelow) hiddenBelow = Infinity;
+      p.row.hidden = p.depth > hiddenBelow;
+      if (kind === 'toggle') {
+        const closed = folded.has(p.id);
+        if (closed && !p.row.hidden) hiddenBelow = p.depth;
+        const toggle = p.row.querySelector<HTMLButtonElement>('.doc-toggle');
+        if (toggle) {
+          toggle.setAttribute('aria-expanded', String(!closed));
+          toggle.title = closed
+            ? label('하위 블록 펼치기', 'Expand blocks')
+            : label('하위 블록 접기', 'Collapse blocks');
+          toggle.setAttribute('aria-label', toggle.title);
+        }
+      }
+      if (kind === 'numbered') {
+        const n = (numbers.get(p.parentId) ?? 0) + 1;
+        numbers.set(p.parentId, n);
+        p.row.dataset.number = String(n);
+      } else numbers.delete(p.parentId);
+    }
+  }
+  function reveal(p: Paragraph) {
+    const byId = new Map(ordered().map((row) => [row.id, row]));
+    let parent = p.parentId;
+    while (parent) {
+      folded.delete(parent);
+      parent = byId.get(parent)?.parentId ?? null;
+    }
+    layout();
+  }
+  function render(editable: boolean) {
+    const list = ordered();
+    const toggles = new Set<string>();
+    for (const [i, p] of list.entries()) {
+      const kind = p.row.dataset.kind;
+      const old = p.row.querySelector<HTMLElement>('.doc-marker');
+      const focused = old && document.activeElement === old;
+      old?.remove();
+      p.view.dom.hidden = kind === 'divider';
+      let marker: HTMLElement;
+      if (kind === 'checklist') {
+        const check = button('', label(`블록 ${i + 1} 완료`, `Complete block ${i + 1}`));
+        check.className = 'doc-check';
+        check.setAttribute('role', 'checkbox');
+        check.setAttribute('aria-checked', String(p.checked));
+        check.disabled = !editable;
+        check.onclick = () => {
+          if (!locked() && p.view.editable) issue(p, { action: 'setChecked', checked: !p.checked });
+        };
+        marker = check;
+      } else if (kind === 'toggle') {
+        toggles.add(p.id);
+        const toggle = button('', '');
+        toggle.className = 'doc-toggle';
+        toggle.onclick = () => {
+          if (locked() || ordered().some((row) => row.composing)) return;
+          if (folded.has(p.id)) folded.delete(p.id);
+          else folded.add(p.id);
+          layout();
+        };
+        marker = toggle;
+      } else if (kind === 'divider') {
+        marker = document.createElement('hr');
+        marker.className = 'doc-divider';
+        marker.setAttribute('aria-label', label('구분선', 'Divider'));
+        if (editable) marker.tabIndex = 0;
+      } else if (kind === 'callout') {
+        marker = document.createElement('span');
+        marker.className = 'doc-note';
+        marker.textContent = 'i';
+        marker.setAttribute('aria-hidden', 'true');
+      } else continue;
+      marker.classList.add('doc-marker');
+      p.row.insertBefore(marker, p.view.dom);
+      if (focused) marker.focus({ preventScroll: true });
+    }
+    for (const id of folded) if (!toggles.has(id)) folded.delete(id);
+    layout();
+  }
+  return {
+    render,
+    reveal,
+    expand: (p: Paragraph) => {
+      if (folded.delete(p.id)) layout();
+    },
+  };
+}

@@ -148,13 +148,16 @@ async fn apply_command(
     match operation {
         BlockOperation::Add | BlockOperation::Split { .. } => {
             // 바로 다음 줄은 하위 블록이 있으면 첫 자식, 없으면 다음 형제다.
-            let parent: Option<Uuid> = if row.get::<bool, _>("has_children") {
+            let parent: Option<Uuid> = if kind == "toggle" || row.get::<bool, _>("has_children") {
                 Some(block_id)
             } else {
                 row.get("parent_id")
             };
             let (new_kind, text) = match operation {
                 BlockOperation::Split { offset } => {
+                    if kind == "divider" {
+                        return Err(invalid());
+                    }
                     let left = TextRange {
                         start: offset,
                         end: body.encode_utf16().count() as i32,
@@ -176,10 +179,9 @@ async fn apply_command(
                     .await
                     .map_err(db_error)?;
                     (
-                        if kind == "bullet" {
-                            "bullet"
-                        } else {
-                            "paragraph"
+                        match kind.as_str() {
+                            "bullet" | "numbered" | "checklist" => kind.as_str(),
+                            _ => "paragraph",
                         },
                         right,
                     )
@@ -200,7 +202,22 @@ async fn apply_command(
                     .execute(&mut **tx).await.map_err(db_error)?;
             created_block_id = Some(new_id);
         }
+        BlockOperation::SetChecked { checked } => {
+            if kind != "checklist" {
+                return Err(invalid());
+            }
+            sqlx::query("UPDATE docs_blocks SET checked=$3 WHERE document_id=$1 AND id=$2")
+                .bind(id)
+                .bind(block_id)
+                .bind(checked)
+                .execute(&mut **tx)
+                .await
+                .map_err(db_error)?;
+        }
         BlockOperation::Convert { kind: next } => {
+            if next == "divider" && (!body.is_empty() || row.get::<bool, _>("has_children")) {
+                return Err(invalid());
+            }
             if !matches!(
                 next.as_str(),
                 "paragraph"
@@ -210,10 +227,15 @@ async fn apply_command(
                     | "heading4"
                     | "bullet"
                     | "quote"
+                    | "numbered"
+                    | "checklist"
+                    | "toggle"
+                    | "callout"
+                    | "divider"
             ) {
                 return Err(invalid());
             }
-            sqlx::query("UPDATE docs_blocks SET kind=$3 WHERE document_id=$1 AND id=$2")
+            sqlx::query("UPDATE docs_blocks SET kind=$3,checked=(checked AND $3='checklist') WHERE document_id=$1 AND id=$2")
                 .bind(id)
                 .bind(block_id)
                 .bind(next)

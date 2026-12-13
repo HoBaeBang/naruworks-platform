@@ -1,3 +1,4 @@
+import { content } from './content.mjs';
 import { blocks } from './blocks.mjs';
 import { readFileSync } from 'node:fs';
 import { chromium, expect } from '@playwright/test';
@@ -200,6 +201,14 @@ try {
   await blocks(owner, (label) => {
     stage = label;
   });
+  stage = '확장 블록 검증 문서 만들기';
+  await owner.goto(url + '/docs');
+  await title.fill('출시 준비 회의');
+  await click('문서 만들기');
+  await expect(owner.locator('output')).toHaveText('저장됨');
+  await content(owner, (label) => {
+    stage = label;
+  });
   stage = '드라이브에서 기존 위치의 같은 문서 재열기';
   await link('내 드라이브').click();
   await link('naru-docs').click();
@@ -256,7 +265,7 @@ try {
     '실패한 단계',
     stage,
     error.name,
-    error.stack?.match(/(?:history|nesting|selection|blocks|browser-live)\.mjs:\d+/g),
+    error.stack?.match(/(?:content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g),
   );
   process.exitCode = 1;
 } finally {

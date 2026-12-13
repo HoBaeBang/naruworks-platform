@@ -121,7 +121,7 @@ fn relocate(
     children: &mut Children,
     id: Uuid,
     operation: BlockOperation,
-) -> Result<(), DomainError> {
+) -> Result<Option<Uuid>, DomainError> {
     let parent = rows.iter().find(|r| r.0 == id).ok_or_else(invalid)?.1;
     let siblings = children.get_mut(&parent).ok_or_else(invalid)?;
     let index = siblings.iter().position(|x| *x == id).ok_or_else(invalid)?;
@@ -130,6 +130,7 @@ fn relocate(
             let prior = siblings[index.checked_sub(1).ok_or_else(invalid)?];
             siblings.remove(index);
             children.entry(Some(prior)).or_default().push(id);
+            return Ok(Some(prior));
         }
         BlockOperation::Outdent => {
             let p = parent.ok_or_else(invalid)?;
@@ -150,7 +151,7 @@ fn relocate(
         }
         _ => return Err(invalid()),
     }
-    Ok(())
+    Ok(None)
 }
 
 // 단일·다중 명령 모두 같은 문서 잠금 안에서 부모와 순서를 함께 갱신한다.
@@ -175,7 +176,19 @@ pub(super) async fn apply(
         BlockOperation::Duplicate => Some((vec![first], BatchAction::Duplicate)),
         BlockOperation::Delete => Some((vec![first], BatchAction::Delete)),
         op => {
-            relocate(&rows, &mut children, first, op)?;
+            if let Some(parent) = relocate(&rows, &mut children, first, op)? {
+                let divider: bool = sqlx::query_scalar(
+                    "SELECT kind='divider' FROM docs_blocks WHERE document_id=$1 AND id=$2",
+                )
+                .bind(document)
+                .bind(parent)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(db_error)?;
+                if divider {
+                    return Err(invalid());
+                }
+            }
             None
         }
     };
@@ -212,8 +225,8 @@ pub(super) async fn apply(
                 }
                 let (sources, targets): (Vec<_>, Vec<_>) = copies.into_iter().unzip();
                 sqlx::query(
-                    "INSERT INTO docs_blocks(document_id,id,position,body,kind,last_seq)
-                     SELECT b.document_id,c.target,b.position+$4,b.body,b.kind,$5
+                    "INSERT INTO docs_blocks(document_id,id,position,body,kind,checked,last_seq)
+                     SELECT b.document_id,c.target,b.position+$4,b.body,b.kind,b.checked,$5
                      FROM docs_blocks b JOIN unnest($2::uuid[],$3::uuid[]) c(source,target) ON b.id=c.source
                      WHERE b.document_id=$1"
                 ).bind(document).bind(sources).bind(targets).bind(rows.len() as i32).bind(seq)

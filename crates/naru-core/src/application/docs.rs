@@ -39,6 +39,7 @@ pub struct DocumentSnapshot {
 }
 
 pub struct Paragraph {
+    pub checked: bool,
     pub parent_id: Option<Uuid>,
     pub kind: String,
     pub id: Uuid,
@@ -49,6 +50,9 @@ pub struct Paragraph {
 #[derive(serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
+    SetChecked {
+        checked: bool,
+    },
     Undo {
         #[serde(rename = "targetSeq")]
         target_seq: i64,

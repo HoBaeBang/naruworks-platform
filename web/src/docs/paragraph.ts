@@ -35,6 +35,7 @@ export function difference(before: string, after: string) {
 export class Paragraph {
   parentId: string | null = null;
   depth = 0;
+  checked = false;
   nest(parentId: string | null, depth: number) {
     this.parentId = parentId;
     this.depth = depth;
@@ -44,6 +45,10 @@ export class Paragraph {
   readonly view: EditorView;
   readonly row = document.createElement('div');
   focus(offset: number) {
+    if (this.row.dataset.kind === 'divider') {
+      this.row.querySelector<HTMLElement>('.doc-divider')?.focus();
+      return;
+    }
     const view = this.view;
     view.dispatch(
       view.state.tr.setSelection(TextSelection.create(view.state.doc, offset + 1)).scrollIntoView(),

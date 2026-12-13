@@ -565,3 +565,10 @@ mod nesting;
 async fn docs_nested_operations_and_export() {
     isolated(nesting::verify).await;
 }
+
+#[path = "docs/history.rs"]
+mod history;
+#[tokio::test]
+async fn docs_undo_redo_across_text_and_structure() {
+    isolated(history::verify).await;
+}

@@ -15,6 +15,8 @@ use uuid::Uuid;
 use naru_core::application::docs::{BlockApproval, BlockChange, BlockOperation};
 #[path = "docs_blocks.rs"]
 mod blocks;
+#[path = "docs_history.rs"]
+mod history;
 use super::drive_repo::PgDriveRepository;
 use super::sharing_repo::PgSharingRepository;
 use naru_core::application::docs::StorageFolder;
@@ -402,8 +404,15 @@ impl DocsRepository for PgDocsRepository {
             last_seq: r.get("last_seq"),
         })
         .collect();
+        let (undo, redo) = if head.can_edit {
+            history::targets(&mut tx, access).await?
+        } else {
+            (None, None)
+        };
         tx.commit().await.map_err(db_error)?;
         Ok(DocumentSnapshot {
+            undo,
+            redo,
             full_snapshot,
             title,
             is_owner,
@@ -462,7 +471,7 @@ impl DocsRepository for PgDocsRepository {
             return Err(resync());
         }
         let block =
-            sqlx::query("SELECT last_seq,body FROM docs_blocks WHERE document_id=$1 AND id=$2")
+            sqlx::query("SELECT last_seq,body,kind,position,parent_id FROM docs_blocks WHERE document_id=$1 AND id=$2")
                 .bind(id)
                 .bind(change.block_id)
                 .fetch_optional(&mut *tx)
@@ -520,6 +529,18 @@ impl DocsRepository for PgDocsRepository {
         .bind(change.range.map(|_|digest))
         .bind(change.range.map(|_|last_seq))
         .execute(&mut *tx).await.map_err(db_error)?;
+        history::record(
+            &mut tx,
+            access,
+            seq,
+            vec![history::State::text(
+                change.block_id,
+                &block,
+                block.get("body"),
+            )],
+            vec![history::State::text(change.block_id, &block, body)],
+        )
+        .await?;
         sqlx::query("UPDATE drive_items SET updated_at=now() WHERE id=$1")
             .bind(file)
             .execute(&mut *tx)

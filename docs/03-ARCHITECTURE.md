@@ -205,6 +205,13 @@ naruworks-platform/
 8. 부모와 자식을 함께 선택해도 이동·복제는 하위 구조를 한 번만 처리한다. 복제 시 새 ID로 부모 연결을 다시 만든다. 삭제는 지정한 ID만 제거하고 남은 자식을 가장 가까운 생존 조상에게 연결한다. 서버는 최상위부터 부모를 먼저 방문해 `position`을 매기고 순환이나 부모 누락으로 방문하지 못한 블록이 있으면 트랜잭션을 취소한다.
 9. 문서 조회와 복원 ZIP의 `document.json`, `blocks.csv`에 `parentId`를 포함한다. 읽기용 Markdown은 최대 16단계까지 공백으로 들여쓰며 실제 계층은 부모 ID로 보존한다. 이미 발행한 ZIP은 다시 쓰지 않는다.
 
+**4.3 본문 실행 취소와 다시 실행**
+
+1. [편집 이력 테이블](../crates/naru-adapters/migrations/20261213000008_docs_history.sql) `docs_edit_history`는 문서와 최초 승인 순번으로 `docs_changes`를 참조한다. [이력 처리기](../crates/naru-adapters/src/persistence/docs_history.rs)는 변경된 블록의 전후 ID·순서·종류·부모를 저장하고, 본문 편집·생성·삭제·분할 등 원문 복원이 필요한 경우에만 텍스트를 포함한다. 드라이브 제목과 ZIP 버전은 이력 대상에 포함하지 않는다.
+2. 문서별로 마지막 편집 세션의 연속 변경을 최대 50건 유지한다. 같은 세션으로 새로고침하면 이어서 사용할 수 있다. 다른 세션의 변경이 승인되면 이전 이력을 비우고, 세션 삭제 시 연결된 이력을 삭제한다. 실행 취소 후 새로 편집하면 다시 실행할 분기를 비운다. 기존 승인 기록은 유지한다.
+3. 서버는 문서 잠금 안에서 편집 권한과 세션, 현재 `baseSeq`, 변경 ID를 확인한다. 실행 취소는 아직 적용된 가장 최근 변경, 다시 실행은 취소된 변경 중 가장 이른 순번만 허용한다. 복원 자료는 서버에서 읽고 같은 블록 ID로 복원한다. 적용 결과와 이력 전환, 새 승인 순번을 함께 저장한다. 원래 순번으로 되감지 않는다.
+4. 서버가 반환한 전체 블록 목록을 적용한 뒤 다음 입력을 받는다. 응답이 유실되면 같은 변경 ID로 재시도한다. 다른 변경이 먼저 승인되어 409가 오면 최신 내용을 읽고 기존 명령을 중단한다.
+
 #### 4.4.2 Litpage 내보내기 대조
 
 [합성 문서 시험](../web/tests/docs/litpage-export.mjs)에서 저장소의 [내보내기 코드](../services/litpage/apps/server/src/content/render.ts)를 임시 DB에 실행했다. 이 결과는 해당 샘플에 한정한다.
@@ -270,8 +277,9 @@ naruworks-platform/
   - **Trash**: `DELETE /drive/items/{id}`, `GET /drive/trash`, `POST /drive/trash/{id}/restore`
   - **Sharing & PublicLinks**: `POST /drive/files/{id}/share-recipient-lookup`, `GET/PUT/DELETE /drive/files/{id}/shares[/{memberId}]`, `GET /drive/files/{id}/edit-content`, `POST /drive/files/{id}/revisions`, `GET/PUT/DELETE /drive/files/{id}/link`, `GET /public/links/{linkKey}[/view|/download]`
   - **나루닥스 문단 저장**　`GET /docs/documents/{id}`, `POST /docs/documents/{id}/changes`, `GET /docs/documents/{id}/live`(WebSocket).
-  - **나루닥스 블록 변경**　`POST /docs/documents/{id}/blocks`에 `changeId`, `blockId`, `baseSeq`, `operation`을 보낸다. `operation.action`은 `add`, `duplicate`, `delete`, `split`(UTF-16 단위 `offset`), `move`(같은 부모 아래 대상 형제의 0부터 시작하는 문서 내 `position`), `indent`, `outdent`, `convert`(`kind`), `batch` 중 하나다. 승인 순번 `seq`를 반환하며 단일 블록 생성 시 `createdBlockId`도 제공한다.
+  - **나루닥스 블록 변경**　`POST /docs/documents/{id}/blocks`에 `changeId`, `blockId`, `baseSeq`, `operation`을 보낸다. `operation.action`은 `add`, `duplicate`, `delete`, `split`(UTF-16 단위 `offset`), `move`(같은 부모 아래 대상 형제의 0부터 시작하는 문서 내 `position`), `indent`, `outdent`, `convert`(`kind`), `batch`, `undo`, `redo` 중 하나다. 승인 순번 `seq`를 반환하며 단일 블록 생성 시 `createdBlockId`도 제공한다.
     - `batch`는 `operation.ids`에 선택한 ID를 문서 순서대로 넣고 첫 ID를 `blockId`로 보낸다. `operation.command`는 `up`, `down`, `duplicate`, `delete`를 지원한다. `createdBlockId`는 `null`이다. 클라이언트는 변경 전 기준 순번으로 전체 블록을 다시 조회해 복제본 ID와 순서를 반영한다.
+    - 문서 조회의 `undo`와 `redo`는 실행 가능한 대상의 `seq`·`blockId`를 반환하고 대상이 없거나 보기 전용이면 `null`을 반환한다. 취소·다시 실행 요청은 원본 `blockId`, 현재 `baseSeq`, 새 `changeId`와 `operation.action`, `operation.targetSeq`를 보낸다. 응답의 `seq`는 새 승인 순번이고 `createdBlockId`는 `null`이다.
   - **나루닥스 첫 문서**　`GET/PUT /docs/storage-folder`, `POST /docs/documents`, `PATCH /docs/documents/{id}`. 드라이브는 파일과 연결된 `documentId`로 연다.
   - **복원 제안**　`POST /docs/documents/{id}/restore`.
   - **추가 설계 대상**　DB·보기·폼·권한·자동화, 댓글·제안·검색·알림, 가져오기·내보내기는 각 단계에서 OpenAPI와 권한별 응답을 먼저 정의한다. 실시간 메시지는 별도로 버전 관리한다.

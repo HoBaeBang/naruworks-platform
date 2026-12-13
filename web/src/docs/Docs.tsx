@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  Undo2,
+  Redo2,
   Download,
   Folder,
   FolderPlus,
@@ -15,6 +17,7 @@ import { change, get } from '../api';
 import { Feedback } from '../Common';
 import { type Scope, useDriveError, useFolder } from '../drive/model';
 import { FolderDialog, More } from '../drive/FolderDialog';
+import type { HistoryControls } from './history';
 import { mountEditor, type Snapshot, type State } from './editor';
 import 'prosemirror-view/style/prosemirror.css';
 import './docs.css';
@@ -314,9 +317,11 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
   const [draft, set] = useState('');
   const [state, report] = useState<State>();
   const dirtyTitle = useRef(false);
+  const [history, showHistory] = useState<HistoryControls>();
   const client = useQueryClient();
   useEffect(() => {
     let active = true;
+    showHistory(undefined);
     const stop = mountEditor(
       root.current!,
       id,
@@ -336,6 +341,9 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
       },
       undefined,
       () => dirtyTitle.current,
+      (controls) => {
+        if (active) showHistory(controls);
+      },
     );
     return () => {
       active = false;
@@ -363,6 +371,32 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
           <HardDrive size={17} />
           {t('files.my')}
         </Link>
+        {doc && history && (
+          <div
+            className="doc-history"
+            role="group"
+            aria-label={label('본문 편집 이력', 'Document history')}
+          >
+            <button
+              type="button"
+              disabled={!history.undo}
+              aria-label={label('실행 취소', 'Undo')}
+              title={label('실행 취소', 'Undo') + ' (Ctrl/⌘ Z)'}
+              onClick={() => history.run('undo')}
+            >
+              <Undo2 aria-hidden size={17} />
+            </button>
+            <button
+              type="button"
+              disabled={!history.redo}
+              aria-label={label('다시 실행', 'Redo')}
+              title={label('다시 실행', 'Redo') + ' (Ctrl/⌘ Shift Z)'}
+              onClick={() => history.run('redo')}
+            >
+              <Redo2 aria-hidden size={17} />
+            </button>
+          </div>
+        )}
         {doc?.isOwner && (
           <PackageDownload
             key={doc.title}
@@ -379,6 +413,14 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
               : t('loading')}
         </output>
       </div>
+      {doc && history?.superseded && (
+        <p className="history-notice" role="status">
+          {label(
+            '다른 변경이 먼저 저장되어 되돌리기를 중단했습니다. 최신 내용을 확인해 주세요.',
+            'Another edit was saved first. Review the latest document before trying again.',
+          )}
+        </p>
+      )}
       {doc && (
         <form
           onSubmit={(e) => {

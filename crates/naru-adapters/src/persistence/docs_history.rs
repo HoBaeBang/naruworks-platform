@@ -1,0 +1,163 @@
+use super::*;
+use naru_core::application::docs::HistoryTarget;
+use std::collections::HashMap;
+
+#[derive(PartialEq, serde::Serialize)]
+pub(super) struct State {
+    id: Uuid,
+    parent_id: Option<Uuid>,
+    position: i32,
+    kind: String,
+    body: Option<String>,
+}
+
+impl State {
+    pub(super) fn text(id: Uuid, row: &sqlx::postgres::PgRow, body: String) -> Self {
+        Self {
+            id,
+            parent_id: row.get("parent_id"),
+            position: row.get("position"),
+            kind: row.get("kind"),
+            body: Some(body),
+        }
+    }
+}
+
+// 구조 변경은 위치·종류·부모만 비교한다. 본문은 삭제·분할 전과 새로 생성·분할된 행에만 필요하다.
+pub(super) async fn capture(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    body_ids: &[Uuid],
+    seq: i64,
+) -> Result<Vec<State>, DomainError> {
+    let rows=sqlx::query(
+        "SELECT id,parent_id,position,kind,CASE WHEN id=ANY($2) OR last_seq=$3 THEN body END AS body
+         FROM docs_blocks WHERE document_id=$1"
+    ).bind(doc).bind(body_ids).bind(seq).fetch_all(&mut **tx).await.map_err(db_error)?;
+    Ok(rows
+        .iter()
+        .map(|row| State {
+            id: row.get("id"),
+            parent_id: row.get("parent_id"),
+            position: row.get("position"),
+            kind: row.get("kind"),
+            body: row.get("body"),
+        })
+        .collect())
+}
+
+pub(super) async fn record(
+    tx: &mut Transaction<'_, Postgres>,
+    access: DocumentAccess,
+    seq: i64,
+    mut before: Vec<State>,
+    mut after: Vec<State>,
+) -> Result<(), DomainError> {
+    let previous: HashMap<_, _> = before.iter().map(|b| (b.id, b)).collect();
+    let unchanged: std::collections::HashSet<_> = after
+        .iter()
+        .filter(|b| previous.get(&b.id) == Some(b))
+        .map(|b| b.id)
+        .collect();
+    before.retain(|b| !unchanged.contains(&b.id));
+    after.retain(|b| !unchanged.contains(&b.id));
+    // 다른 세션의 편집을 가로질러 복원하지 않는다. 새 입력은 다시 실행할 분기를 닫는다.
+    sqlx::query(
+        "DELETE FROM docs_edit_history WHERE document_id=$1 AND (session_id<>$2 OR undone)",
+    )
+    .bind(access.document_id)
+    .bind(access.session_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    if before.is_empty() && after.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO docs_edit_history(document_id,seq,session_id,before_blocks,after_blocks)
+         VALUES ($1,$2,$3,$4::jsonb,$5::jsonb)",
+    )
+    .bind(access.document_id)
+    .bind(seq)
+    .bind(access.session_id)
+    .bind(serde_json::to_string(&before).map_err(|_| resync())?)
+    .bind(serde_json::to_string(&after).map_err(|_| resync())?)
+    .execute(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    sqlx::query(
+        "DELETE FROM docs_edit_history WHERE document_id=$1 AND seq <=
+         (SELECT seq FROM docs_edit_history WHERE document_id=$1 ORDER BY seq DESC OFFSET 50 LIMIT 1)"
+    ).bind(access.document_id).execute(&mut **tx).await.map_err(db_error)?;
+    Ok(())
+}
+
+pub(super) async fn targets(
+    tx: &mut Transaction<'_, Postgres>,
+    access: DocumentAccess,
+) -> Result<(Option<HistoryTarget>, Option<HistoryTarget>), DomainError> {
+    let rows=sqlx::query(
+        "SELECT h.undone,h.seq,c.block_id FROM docs_edit_history h JOIN docs_changes c USING(document_id,seq)
+         WHERE h.document_id=$1 AND h.session_id=$2 AND c.actor_id=$3 ORDER BY h.seq"
+    ).bind(access.document_id).bind(access.session_id).bind(access.member_id)
+    .fetch_all(&mut **tx).await.map_err(db_error)?;
+    let (mut undo, mut redo) = (None, None);
+    for row in rows {
+        let target = HistoryTarget {
+            seq: row.get("seq"),
+            block_id: row.get("block_id"),
+        };
+        if row.get::<bool, _>("undone") {
+            redo = Some(target);
+            break;
+        }
+        undo = Some(target);
+    }
+    Ok((undo, redo))
+}
+
+pub(super) async fn restore(
+    tx: &mut Transaction<'_, Postgres>,
+    access: DocumentAccess,
+    seq: i64,
+    target: HistoryTarget,
+    redo: bool,
+) -> Result<(), DomainError> {
+    let (back, forward) = targets(tx, access).await?;
+    let available = if redo { forward } else { back };
+    if available != Some(target) {
+        return Err(resync());
+    }
+    // 이력 자료는 서버에서만 만든다. 없어진 블록도 같은 ID로 복원하고 승인 순번은 새로 매긴다.
+    let (source, destination) = sqlx::query_as::<_, (String, String)>(
+        "UPDATE docs_edit_history SET undone=NOT undone WHERE document_id=$1 AND seq=$2
+         RETURNING CASE WHEN undone THEN after_blocks ELSE before_blocks END::text,
+                   CASE WHEN undone THEN before_blocks ELSE after_blocks END::text",
+    )
+    .bind(access.document_id)
+    .bind(target.seq)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    sqlx::query(
+        "DELETE FROM docs_blocks WHERE document_id=$1 AND id IN (
+             SELECT id FROM jsonb_to_recordset($2::jsonb) AS old(id uuid)
+             EXCEPT SELECT id FROM jsonb_to_recordset($3::jsonb) AS restored(id uuid))",
+    )
+    .bind(access.document_id)
+    .bind(source)
+    .bind(&destination)
+    .execute(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    sqlx::query(
+        "INSERT INTO docs_blocks(document_id,id,parent_id,position,kind,body,last_seq)
+         SELECT $1,r.id,r.parent_id,r.position,r.kind,COALESCE(r.body,b.body),$3
+         FROM jsonb_to_recordset($2::jsonb) AS r(id uuid,parent_id uuid,position int,kind text,body text)
+         LEFT JOIN docs_blocks b ON b.document_id=$1 AND b.id=r.id
+         ON CONFLICT (document_id,id) DO UPDATE SET
+            parent_id=excluded.parent_id,position=excluded.position,kind=excluded.kind,
+            body=excluded.body,last_seq=excluded.last_seq"
+    ).bind(access.document_id).bind(destination).bind(seq).execute(&mut **tx).await.map_err(db_error)?;
+    Ok(())
+}

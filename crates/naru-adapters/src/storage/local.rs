@@ -25,6 +25,34 @@ impl LocalObjectStore {
         Self { root: root.into() }
     }
 
+    /// 일반 파일 정리는 저장소 루트 아래의 심볼릭 링크를 따라가지 않는다.
+    #[cfg(unix)]
+    pub(crate) async fn delete_revision_object(
+        &self,
+        owner: Uuid,
+        object: Uuid,
+    ) -> std::io::Result<()> {
+        use rustix::fs::{AtFlags, Mode, OFlags, open, openat, unlinkat};
+        let root = self.root.clone();
+        tokio::task::spawn_blocking(move || {
+            let flags = OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::RDONLY | OFlags::NOFOLLOW;
+            let root = open(root, flags, Mode::empty())?;
+            let objects = openat(root, "objects", flags, Mode::empty())?;
+            let dir = openat(objects, owner.to_string(), flags, Mode::empty())?;
+            // 마운트 장애와 구분하기 위해 상위 디렉터리를 모두 연 경우에만 멱등 성공으로 본다.
+            match unlinkat(dir, object.to_string(), AtFlags::empty()) {
+                Ok(()) | Err(rustix::io::Errno::NOENT) => Ok(()),
+                Err(err) => Err(err.into()),
+            }
+        })
+        .await?
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) async fn delete_revision_object(&self, _: Uuid, _: Uuid) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
     fn resolve_safe_path(&self, key: &str) -> Result<PathBuf, DomainError> {
         let rel = Path::new(key);
         if key.is_empty() || rel.is_absolute() {

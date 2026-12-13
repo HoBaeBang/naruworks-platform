@@ -190,46 +190,31 @@ impl SharingService {
             .get_editable_file_meta(requester_id, file_id)
             .await?;
 
-        let object_key = format!("objects/{}/{}", meta.owner_id, Uuid::new_v4());
+        let object_id = Uuid::new_v4();
+        self.sharing_repo
+            .stage_revision_object(meta.owner_id, object_id)
+            .await?;
+        let object_key = format!("objects/{}/{object_id}", meta.owner_id);
         let sha256 = self
             .object_store
             .put_bytes(&object_key, bytes.clone())
             .await?;
         let now = self.clock.now();
 
-        let res = self
-            .sharing_repo
+        // 커밋 응답이 끊겨도 확정된 현재 객체를 직접 삭제하지 않는다.
+        self.sharing_repo
             .save_revision_or_conflict_copy(
                 SaveRevisionCommand {
                     requester_id,
                     file_id,
                     expected_revision_id,
-                    object_key: object_key.clone(),
+                    object_id,
                     size_bytes: bytes.len() as i64,
                     sha256,
                 },
                 now,
             )
-            .await;
-
-        match res {
-            Ok(outcome) => {
-                if let SaveRevisionOutcome::Updated {
-                    ref pruned_object_keys,
-                    ..
-                } = outcome
-                {
-                    for key in pruned_object_keys {
-                        let _ = self.object_store.delete_if_exists(key).await;
-                    }
-                }
-                Ok(outcome)
-            }
-            Err(err) => {
-                let _ = self.object_store.delete_if_exists(&object_key).await;
-                Err(err)
-            }
-        }
+            .await
     }
 
     pub async fn view_member_file(

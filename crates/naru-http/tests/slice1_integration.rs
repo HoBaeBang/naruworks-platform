@@ -735,6 +735,22 @@ async fn slice1_end_to_end_postgres_flows() {
     });
     check_secure_cookie_rotation(&secure, &fake_google, &identity_a).await;
 
+    // 11. 웹에서 사용하는 문서·설정 주소로만 복귀하고 임의 하위 경로는 홈으로 보낸다.
+    let document = format!("/docs/{}", Uuid::new_v4());
+    for path in ["/docs", document.as_str(), "/profile/settings"] {
+        login_via_oauth(&app, &fake_google, &identity_a, Some(path)).await;
+    }
+    let invalid = google_callback(
+        &app,
+        &fake_google,
+        Some(&identity_a),
+        Some("/docs/unknown"),
+        NAVIGATION,
+    )
+    .await;
+    assert_eq!(invalid.status(), StatusCode::SEE_OTHER);
+    assert_eq!(invalid.headers()[header::LOCATION], "/");
+
     // 테스트 회원 정리
     sqlx::query("DELETE FROM members WHERE id = $1")
         .bind(member_a_id)

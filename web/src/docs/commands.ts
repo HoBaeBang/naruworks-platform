@@ -1,3 +1,4 @@
+import { slashSearch } from './slash';
 import type { Paste } from './paste';
 import type { Markdown } from './markdown';
 import type { OpenSource } from './source';
@@ -80,7 +81,7 @@ export function controls(
   function outside(e: Event) {
     if (e.target instanceof Node && !menu?.contains(e.target)) close();
   }
-  function open(p: Paragraph, handle: HTMLButtonElement) {
+  function open(p: Paragraph, handle: HTMLButtonElement, search = false) {
     close();
     if (locked() || !p.view.editable || p.composing) return;
     const list = ordered();
@@ -94,6 +95,13 @@ export function controls(
     const heading = document.createElement('strong');
     heading.textContent = label('블록 종류', 'Block type');
     box.append(heading);
+    const aliases = new Map<HTMLButtonElement, string[]>();
+    const terms = new Map<string, string[]>();
+    function command(ko: string, en: string, ...extra: string[]) {
+      const name = label(ko, en);
+      terms.set(name, [ko, en, ...extra]);
+      return name;
+    }
     function option(
       icon: string,
       name: string,
@@ -101,6 +109,7 @@ export function controls(
       disabled = false,
     ) {
       const el = button('', name);
+      aliases.set(el, terms.get(name) ?? [name]);
       const marker = document.createElement('span');
       marker.textContent = icon;
       marker.setAttribute('aria-hidden', 'true');
@@ -154,17 +163,23 @@ export function controls(
       };
       box.append(el);
     }
-    option('¶', label('본문', 'Paragraph'), { action: 'convert', kind: 'paragraph' });
+    option('¶', command('본문', 'Paragraph'), { action: 'convert', kind: 'paragraph' });
     for (let n = 1; n <= 4; n++)
-      option('H' + n, label('제목 ', 'Heading ') + n, { action: 'convert', kind: 'heading' + n });
-    option('•', label('글머리 목록', 'Bulleted list'), { action: 'convert', kind: 'bullet' });
-    option('❝', label('인용', 'Quote'), { action: 'convert', kind: 'quote' });
-    option('1.', label('번호 목록', 'Numbered list'), { action: 'convert', kind: 'numbered' });
-    option('☑', label('체크리스트', 'Checklist'), { action: 'convert', kind: 'checklist' });
-    option('▸', label('토글', 'Toggle'), { action: 'convert', kind: 'toggle' });
+      option('H' + n, command('제목 ' + n, 'Heading ' + n, 'h' + n), {
+        action: 'convert',
+        kind: 'heading' + n,
+      });
+    option('•', command('글머리 목록', 'Bulleted list'), { action: 'convert', kind: 'bullet' });
+    option('❝', command('인용', 'Quote'), { action: 'convert', kind: 'quote' });
+    option('1.', command('번호 목록', 'Numbered list'), { action: 'convert', kind: 'numbered' });
+    option('☑', command('체크리스트', 'Checklist', '할 일', 'todo'), {
+      action: 'convert',
+      kind: 'checklist',
+    });
+    option('▸', command('토글', 'Toggle'), { action: 'convert', kind: 'toggle' });
     option(
       '▦',
-      label('일반 표', 'Simple table'),
+      command('일반 표', 'Simple table', '표', 'table'),
       'table',
       !p.cells &&
         (p.row.dataset.kind !== 'paragraph' || !!p.text || list[index + 1]?.parentId === p.id),
@@ -173,46 +188,54 @@ export function controls(
       p.row.dataset.kind === 'paragraph' && !p.text && list[index + 1]?.parentId !== p.id;
     option(
       '</>',
-      label('코드 블록', 'Code block'),
+      command('코드 블록', 'Code block'),
       'code',
       !empty && p.row.dataset.kind !== 'code',
     );
-    option('∑', label('수식', 'Equation'), 'math', !empty && p.row.dataset.kind !== 'math');
+    option(
+      '∑',
+      command('수식', 'Equation', 'math'),
+      'math',
+      !empty && p.row.dataset.kind !== 'math',
+    );
     option(
       '◇',
-      label('Mermaid 다이어그램', 'Mermaid diagram'),
+      command('Mermaid 다이어그램', 'Mermaid diagram', '머메이드'),
       'mermaid',
       !empty && p.row.dataset.kind !== 'mermaid',
     );
-    option('ⓘ', label('콜아웃', 'Callout'), { action: 'convert', kind: 'callout' });
+    option('ⓘ', command('콜아웃', 'Callout'), { action: 'convert', kind: 'callout' });
     option(
       '―',
-      label('구분선', 'Divider'),
+      command('구분선', 'Divider'),
       { action: 'convert', kind: 'divider' },
       Boolean(p.text) || list[index + 1]?.parentId === p.id,
     );
     const actions = document.createElement('strong');
     actions.textContent = label('블록 편집', 'Edit block');
     box.append(actions);
-    option('@', label('날짜·페이지 멘션', 'Date or page mention'), 'mention', p.leaf);
-    option('＋', label('파일 첨부', 'Attach file'), 'file');
-    option('+', label('아래에 추가', 'Add below'), { action: 'add' });
-    option('⧉', label('복제', 'Duplicate'), { action: 'duplicate' });
+    option('@', command('날짜·페이지 멘션', 'Date or page mention'), 'mention', p.leaf);
+    option('＋', command('파일 첨부', 'Attach file', '이미지', 'image', 'pdf'), 'file');
+    option('+', command('아래에 추가', 'Add below'), { action: 'add' });
+    option('⧉', command('복제', 'Duplicate'), { action: 'duplicate' });
     const up = neighbor(list, index, -1),
       down = neighbor(list, index, 1);
-    option('↑', label('위로 이동', 'Move up'), { action: 'move', position: up }, up < 0);
-    option('↓', label('아래로 이동', 'Move down'), { action: 'move', position: down }, down < 0);
-    option('→', label('들여쓰기', 'Indent'), { action: 'indent' }, up < 0 || list[up].leaf);
-    option('←', label('내어쓰기', 'Outdent'), { action: 'outdent' }, !p.parentId);
-    option('−', label('삭제', 'Delete'), { action: 'delete' }, list.length === 1);
-    option('☑', label('여러 블록 선택', 'Select blocks'), 'select');
+    option('↑', command('위로 이동', 'Move up'), { action: 'move', position: up }, up < 0);
+    option('↓', command('아래로 이동', 'Move down'), { action: 'move', position: down }, down < 0);
+    option('→', command('들여쓰기', 'Indent'), { action: 'indent' }, up < 0 || list[up].leaf);
+    option('←', command('내어쓰기', 'Outdent'), { action: 'outdent' }, !p.parentId);
+    option('−', command('삭제', 'Delete'), { action: 'delete' }, list.length === 1);
+    option('☑', command('여러 블록 선택', 'Select blocks'), 'select');
+    function cancel() {
+      close();
+      if (p.leaf) p.focus(0);
+      else p.view.focus();
+    }
     box.onkeydown = (e) => {
       const buttons = [...box.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
       const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
       if (e.key === 'Escape') {
-        close();
-        if (p.leaf) p.focus(0);
-        else p.view.focus();
+        cancel();
         e.preventDefault();
       }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -235,7 +258,8 @@ export function controls(
     }
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('focusin', outside, true);
-    box.querySelector('button')?.focus({ preventScroll: true });
+    if (search) slashSearch(box, aliases, cancel);
+    else box.querySelector('button')?.focus({ preventScroll: true });
   }
   function attach(p: Paragraph) {
     const row = p.row;
@@ -297,6 +321,18 @@ export function controls(
           p.composing
         )
           return;
+        if (
+          event.inputType === 'insertText' &&
+          event.data === '/' &&
+          !p.text &&
+          !locked() &&
+          event.cancelable
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          open(p, handle, true);
+          return;
+        }
         if (event.inputType === 'insertParagraph' && p.view.state.selection.empty) {
           event.preventDefault();
           event.stopPropagation();
@@ -311,7 +347,7 @@ export function controls(
         const previous = imeEnter;
         imeEnter = undefined;
         if (
-          p.view.dom.contains(e.target as Node) &&
+          (p.view.dom.contains(e.target as Node) || e.target instanceof HTMLInputElement) &&
           (e.code === 'Enter' || e.code === 'NumpadEnter')
         ) {
           if (e.isComposing && e.keyCode === 229) {
@@ -353,7 +389,7 @@ export function controls(
           }
         } else if (e.key === '/' && !p.text && !e.metaKey && !e.ctrlKey && !locked()) {
           consume();
-          open(p, handle);
+          open(p, handle, true);
         } else if (e.key === 'Enter' && isSource(p.row.dataset.kind)) {
           consume();
           source(p, p.row.dataset.kind);

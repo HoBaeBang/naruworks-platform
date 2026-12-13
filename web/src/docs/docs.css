@@ -259,6 +259,52 @@
   font-weight: 500;
   letter-spacing: -0.02em;
 }
+.block-menu.slash-menu {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.slash-field {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  margin-bottom: 5px;
+  border-radius: 9px;
+  background: var(--nw-bg-sidebar);
+  color: var(--nw-accent-text);
+  font-weight: 650;
+}
+.slash-field:focus-within {
+  box-shadow: inset 0 0 0 2px var(--nw-focus-ring);
+}
+.slash-field input {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--nw-text-primary);
+  outline: none;
+}
+.slash-results {
+  position: relative;
+  display: grid;
+  grid-template-columns: inherit;
+  max-height: 340px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.slash-results.filtered {
+  grid-template-columns: 1fr;
+}
+.slash-results button[data-active] {
+  color: var(--nw-accent-text);
+  background: var(--nw-bg-selected);
+}
+.slash-empty:not(:empty) {
+  padding: 14px 10px;
+  color: var(--nw-text-secondary);
+}
 .block-menu strong {
   grid-column: 1/-1;
   display: block;

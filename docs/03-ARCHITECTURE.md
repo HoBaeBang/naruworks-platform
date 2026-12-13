@@ -195,6 +195,8 @@ naruworks-platform/
 
 **4.3 블록 편집·다중 선택·중첩**
 
+[슬래시 검색](../web/src/docs/slash.ts)은 [명령 메뉴](../web/src/docs/commands.ts)의 한국어·영어 이름과 별칭에서 공백과 대소문자를 구분하지 않고 검색한다. 완전 일치, 앞부분 일치, 포함 순으로 표시하고 같은 순위는 메뉴 순서를 유지한다. 방향키는 실행할 수 있는 항목만 순환한다. 검색어와 선택 상태는 본문·저장 이력에 남기지 않는다. 선택 후 기존 블록 명령과 편집 창을 그대로 사용한다.
+
 1. [블록 마이그레이션](../crates/naru-adapters/migrations/20261213000006_docs_blocks.sql)은 기존 문단의 `kind`를 `paragraph`로 설정한다. 같은 문서 안에서 위치는 유일하다. `heading1`~`heading4`, `bullet`, `quote`를 지원한다.
 2. [블록 변경 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 서비스 노출과 편집 권한을 확인한다. 같은 사용자가 같은 `changeId`와 같은 내용으로 재시도하면 기존 승인 결과를 돌려준다. 새 구조 변경은 `baseSeq`가 현재 `headSeq`와 일치할 때만 적용한다. 오래된 요청은 409로 보류하고 마지막 블록 삭제와 잘못된 분할 경계는 422로 거부한다.
 3. 구조 변경과 `docs_changes`의 명령·생성 ID 기록, `head_seq`와 `structure_seq` 갱신을 한 트랜잭션으로 묶는다. `afterSeq`가 없거나 `structure_seq`보다 작으면 `fullSnapshot=true`로 전체 순서를 반환한다. 나머지는 `fullSnapshot=false`로 바뀐 문단만 반환한다.

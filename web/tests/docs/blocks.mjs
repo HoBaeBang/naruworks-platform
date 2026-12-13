@@ -23,7 +23,64 @@ export async function blocks(page, step) {
   await text(0).focus();
   await page.keyboard.press('/');
   await expect(page.getByRole('menuitem', { name: '삭제' })).toBeDisabled();
-  await choose('제목 2');
+  const search = page.getByRole('searchbox', { name: '블록 검색' });
+  const items = page.getByRole('menuitem');
+  const active = page.locator('.slash-results [data-active]');
+  const shot = async (name) => {
+    if (process.env.SLASH_SHOTS)
+      await page.screenshot({
+        path: process.env.SLASH_SHOTS + '/' + name + '.png',
+        fullPage: true,
+      });
+  };
+  await expect(search).toBeFocused();
+  await page.keyboard.insertText('삭제');
+  await expect(items).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(search).toBeFocused();
+  await search.fill('없는 명령');
+  await expect(items).toHaveCount(0);
+  await expect(page.getByText('일치하는 블록이 없습니다.')).toBeVisible();
+  await page.keyboard.press('Enter');
+  await search.fill('표');
+  await expect(active).toHaveAccessibleName('일반 표');
+  await search.fill('H 3');
+  await expect(active).toHaveAccessibleName('제목 3');
+  await search.fill('pdf');
+  await expect(active).toHaveAccessibleName('파일 첨부');
+  await search.fill('');
+  await page.keyboard.press('Backspace');
+  await expect(text(0)).toBeFocused();
+  await page.keyboard.press('/');
+  await page.keyboard.type('heading');
+  await expect(items).toHaveCount(4);
+  await page.keyboard.press('ArrowUp');
+  await expect(active).toHaveAccessibleName('제목 4');
+  await page.keyboard.press('Escape');
+  await expect(text(0)).toBeFocused();
+  await expect(text(0)).toHaveText('');
+  step('모바일 슬래시 입력과 검색 취소');
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.keyboard.insertText('/');
+  await expect(search).toBeFocused();
+  await page.keyboard.insertText('체크');
+  await expect(active).toHaveAccessibleName('체크리스트');
+  await shot('mobile');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize(viewport);
+  step('한글 검색 조합 확정과 방향키로 블록 선택');
+  await page.keyboard.press('/');
+  await page.keyboard.insertText('제목');
+  await search.dispatchEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true });
+  await expect(search).toBeFocused();
+  await expect(items.first()).toHaveAccessibleName('제목 1');
+  await page.keyboard.press('ArrowDown');
+  await expect(active).toHaveAccessibleName('제목 2');
+  await expect(other.locator('.ProseMirror').first()).toHaveText('');
+  await shot('desktop');
+  await page.keyboard.press('Enter');
+  await expect(rows.first()).toHaveAttribute('data-kind', 'heading2');
   await saved();
   await page.keyboard.insertText('이번 주 목표');
   await saved();

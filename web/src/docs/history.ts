@@ -13,6 +13,7 @@ export function bindHistory(editor: HTMLElement, run: HistoryControls['run'], si
     'keydown',
     (event) => {
       if (
+        event.target instanceof HTMLInputElement ||
         event.isComposing ||
         event.keyCode === 229 ||
         event.altKey ||
@@ -32,7 +33,12 @@ export function bindHistory(editor: HTMLElement, run: HistoryControls['run'], si
   editor.addEventListener(
     'beforeinput',
     (event) => {
-      if (event.isComposing || !['historyUndo', 'historyRedo'].includes(event.inputType)) return;
+      if (
+        event.target instanceof HTMLInputElement ||
+        event.isComposing ||
+        !['historyUndo', 'historyRedo'].includes(event.inputType)
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
       run(event.inputType === 'historyUndo' ? 'undo' : 'redo');

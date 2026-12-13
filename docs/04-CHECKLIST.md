@@ -22,7 +22,7 @@
 | S-04D DB와 업무 | 신규 개발 | 4.4~4.5에서 원본·속성·보기·권한·워크플로를 구현한다. |
 | S-04C 협업과 기록 | 신규 개발 | 실시간 병합은 4.1에서 검증하고 4.6에서 댓글·제안·권한·복원과 통합한다. |
 | S-04F 폼 응답 | 신규 개발 | 4.5에서 폼 제출 전용 경로와 응답자 접근 범위를 검증한다. |
-| S-05 내 드라이브 | 웹 일부 반영 | `/drive/items`의 `breadcrumbs`·`items`·`nextCursor`로 목록을 구성한다. 폴더 생성·수정·이동과 선택 파일 `/view`는 웹 2차에 반영했다. 업로드·다운로드와 휴지통은 웹 3차에서 연결했다. 나루닥스는 `documentId`로 연다. 호버용 `/thumbnail`은 대기한다. |
+| S-05 내 드라이브 | 웹 일부 반영 | `/drive/items`의 `breadcrumbs`·`items`·`nextCursor`로 목록을 구성한다. 폴더 생성·수정·이동과 선택 파일 `/view`는 웹 2차에 반영했다. 업로드·다운로드와 휴지통은 웹 3차에서 연결했다. 나루닥스는 `documentId`로 연다. 호버용 `/thumbnail`은 Slice 2에서 검증 중이다. |
 | S-05S 공유받은 파일 | 웹 반영 | `/drive/shared-with-me`의 `effectiveRole`·`canEdit`·`downloadAllowed`에 따라 보기·편집·다운로드를 나눈다. 일반 텍스트는 `/edit-content`와 `/revisions`로 연결한다. 나루닥스는 별도 변경 경로를 사용한다. |
 | S-06 휴지통 | 웹 반영 | `DELETE /drive/items/{itemId}`, `/drive/trash`, `/drive/trash/{itemId}/restore`를 사용한다. 남은 날짜와 원래 위치는 서버 값을 쓴다. 만료 데이터 영구 삭제 배치는 별도다. |
 | S-07 회원 공유 | 웹 반영 | 파일별 `/share-recipient-lookup`·`/shares`로 대상 확인, 목록 조회, 권한 변경과 회수를 처리한다. 변경 후 화면을 유지하고 목록을 다시 읽는다. |
@@ -40,7 +40,7 @@
 
 - [인증](../crates/naru-http/src/routes/auth.rs)과 [카탈로그](../crates/naru-http/src/routes/catalog.rs)의 연결을 유지한다. 로그인은 전체 페이지 이동으로 시작하고 세션 조회·갱신 응답의 `X-CSRF-Token`은 메모리에서만 관리한다. 세션 만료와 정지, 일시적인 통신 오류를 구분한다.
 - [드라이브](../crates/naru-http/src/routes/drive.rs)에서 선택한 파일은 [보기 응답](../crates/naru-http/src/routes/sharing.rs)의 `renderMode`에 따라 표시한다. `metadata_only`는 파일 정보만 제공한다. 목록을 읽는 동안 모든 파일의 미리보기를 미리 요청하지 않는다.
-- [워커](../crates/naru-worker/src/main.rs)는 현재 DB 상태를 주기적으로 확인한다. 썸네일 잡 등록이나 만료된 항목의 복원 차단을 실제 썸네일 생성·영구 삭제 완료로 판정하지 않는다.
+- [워커](../crates/naru-worker/src/main.rs)는 현재 DB 상태를 주기적으로 확인한다. 썸네일은 실제 변환 결과와 회원 API 응답으로 검증한다. 만료된 항목의 복원 차단과 영구 삭제는 따로 확인한다.
 - 검증 기준은 [Slice 1](../crates/naru-http/tests/slice1_integration.rs), [Slice 2](../crates/naru-http/tests/slice2_drive_integration.rs), [Slice 3](../crates/naru-http/tests/slice3_sharing_admin_integration.rs)의 PostgreSQL 통합 테스트다. 실제 Google 로그인, HTTPS 쿠키, 파일 크기 경계, 브라우저별 화면 검증은 아래 체크리스트에 따로 기록한다.
 
 ### 다음 웹 작업의 PR 구분
@@ -59,7 +59,7 @@
 
 **실행 순서**　웹 2 → 3 → 4 → 5로 드라이브와 공유를 연결한다. 웹 6·7과 나루닥스 4.1 설계·병합 검증은 웹 2부터 병행할 수 있다. 4.2는 웹 2와 4.1 이후, 첨부는 웹 3 이후, 협업 통합은 웹 4·5 이후에 검증한다. 웹 7의 관리 화면을 확장해 전환 전 나루닥스 숨김과 감사를 검증한다.
 
-S-10 콜백 전환과 썸네일 생성·조회는 서버 작업 후 연결한다. 나루닥스 안의 캘린더 보기와 리마인더는 포함한다. 독립 캘린더·미리 알림·사진·메일 서비스는 추가하지 않는다.
+S-10 콜백 전환은 서버 작업 후 연결한다. 나루닥스 안의 캘린더 보기와 리마인더는 포함한다. 독립 캘린더·미리 알림·사진·메일 서비스는 추가하지 않는다.
 
 ---
 
@@ -111,7 +111,9 @@ S-10 콜백 전환과 썸네일 생성·조회는 서버 작업 후 연결한다
 - [ ] 폴더 업로드 화면에서 0 B·1 GiB 초과 파일만 제외하고 사유와 목록을 안내하는지 확인
 - [ ] 업로드 UI: 단일·분할 예외 모두 진행률(%) 없이 '업로드 중' + 취소만 표시, 중단·실패 시 부분 파일 미노출 및 임시 파일 정리 *(분할 업로드 세션·취소·임시파일 정리 백엔드 검증 완료, UI 대기)*
 - [x] [웹 2차 모의 API 검사](../web/tests/drive.spec.ts)로 선택한 파일의 상세 영역에서 텍스트·이미지·PDF 보기, 미지원 형식의 메타데이터 표시, 변환 실패와 다운로드 제한 처리 확인
-- [ ] PC 마우스 호버 시 대표 썸네일 표시(불가 시 형식 아이콘), 터치 기기 생략 확인 *(업로드 확정 시 `generate_thumbnail` 잡 등록 완료, 생성 워커·조회 API·UI 대기)*
+- [ ] `FR-DRV-008`　[내 드라이브](assets/thumbnails/drive.png)·[공유받은 파일](assets/thumbnails/shared.png) 마우스 호버와 터치 생략을 검증한다. `develop` 반영 전이다.
+  - [PostgreSQL 16 통합 검사](../crates/naru-http/tests/slice3/preview.rs)는 전용 시험 DB와 Poppler·FFmpeg를 준비하고 `cargo test -p naru-http --test slice3_sharing_admin_integration`으로 실행한다. 이미지·PDF 첫 쪽·동영상 첫 장면, 다운로드 제한·권한 회수·휴지통, 손상 파일 재시도, 새 버전·충돌 사본, 이전 썸네일 정리 실패와 중복 처리를 확인한다.
+  - [Chromium 검사](../web/tests/thumbnails.spec.ts)는 `web/`에서 `npx playwright test thumbnails.spec.ts`로 실행한다. 모의 API로 목록 선요청 차단, 행 전환과 늦은 응답 무시, 미준비·문서의 형식 아이콘, 공유 회수와 터치 생략을 확인한다.
 - [x] 휴지통 이동·목록·다운로드 차단·단건 복원 API 검증(원폴더 소멸 시 루트 복원)
 - [ ] 삭제 확인창과 휴지통 5열(수정일 없음) 확인. 휴지통 이동 직후 회원 공유·공개 링크 차단 및 복원 후 재개 검증
 - [ ] `Asia/Seoul` 자정 경계 30일 만료 시 휴지통·탈퇴 데이터 자동 영구 삭제(탈퇴 보관 중에도 휴지통 시계 계속 진행) *(30일 만료 조회·복원 차단 백엔드 검증 완료, 워커 주기 영구 삭제 배치 대기)*

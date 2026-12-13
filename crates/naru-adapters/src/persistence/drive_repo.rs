@@ -622,24 +622,7 @@ impl DriveRepository for PgDriveRepository {
             .await
             .map_err(|e| DomainError::Internal(format!("현재 리비전 연결 실패: {e}")))?;
 
-        // 썸네일 비동기 생성 잡 등록 (PV-005)
-        let job_payload = serde_json::json!({
-            "fileId": item_id,
-            "revisionId": revision_id,
-            "mimeType": record.mime_type,
-        });
-        sqlx::query(
-            r#"
-            INSERT INTO background_jobs (id, job_type, payload, status, attempts, run_after, created_at, updated_at)
-            VALUES ($1, 'generate_thumbnail', $2, 'pending', 0, $3, $3, $3)
-            "#,
-        )
-        .bind(Uuid::new_v4())
-        .bind(job_payload)
-        .bind(now)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| DomainError::Internal(format!("썸네일 잡 등록 실패: {e}")))?;
+        super::thumbnails::enqueue(&mut tx, item_id, revision_id, &record.mime_type, now).await?;
 
         tx.commit()
             .await

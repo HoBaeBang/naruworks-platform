@@ -589,3 +589,35 @@ main.drive-main {
   margin-left: 10px;
   text-decoration: underline;
 }
+
+.drive-thumbnail {
+  position: fixed;
+  z-index: 10;
+  pointer-events: none;
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 10px;
+  width: min(232px, 100vw - 16px);
+  height: min(196px, 100vh - 16px);
+  border: 1px solid var(--nw-border-subtle);
+  border-radius: 14px;
+  background: var(--nw-bg-surface);
+  box-shadow: var(--lift);
+  color: var(--nw-text-secondary);
+}
+.drive-thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+}
+.drive-thumbnail figcaption {
+  font-size: 13px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

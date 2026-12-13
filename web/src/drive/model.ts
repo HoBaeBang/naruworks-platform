@@ -11,6 +11,7 @@ export type Item = Crumb & {
   sizeBytes: number | null;
   mimeType: string | null;
   isLitpageDoc: boolean;
+  thumbnailStatus?: 'pending' | 'ready' | 'unsupported' | 'failed' | null;
   updatedAt: string;
   shared: boolean;
 };

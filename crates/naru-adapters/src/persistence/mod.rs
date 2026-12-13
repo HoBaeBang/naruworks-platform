@@ -6,6 +6,7 @@ pub mod docs_packages;
 pub mod docs_repo;
 pub mod drive_repo;
 pub mod sharing_repo;
+pub mod thumbnails;
 
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;

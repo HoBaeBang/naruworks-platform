@@ -218,7 +218,18 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
         return;
     };
 
-    let pool = create_pg_pool(&database_url).await.expect("connect pg");
+    // 워커가 테스트 밖의 대기 작업을 선점하지 않도록 별도 스키마에 격리한다.
+    let control = create_pg_pool(&database_url).await.expect("connect pg");
+    let schema = format!("sharing_test_{}", Uuid::new_v4().simple());
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(&control)
+        .await
+        .unwrap();
+    let options = database_url
+        .parse::<sqlx::postgres::PgConnectOptions>()
+        .unwrap()
+        .options([("search_path", schema.as_str())]);
+    let pool = sqlx::PgPool::connect_with(options).await.unwrap();
     run_migrations(&pool).await.expect("run migrations");
 
     let storage_root: PathBuf =
@@ -258,7 +269,7 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
     ));
     let sharing_service = Arc::new(SharingService::new(
         Arc::new(PgSharingRepository::new(pool.clone())),
-        object_store,
+        object_store.clone(),
         clock.clone(),
         "slice3-test-link-secret".to_string(),
     ));
@@ -485,7 +496,16 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
     assert_eq!(view_json["downloadAllowed"], false);
     assert_eq!(view_json["previewText"], "# v1 initial");
 
-    preview::verify(&app, &sess_owner, &csrf_owner, &sess_guest, &guest_id).await;
+    preview::verify(
+        &pool,
+        &object_store,
+        &app,
+        &sess_owner,
+        &csrf_owner,
+        &sess_guest,
+        &guest_id,
+    )
+    .await;
 
     // 4. 편집 권한 부여 -> 동시 편집 충돌 사본 생성(DEC-124) + 최근 10개 버전 유지(DEC-123)
     let share_edit = app
@@ -523,6 +543,15 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
         .to_string();
     assert_eq!(guest_edit_content["contentText"], "# v1 initial");
 
+    sqlx::query(
+        "UPDATE drive_files SET thumbnail_status='ready',thumbnail_key=$2 WHERE item_id::text=$1",
+    )
+    .bind(&file_id)
+    .bind(format!("thumbnails/{file_id}/{rev1_id}.webp"))
+    .execute(&pool)
+    .await
+    .unwrap();
+
     // 소유자가 먼저 v2 저장 -> 200 OK
     let save_v2 = app
         .clone()
@@ -542,10 +571,9 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
         .await
         .unwrap();
     assert_eq!(save_v2.status(), StatusCode::OK);
-    let mut latest_rev_id = read_json(save_v2).await["revisionId"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let updated = read_json(save_v2).await;
+    assert_eq!(updated["file"]["thumbnailStatus"], "pending");
+    let mut latest_rev_id = updated["revisionId"].as_str().unwrap().to_string();
 
     // 협업 수신자가 구버전(rev1) 기준으로 저장 시도 -> 201 Created 충돌 사본 `회의록 (충돌 사본).md` 생성
     let conflict1 = app
@@ -571,6 +599,16 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
     assert_eq!(conflict1_json["file"]["name"], "회의록 (충돌 사본).md");
     assert_eq!(conflict1_json["file"]["parentId"], folder_id);
     let conflict1_id = conflict1_json["file"]["id"].as_str().unwrap().to_string();
+
+    for target in [&file_id, &conflict1_id] {
+        let jobs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM background_jobs j JOIN drive_files f
+            ON j.payload->>'revisionId'=f.current_revision_id::text WHERE j.job_type='generate_thumbnail'
+            AND j.status='pending' AND f.thumbnail_key IS NULL AND f.item_id::text=$1")
+            .bind(target).fetch_one(&pool).await.unwrap();
+        assert_eq!(jobs, 1);
+    }
+
+    preview::verify_cleanup(&pool, &storage_root, &file_id, &rev1_id, &latest_rev_id).await;
 
     // 두 번째 동시 편집 충돌 -> `회의록 (충돌 사본 2).md`
     let conflict2 = app
@@ -1472,4 +1510,9 @@ async fn slice3_sharing_public_links_and_admin_e2e_flow() {
         .await
         .ok();
     let _ = tokio::fs::remove_dir_all(&storage_root).await;
+    pool.close().await;
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&control)
+        .await
+        .unwrap();
 }

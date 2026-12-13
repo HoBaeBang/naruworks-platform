@@ -239,11 +239,40 @@ impl SharingService {
         page: Option<i32>,
     ) -> Result<ScreenViewPayload, DomainError> {
         let now = self.clock.now();
-        let info = self
+        let (info, _) = self
             .sharing_repo
             .get_member_view_descriptor(requester_id, file_id, now)
             .await?;
         self.build_view_payload(info, page).await
+    }
+
+    pub async fn thumbnail(
+        &self,
+        requester_id: Uuid,
+        file_id: Uuid,
+    ) -> Result<Option<Bytes>, DomainError> {
+        const MAX_BYTES: usize = 512 * 1024;
+        let descriptor = || {
+            self.sharing_repo
+                .get_member_view_descriptor(requester_id, file_id, self.clock.now())
+        };
+        let (_, Some(key)) = descriptor().await? else {
+            return Ok(None);
+        };
+        let bytes = match self.object_store.read_prefix(&key, MAX_BYTES + 1).await {
+            Ok(bytes)
+                if bytes.len() <= MAX_BYTES
+                    && bytes.starts_with(b"RIFF")
+                    && bytes.get(8..12) == Some(b"WEBP") =>
+            {
+                bytes
+            }
+            Ok(_) | Err(DomainError::NotFound { .. }) => return Ok(None),
+            Err(err) => return Err(err),
+        };
+        // 저장소를 읽는 사이에 발생한 공유 회수·삭제·새 버전을 확인한다.
+        let (_, current) = descriptor().await?;
+        Ok((current.as_ref() == Some(&key)).then_some(bytes))
     }
 
     pub async fn get_public_link(

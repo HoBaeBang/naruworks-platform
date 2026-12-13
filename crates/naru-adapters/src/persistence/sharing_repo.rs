@@ -613,7 +613,6 @@ impl SharingRepository for PgSharingRepository {
                 di.name,
                 df.mime_type,
                 df.is_litpage_doc,
-                df.thumbnail_status,
                 df.current_revision_id,
                 owner.withdrawn_at AS owner_withdrawn_at,
                 mfs.role AS share_role,
@@ -679,7 +678,6 @@ impl SharingRepository for PgSharingRepository {
         let original_name: String = row.get("name");
         let mime_type: String = row.get("mime_type");
         let is_litpage_doc: bool = row.get("is_litpage_doc");
-        let thumbnail_status: String = row.get("thumbnail_status");
         let current_revision_id: Uuid = row.get("current_revision_id");
         let shared: bool = row.get("shared");
 
@@ -712,7 +710,7 @@ impl SharingRepository for PgSharingRepository {
             .await
             .map_err(|e| DomainError::Internal(format!("새 버전 저장 실패: {e}")))?;
 
-            sqlx::query("UPDATE drive_files SET current_revision_id = $2 WHERE item_id = $1")
+            sqlx::query("UPDATE drive_files SET current_revision_id = $2, thumbnail_status='pending', thumbnail_key=NULL WHERE item_id = $1")
                 .bind(cmd.file_id)
                 .bind(new_rev_id)
                 .execute(&mut *tx)
@@ -725,6 +723,10 @@ impl SharingRepository for PgSharingRepository {
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| DomainError::Internal(format!("수정 시각 갱신 실패: {e}")))?;
+
+            super::thumbnails::enqueue(&mut tx, cmd.file_id, new_rev_id, &mime_type, now).await?;
+            super::thumbnails::enqueue_cleanup(&mut tx, cmd.file_id, current_revision_id, now)
+                .await?;
 
             let retention_cutoff = now - Duration::days(FILE_REVISION_RETENTION_DAYS);
             let pruned_object_keys: Vec<String> = sqlx::query_scalar(
@@ -765,7 +767,7 @@ impl SharingRepository for PgSharingRepository {
                     mime_type: Some(mime_type),
                     size_bytes: Some(cmd.size_bytes),
                     is_litpage_doc,
-                    thumbnail_status: Some(thumbnail_status),
+                    thumbnail_status: Some("pending".into()),
                     shared,
                     updated_at: now,
                 },
@@ -855,23 +857,7 @@ impl SharingRepository for PgSharingRepository {
                 false
             };
 
-            let job_payload = serde_json::json!({
-                "fileId": copy_item_id,
-                "revisionId": copy_rev_id,
-                "mimeType": mime_type,
-            });
-            sqlx::query(
-                r#"
-                INSERT INTO background_jobs (id, job_type, payload, status, attempts, run_after, created_at, updated_at)
-                VALUES ($1, 'generate_thumbnail', $2, 'pending', 0, $3, $3, $3)
-                "#,
-            )
-            .bind(Uuid::new_v4())
-            .bind(job_payload)
-            .bind(now)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| DomainError::Internal(format!("충돌 사본 썸네일 잡 등록 실패: {e}")))?;
+            super::thumbnails::enqueue(&mut tx, copy_item_id, copy_rev_id, &mime_type, now).await?;
 
             tx.commit()
                 .await
@@ -902,7 +888,7 @@ impl SharingRepository for PgSharingRepository {
         requester_id: Uuid,
         file_id: Uuid,
         now: DateTime<Utc>,
-    ) -> Result<PublicLinkAccessInfo, DomainError> {
+    ) -> Result<(PublicLinkAccessInfo, Option<String>), DomainError> {
         let row = sqlx::query(
             r#"
             SELECT
@@ -910,7 +896,9 @@ impl SharingRepository for PgSharingRepository {
                 di.owner_id,
                 di.name,
                 di.updated_at,
-                df.mime_type,
+                df.mime_type, df.current_revision_id,
+                CASE WHEN df.thumbnail_status='ready' AND NOT df.is_litpage_doc
+                    THEN df.thumbnail_key END AS thumbnail_key,
                 fr.size_bytes,
                 fr.object_key,
                 owner.withdrawn_at AS owner_withdrawn_at,
@@ -980,15 +968,21 @@ impl SharingRepository for PgSharingRepository {
             owner_withdrawn_at.is_none() && (role == "edit" || stored_dl)
         };
 
-        Ok(PublicLinkAccessInfo {
-            file_id: row.get("file_id"),
-            name: row.get("name"),
-            mime_type: row.get("mime_type"),
-            size_bytes: row.get("size_bytes"),
-            object_key: row.get("object_key"),
-            download_allowed,
-            updated_at: row.get("updated_at"),
-        })
+        let thumbnail = row
+            .get::<Option<String>, _>("thumbnail_key")
+            .filter(|key| *key == super::thumbnails::key(file_id, row.get("current_revision_id")));
+        Ok((
+            PublicLinkAccessInfo {
+                file_id: row.get("file_id"),
+                name: row.get("name"),
+                mime_type: row.get("mime_type"),
+                size_bytes: row.get("size_bytes"),
+                object_key: row.get("object_key"),
+                download_allowed,
+                updated_at: row.get("updated_at"),
+            },
+            thumbnail,
+        ))
     }
 
     async fn get_public_link_row(

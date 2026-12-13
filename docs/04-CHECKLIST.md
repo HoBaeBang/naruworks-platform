@@ -229,7 +229,8 @@ S-10 콜백 전환과 썸네일 생성·조회는 서버 작업 후 연결한다
 - [x] `DOC-A4`　[브라우저 시험](../web/tests/docs/bookmarks.mjs)에서 [카드 생성](assets/bookmarks/desktop.png), [제목과 주소 편집](assets/bookmarks/edit.png), 보기 전용 탭 반영, [모바일 너비 재열기](assets/bookmarks/mobile.png), 외부 자동 요청 없음과 모의 충돌 시 초안 보존을 확인했다.
 - [ ] `DOC-A4`　동영상·오디오 재생·탐색·실패를 확인한다. 다운로드 금지 시 원본 요청이 없어야 한다.
 - [ ] `DOC-C1`　페이지 트리·이동·복제·잠금·보관·휴지통 복원, 아이콘·커버·글꼴·폭, 즐겨찾기·최근·검색 필터·역링크의 권한별 결과를 대조한다.
-- [ ] `DOC-C2`　템플릿 미리보기·복제, 발표 모드와 키보드 전환을 확인한다. 위키 전환과 검증은 4.5에서 완료한다.
+- [ ] `DOC-C2`　[발표 브라우저 시험](../web/tests/docs/presentation.mjs)으로 [데스크톱](assets/presentation/desktop.png)과 [모바일](assets/presentation/mobile.png)에서 구분선과 중첩, 긴 본문, 읽기 전용 표시, 키보드·터치 전환, 초점 복귀, 다른 탭 변경과 권한 회수·로그아웃을 확인한다. 서비스 숨김은 [실제 서버 시험](../crates/naru-http/tests/docs_sync.rs)과 브라우저의 연결 종료·404 응답 재현을 함께 대조한다.
+- [ ] `DOC-C2`　템플릿 미리보기·복제를 확인한다. 위키 전환과 검증은 4.5에서 완료한다.
 
 ### 4.4 DB 원본·속성·계산·권한
 

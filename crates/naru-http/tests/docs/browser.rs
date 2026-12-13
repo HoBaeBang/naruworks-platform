@@ -12,6 +12,10 @@ pub(super) async fn verify_editor(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::Editor).await;
 }
 
+pub(super) async fn verify_presentation(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Presentation).await;
+}
+
 pub(super) async fn verify_ime(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::KoreanIme).await;
 }
@@ -20,9 +24,11 @@ enum Suite {
     Live,
     Editor,
     KoreanIme,
+    Presentation,
 }
 
 async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
+    let presentation = matches!(suite, Suite::Presentation);
     let editor_suite = matches!(suite, Suite::Editor);
     let Fixture {
         key,
@@ -39,7 +45,11 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role) VALUES ($1,$2,$3)")
         .bind(file)
         .bind(guest.member)
-        .bind(if editor_suite { "view" } else { "edit" })
+        .bind(if editor_suite || presentation {
+            "view"
+        } else {
+            "edit"
+        })
         .execute(pool)
         .await
         .unwrap();
@@ -80,6 +90,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .spawn()
         .expect("Node.js 실행 실패");
     let config = json!({
+        "presentation":presentation,
         "origin": format!("http://{addr}"),"doc":doc,"file":file,"member":guest.member,
         "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite
     });
@@ -110,6 +121,9 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .await
         .unwrap();
         assert_eq!(bodies, ["한 줄의 글", "나루", "🌊"]);
+        return;
+    }
+    if presentation {
         return;
     }
     if editor_suite {

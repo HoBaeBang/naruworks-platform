@@ -317,6 +317,12 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 4. [미리보기](../web/src/docs/preview.ts)는 브라우저에서 처리한다. 코드는 실행 없이 구문만 강조하고 수식은 KaTeX로 표시한다. Mermaid는 동일 출처 권한이 없는 샌드박스 안에서 별도 자산을 불러온다. 전용 메시지 채널로 원문을 보내고 높이나 오류 위치만 받는다. 구문 분석 실패는 원문 저장에 영향을 주지 않는다.
 5. 복원 ZIP의 `document.json`에는 원문과 코드 언어를 유지한다. `document.md`에는 원문 안의 연속 백틱보다 긴 울타리를 쓰고 `blocks.csv`에는 기존 셀 보호 규칙을 적용한다.
 
+**4.3 구분선 기반 발표**
+
+1. [편집기](../web/src/docs/editor.ts)는 현재 페이지의 `GET /api/v1/docs/documents/{id}`와 기존 실시간 연결을 그대로 사용한다. 변경 알림을 받으면 `afterSeq`로 조회한 내용과 문서 순서를 반영한 뒤 발표 화면에도 같은 블록을 전달한다. 입력·조합·제목 변경·저장이 남았거나 최신 순번을 받기 전에는 발표를 시작하지 않는다.
+2. [발표 화면](../web/src/docs/Presentation.tsx)은 `divider`에서 문서를 나누고 현재 장만 [기존 블록 표시기](../web/src/docs/content.ts)로 그린다. 모달을 열어 배경 조작을 차단하며 발표 본문에는 편집·이력 단축키를 연결하지 않는다. 토글은 발표 화면에서만 동작한다. 슬라이드 이동은 문서 변경 요청을 만들지 않으며 전용 API나 DB 열을 추가하지 않는다.
+3. 다른 탭이 구분선을 변경하면 현재 장의 첫 블록 ID를 찾아 새 위치로 따라간다. 블록이 사라지면 같은 번호 또는 마지막 장을 연다. 권한 회수·서비스 숨김·세션 종료가 확인되면 편집기와 함께 발표 화면을 제거하고 미리보기 요청을 중단한다.
+
 #### 4.4.2 Litpage 내보내기 대조
 
 [합성 문서 시험](../web/tests/docs/litpage-export.mjs)에서 저장소의 [내보내기 코드](../services/litpage/apps/server/src/content/render.ts)를 임시 DB에 실행했다. 이 결과는 해당 샘플에 한정한다.

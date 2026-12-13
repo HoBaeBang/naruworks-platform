@@ -19,6 +19,8 @@ import { type Scope, useDriveError, useFolder } from '../drive/model';
 import { FolderDialog, More } from '../drive/FolderDialog';
 import type { HistoryControls } from './history';
 import { Find } from './Find';
+import { Presentation } from './Presentation';
+import type { PresentationView } from './editor';
 import { mountEditor, type Snapshot, type State, type FindControls } from './editor';
 import 'prosemirror-view/style/prosemirror.css';
 import './docs.css';
@@ -319,6 +321,7 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
   const [state, report] = useState<State>();
   const dirtyTitle = useRef(false);
   const [history, showHistory] = useState<HistoryControls>();
+  const [presentation, showPresentation] = useState<PresentationView>();
   const [find, showFind] = useState<FindControls>();
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const client = useQueryClient();
@@ -326,6 +329,7 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
     let active = true;
     showHistory(undefined);
     showFind(undefined);
+    showPresentation(undefined);
     const stop = mountEditor(
       root.current!,
       id,
@@ -340,6 +344,7 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
         report(s);
         if (s === '연결 종료') {
           opened(undefined);
+          showPresentation(undefined);
           showFind(undefined);
           set('');
         }
@@ -351,6 +356,9 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
       },
       (view) => {
         if (active) showFind(view);
+      },
+      (view) => {
+        if (active) showPresentation(view);
       },
     );
     return () => {
@@ -407,6 +415,18 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
         )}
         {doc && find && slot && (
           <Find key={id} view={find} slot={slot} ready={state === '저장됨'} />
+        )}
+        {doc && presentation && (
+          <Presentation
+            key={'presentation-' + id}
+            view={presentation}
+            title={doc.title}
+            ready={
+              (state === '저장됨' || state === '보기 전용') &&
+              !rename.isPending &&
+              draft.trim() === doc.title
+            }
+          />
         )}
         {doc?.isOwner && (
           <PackageDownload

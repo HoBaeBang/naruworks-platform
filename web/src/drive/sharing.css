@@ -1,0 +1,194 @@
+.file-actions {
+  flex-wrap: wrap;
+}
+.file-actions button {
+  flex: auto;
+  justify-content: center;
+}
+dialog:has(.share-pane, .shared-view, .text-edit) {
+  width: min(92vw, 670px);
+  max-height: 92dvh;
+}
+dialog:has(.text-edit, .shared-view) {
+  width: min(94vw, 840px);
+}
+.share-pane,
+.shared-view,
+.text-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.share-file,
+.grant-search,
+.grant-options,
+.grant-person,
+.grant-buttons,
+.grant-row,
+.share-pane h3,
+.grant-options label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.share-file {
+  font-weight: 550;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--nw-border-subtle);
+}
+.share-file svg,
+.grant-person > span {
+  flex: none;
+}
+.grant-search input,
+.grant-options select,
+.text-edit textarea {
+  color: var(--nw-text-primary);
+  background: var(--nw-bg-surface);
+  min-width: 0;
+  border-radius: 10px;
+  border: 1px solid var(--nw-border-strong);
+  padding: 10px 13px;
+  font-size: 14px;
+}
+.grant-search input {
+  flex: 1;
+}
+.grant-options select {
+  min-width: 105px;
+}
+.grant-search .drive-btn {
+  height: 43px;
+}
+.grant-edit {
+  display: grid;
+  gap: 18px;
+  background: var(--nw-bg-accent-soft);
+  border-radius: 16px;
+  padding: 18px;
+}
+.grant-person {
+  flex: 1;
+  min-width: 0;
+}
+.grant-person > span {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--nw-bg-accent-soft);
+  color: var(--nw-accent-text);
+  width: 38px;
+  height: 38px;
+  font-weight: 600;
+}
+.grant-edit .grant-person > span {
+  background: var(--nw-bg-surface);
+}
+.grant-person strong,
+.share-pane h3 {
+  font-weight: 600;
+}
+.grant-row {
+  font-size: 14px;
+  gap: 22px;
+}
+.grant-row + .grant-row {
+  border-top: 1px solid var(--nw-border-subtle);
+  padding-top: 16px;
+}
+.grant-row small,
+.grant-person small {
+  display: block;
+  font-size: 12px;
+  color: var(--nw-text-secondary);
+  margin-top: 3px;
+}
+.grant-options,
+.grant-buttons {
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.grant-options label {
+  min-height: 40px;
+}
+.grant-options input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--nw-accent-primary);
+}
+.grant-buttons {
+  justify-content: flex-end;
+}
+.grant-buttons span,
+.grant-revoke {
+  margin-right: auto;
+}
+.grant-revoke,
+[role='alert']:is(.share-pane p, .text-edit p) {
+  color: var(--nw-status-danger);
+}
+.share-pane h3 {
+  font-size: 14px;
+  margin-top: 6px;
+}
+.grant-empty,
+.shared-view p,
+.text-edit .grant-buttons span {
+  font-size: 14px;
+  color: var(--nw-text-muted);
+}
+.share-pane [role='status'],
+.text-edit p[role='status'] {
+  color: var(--nw-accent-text);
+}
+.text-edit textarea {
+  width: 100%;
+  height: clamp(150px, 47dvh, 520px);
+  resize: vertical;
+  line-height: 1.75;
+  font-family: ui-monospace, monospace;
+  tab-size: 4;
+}
+.shared-view .drive-preview img,
+.shared-view .drive-preview pre {
+  max-height: 56dvh;
+}
+.received-list th:nth-child(2) {
+  width: 19%;
+}
+@media (max-width: 600px) {
+  dialog:has(.share-pane, .shared-view, .text-edit) {
+    padding: 14px 16px 22px;
+  }
+  .grant-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+  }
+  .grant-row .grant-person {
+    grid-column: 1/-1;
+  }
+  .grant-row > span {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .grant-row small {
+    margin-top: 0;
+  }
+  .grant-search input {
+    padding: 9px;
+    font-size: 14px;
+  }
+  .grant-edit {
+    padding: 14px;
+  }
+  .grant-buttons {
+    gap: 6px;
+  }
+  .grant-revoke {
+    font-size: 13px;
+    min-height: 44px;
+  }
+}

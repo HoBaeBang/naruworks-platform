@@ -1,3 +1,4 @@
+import { nesting } from './nesting.mjs';
 import { selection } from './selection.mjs';
 import { expect } from '@playwright/test';
 export async function blocks(page, step) {
@@ -130,4 +131,5 @@ export async function blocks(page, step) {
   await expect(text(4)).toHaveText('두 번째');
   await page.unroute('**/blocks');
   await selection(page, step, saved);
+  await nesting(page, step, saved);
 }

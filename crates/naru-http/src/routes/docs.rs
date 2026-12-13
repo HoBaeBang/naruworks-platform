@@ -21,6 +21,7 @@ use crate::extractors::{AuthenticatedSession, CsrfVerifiedSession};
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Block {
+    parent_id: Option<Uuid>,
     kind: String,
     block_id: Uuid,
     text: String,
@@ -125,6 +126,7 @@ pub async fn get_document(
             .map(|b| Block {
                 block_id: b.id,
                 kind: b.kind,
+                parent_id: b.parent_id,
                 text: b.text,
                 last_seq: b.last_seq,
             })
@@ -344,6 +346,8 @@ pub async fn rename_document(
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockCommand {
+    Indent,
+    Outdent,
     Add,
     Duplicate,
     Split {
@@ -410,6 +414,8 @@ pub async fn edit_block(
                 BatchCommand::Delete => BatchAction::Delete,
             },
         },
+        BlockCommand::Indent => BlockOperation::Indent,
+        BlockCommand::Outdent => BlockOperation::Outdent,
         BlockCommand::Add => BlockOperation::Add,
         BlockCommand::Duplicate => BlockOperation::Duplicate,
         BlockCommand::Split { offset } => BlockOperation::Split { offset },

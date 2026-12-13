@@ -386,7 +386,7 @@ impl DocsRepository for PgDocsRepository {
         .map_err(db_error)?;
         let full_snapshot = after.is_none_or(|seq| seq < structure_seq);
         let blocks = sqlx::query(
-            "SELECT id, kind, body, last_seq FROM docs_blocks WHERE document_id = $1 AND last_seq > $2 ORDER BY position",
+            "SELECT id, parent_id, kind, body, last_seq FROM docs_blocks WHERE document_id = $1 AND last_seq > $2 ORDER BY position",
         )
         .bind(access.document_id)
         .bind(if full_snapshot{-1}else{after.unwrap_or(-1)})
@@ -395,6 +395,7 @@ impl DocsRepository for PgDocsRepository {
         .map_err(db_error)?
         .into_iter()
         .map(|r| Paragraph {
+            parent_id:r.get("parent_id"),
             kind:r.get("kind"),
             id: r.get("id"),
             text: r.get("body"),

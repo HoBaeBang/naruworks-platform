@@ -52,23 +52,29 @@ impl PgDocsRepository {
             return Err(resync());
         }
         let row=sqlx::query(
-            "SELECT position,body,kind,(SELECT count(*)::int FROM docs_blocks WHERE document_id=$1) AS count
-             FROM docs_blocks WHERE document_id=$1 AND id=$2")
-            .bind(id).bind(change.block_id).fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or_else(resync)?;
+            "SELECT position,body,kind,parent_id,
+                    EXISTS(SELECT 1 FROM docs_blocks WHERE document_id=$1 AND parent_id=$2) AS has_children
+             FROM docs_blocks WHERE document_id=$1 AND id=$2",
+        )
+        .bind(id)
+        .bind(change.block_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(resync)?;
         let position: i32 = row.get("position");
-        let count: i32 = row.get("count");
         let body: String = row.get("body");
         let kind: String = row.get("kind");
         let seq = head.head_seq + 1;
         let mut created_block_id = None;
         match change.operation {
-            BlockOperation::Batch { ids, command } => {
-                if ids.first() != Some(&change.block_id) {
-                    return Err(invalid());
-                }
-                selection::apply(&mut tx, id, seq, ids, command).await?;
-            }
-            BlockOperation::Add | BlockOperation::Duplicate | BlockOperation::Split { .. } => {
+            BlockOperation::Add | BlockOperation::Split { .. } => {
+                // 바로 다음 줄은 하위 블록이 있으면 첫 자식, 없으면 다음 형제다.
+                let parent: Option<Uuid> = if row.get::<bool, _>("has_children") {
+                    Some(change.block_id)
+                } else {
+                    row.get("parent_id")
+                };
                 let (new_kind, text) = match change.operation {
                     BlockOperation::Split { offset } => {
                         let left = TextRange {
@@ -92,14 +98,13 @@ impl PgDocsRepository {
                             right,
                         )
                     }
-                    BlockOperation::Duplicate => (kind.as_str(), body.clone()),
                     _ => ("paragraph", String::new()),
                 };
                 let new_id = Uuid::new_v4();
                 sqlx::query("UPDATE docs_blocks SET position=position+1 WHERE document_id=$1 AND position>$2")
                     .bind(id).bind(position).execute(&mut *tx).await.map_err(db_error)?;
-                sqlx::query("INSERT INTO docs_blocks(document_id,id,position,body,kind,last_seq) VALUES($1,$2,$3,$4,$5,$6)")
-                    .bind(id).bind(new_id).bind(position+1).bind(text).bind(new_kind).bind(seq)
+                sqlx::query("INSERT INTO docs_blocks(document_id,id,position,body,kind,last_seq,parent_id) VALUES($1,$2,$3,$4,$5,$6,$7)")
+                    .bind(id).bind(new_id).bind(position+1).bind(text).bind(new_kind).bind(seq).bind(parent)
                     .execute(&mut *tx).await.map_err(db_error)?;
                 created_block_id = Some(new_id);
             }
@@ -124,34 +129,8 @@ impl PgDocsRepository {
                     .await
                     .map_err(db_error)?;
             }
-            BlockOperation::Delete => {
-                if count <= 1 {
-                    return Err(invalid());
-                }
-                sqlx::query("DELETE FROM docs_blocks WHERE document_id=$1 AND id=$2")
-                    .bind(id)
-                    .bind(change.block_id)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(db_error)?;
-                sqlx::query("UPDATE docs_blocks SET position=position-1 WHERE document_id=$1 AND position>$2")
-                    .bind(id).bind(position).execute(&mut *tx).await.map_err(db_error)?;
-            }
-            BlockOperation::Move { position: to } => {
-                if !(0..count).contains(&to) {
-                    return Err(invalid());
-                }
-                sqlx::query(
-                    "UPDATE docs_blocks SET position=CASE
-                      WHEN position=$2 THEN $3 WHEN $2<$3 THEN position-1 ELSE position+1 END
-                      WHERE document_id=$1 AND position BETWEEN LEAST($2,$3) AND GREATEST($2,$3)",
-                )
-                .bind(id)
-                .bind(position)
-                .bind(to)
-                .execute(&mut *tx)
-                .await
-                .map_err(db_error)?;
+            op => {
+                created_block_id = selection::apply(&mut tx, id, seq, change.block_id, op).await?;
             }
         }
         sqlx::query("UPDATE docs_documents SET head_seq=$2,structure_seq=$2 WHERE id=$1")

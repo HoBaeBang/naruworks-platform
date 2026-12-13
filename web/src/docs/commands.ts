@@ -5,7 +5,16 @@ export type Operation =
   | { action: 'convert'; kind: string }
   | { action: 'move'; position: number }
   | { action: 'split'; offset: number }
-  | { action: 'add' | 'delete' | 'duplicate' };
+  | { action: 'add' | 'delete' | 'duplicate' | 'indent' | 'outdent' };
+
+// 이동 대상은 같은 부모 아래 있는 형제 블록의 문서 내 위치다.
+function neighbor(list: Paragraph[], index: number, step: 1 | -1) {
+  for (let i = index + step; i >= 0 && i < list.length; i += step) {
+    if (list[i].parentId === list[index].parentId) return i;
+    if (list[i].depth < list[index].depth) break;
+  }
+  return -1;
+}
 
 export function controls(
   editor: HTMLElement,
@@ -69,18 +78,12 @@ export function controls(
     box.append(actions);
     option('+', label('아래에 추가', 'Add below'), { action: 'add' });
     option('⧉', label('복제', 'Duplicate'), { action: 'duplicate' });
-    option(
-      '↑',
-      label('위로 이동', 'Move up'),
-      { action: 'move', position: index - 1 },
-      index === 0,
-    );
-    option(
-      '↓',
-      label('아래로 이동', 'Move down'),
-      { action: 'move', position: index + 1 },
-      index === list.length - 1,
-    );
+    const up = neighbor(list, index, -1),
+      down = neighbor(list, index, 1);
+    option('↑', label('위로 이동', 'Move up'), { action: 'move', position: up }, up < 0);
+    option('↓', label('아래로 이동', 'Move down'), { action: 'move', position: down }, down < 0);
+    option('→', label('들여쓰기', 'Indent'), { action: 'indent' }, up < 0);
+    option('←', label('내어쓰기', 'Outdent'), { action: 'outdent' }, !p.parentId);
     option('−', label('삭제', 'Delete'), { action: 'delete' }, list.length === 1);
     option('☑', label('여러 블록 선택', 'Select blocks'), 'select');
     box.onkeydown = (e) => {
@@ -137,7 +140,7 @@ export function controls(
     row.addEventListener(
       'dragover',
       (e) => {
-        if (!dragging || dragging === p) return;
+        if (!dragging || dragging === p || dragging.parentId !== p.parentId) return;
         e.preventDefault();
         e.stopPropagation();
         row.classList.add('block-target');
@@ -152,7 +155,8 @@ export function controls(
         e.preventDefault();
         e.stopPropagation();
         row.classList.remove('block-target');
-        if (dragging !== p) issue(dragging, { action: 'move', position: ordered().indexOf(p) });
+        if (dragging !== p && dragging.parentId === p.parentId)
+          issue(dragging, { action: 'move', position: ordered().indexOf(p) });
         dragging = undefined;
       },
       true,
@@ -194,7 +198,12 @@ export function controls(
           e.preventDefault();
           e.stopPropagation();
         }
-        if (e.key === '/' && !p.text && !e.metaKey && !e.ctrlKey && !locked()) {
+        if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey && !locked()) {
+          if (e.shiftKey ? p.parentId !== null : neighbor(ordered(), index, -1) >= 0) {
+            consume();
+            issue(p, { action: e.shiftKey ? 'outdent' : 'indent' });
+          }
+        } else if (e.key === '/' && !p.text && !e.metaKey && !e.ctrlKey && !locked()) {
           consume();
           open(p, handle);
         } else if (e.key === 'Enter' && !e.shiftKey && selection.empty) {
@@ -205,7 +214,7 @@ export function controls(
           issue(p, { action: 'delete' });
         } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
           consume();
-          const position = index + (e.key === 'ArrowUp' ? -1 : 1);
+          const position = neighbor(ordered(), index, e.key === 'ArrowUp' ? -1 : 1);
           if (position >= 0 && position < ordered().length) issue(p, { action: 'move', position });
         } else if (
           (e.key === 'ArrowUp' || e.key === 'ArrowDown') &&

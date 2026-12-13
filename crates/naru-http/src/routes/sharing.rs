@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
 };
@@ -24,7 +24,9 @@ use naru_core::domain::sharing::{
 
 use crate::AppState;
 use crate::error::ApiError;
-use crate::extractors::{AuthenticatedSession, CsrfVerifiedSession, extract_request_id};
+use crate::extractors::{
+    AuthenticatedSession, CsrfVerifiedSession, extract_request_id, read_session,
+};
 use crate::routes::drive::{DriveItemDto, build_content_disposition};
 
 const DEFAULT_SHARED_LIMIT: i64 = 50;
@@ -111,6 +113,8 @@ pub struct UpsertShareRequest {
 #[derive(Debug, Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase")]
 pub struct ListSharedWithMeQuery {
+    /// 열린 공유 파일의 권한을 자동 재확인할 때만 true. 유휴 기한은 연장하지 않는다.
+    pub poll: Option<bool>,
     pub cursor: Option<String>,
     pub limit: Option<i64>,
 }
@@ -502,15 +506,16 @@ pub async fn delete_file_share(
 )]
 pub async fn list_shared_with_me(
     State(state): State<AppState>,
-    session: AuthenticatedSession,
     Query(query): Query<ListSharedWithMeQuery>,
+    request: Request,
 ) -> Result<Json<SharedWithMeListResponse>, ApiError> {
-    let service = require_sharing_service(&state, &session.request_id)?;
+    let (context, request_id) = read_session(&state, request, query.poll.unwrap_or(false)).await?;
+    let service = require_sharing_service(&state, &request_id)?;
     let limit = query.limit.unwrap_or(DEFAULT_SHARED_LIMIT);
     let page = service
-        .list_shared_with_me(session.context.member.id, query.cursor.as_deref(), limit)
+        .list_shared_with_me(context.member.id, query.cursor.as_deref(), limit)
         .await
-        .map_err(|e| ApiError::from_domain(e, &session.request_id))?;
+        .map_err(|e| ApiError::from_domain(e, request_id))?;
 
     Ok(Json(SharedWithMeListResponse {
         items: page

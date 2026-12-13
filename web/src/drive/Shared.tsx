@@ -52,11 +52,12 @@ export function Shared({ scope }: { scope: Scope }) {
   const query = useInfiniteQuery({
     queryKey: ['drive', scope.sessionId, 'received'],
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) =>
-      get<Page>(
-        '/drive/shared-with-me' + (pageParam ? '?cursor=' + encodeURIComponent(pageParam) : ''),
-        signal,
-      ),
+    queryFn: ({ pageParam, signal }) => {
+      const params = new URLSearchParams();
+      if (pageParam) params.set('cursor', pageParam);
+      if (id) params.set('poll', 'true');
+      return get<Page>('/drive/shared-with-me' + (params.size ? '?' + params : ''), signal);
+    },
     getNextPageParam: (p) => p.nextCursor,
     gcTime: 0,
     retry: false,
@@ -68,6 +69,9 @@ export function Shared({ scope }: { scope: Scope }) {
   // 목록 갱신 중 일시적인 통신 오류로 미저장 본문을 잃지 않도록 한다.
   const denied = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
   const selected = files.find((f) => f.fileId === id);
+  useEffect(() => {
+    if (id && query.isSuccess && !selected) select(null);
+  }, [id, query.isSuccess, selected]);
   return (
     <div className="drive-workspace">
       <div className="drive-toolbar">

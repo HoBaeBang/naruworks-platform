@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use naru_core::application::docs::{DocsRepository, DocumentAccess, ParagraphChange, TextRange};
@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::error::ApiError;
-use crate::extractors::{AuthenticatedSession, CsrfVerifiedSession};
+use crate::extractors::{AuthenticatedSession, CsrfVerifiedSession, PollingSession, read_session};
 
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -186,14 +186,16 @@ pub async fn mention_targets(
               (status=404, description="열 수 없는 문서")))]
 pub async fn get_document(
     State(state): State<AppState>,
-    session: AuthenticatedSession,
     Path(id): Path<Uuid>,
     Query(query): Query<SnapshotQuery>,
+    request: Request,
 ) -> Result<Response, ApiError> {
-    let doc = repository(state, &session.request_id)?
-        .snapshot(access(id, &session.context), query.after_seq)
+    // 최초 열기만 활동으로 기록한다. 변경 조회는 상대방의 편집이나 재연결로도 발생한다.
+    let (context, request_id) = read_session(&state, request, query.after_seq.is_some()).await?;
+    let doc = repository(state, &request_id)?
+        .snapshot(access(id, &context), query.after_seq)
         .await
-        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+        .map_err(|e| ApiError::from_domain(e, request_id))?;
     let snapshot = Snapshot {
         undo: doc.undo.map(|t| HistoryTarget {
             seq: t.seq,
@@ -289,7 +291,7 @@ pub async fn apply_change(
               (status=403,description="허용되지 않은 출처"),(status=404,description="열 수 없는 문서")))]
 pub async fn live_document(
     State(state): State<AppState>,
-    session: AuthenticatedSession,
+    session: PollingSession,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,

@@ -63,6 +63,34 @@ fn validate_value(mark: &mut InlineMark, remove: bool) -> Result<(), DomainError
     Ok(())
 }
 
+// 제목 전체에 하나의 링크를 적용해 복제·이력·내보내기에서 같은 구조를 사용한다.
+pub fn bookmark(title: String, url: String) -> Result<(String, Vec<InlineMark>), DomainError> {
+    if title.chars().any(char::is_control) || url.chars().any(char::is_control) {
+        return Err(invalid());
+    }
+    let title = title.trim().to_owned();
+    let url = url.trim();
+    if title.is_empty()
+        || title.chars().count() > 300
+        || !url.split_once("://").is_some_and(|(scheme, rest)| {
+            matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
+                && !rest.is_empty()
+                && !rest.starts_with(['/', '?', '#'])
+        })
+        || url.contains('\\')
+    {
+        return Err(invalid());
+    }
+    let mut link = InlineMark {
+        start: 0,
+        end: title.encode_utf16().count() as i32,
+        kind: "link".into(),
+        value: Some(url.to_owned()),
+    };
+    validate_value(&mut link, false)?;
+    Ok((title, vec![link]))
+}
+
 // 클립보드 서식은 삽입 문자열을 기준으로 한다. 주변 링크와 색이 붙여넣은 내용으로 번지지 않게 경계를 자른다.
 pub fn paste(
     body: String,

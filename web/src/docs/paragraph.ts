@@ -125,6 +125,7 @@ export class Paragraph {
   get leaf() {
     return (
       isSource(this.row.dataset.kind) ||
+      this.row.dataset.kind === 'bookmark' ||
       this.row.dataset.kind === 'attachment' ||
       this.row.dataset.kind === 'divider' ||
       this.row.dataset.kind === 'table'
@@ -142,7 +143,7 @@ export class Paragraph {
     if (this.leaf) {
       this.row
         .querySelector<HTMLElement>(
-          '.doc-divider,.doc-table,.doc-source,.doc-attachment,.doc-pdf button,.image-tools button',
+          '.doc-divider,.doc-table,.doc-source,.doc-attachment,.doc-pdf button,.doc-bookmark a,.image-tools button',
         )
         ?.focus();
       return;

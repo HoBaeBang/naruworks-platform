@@ -1,3 +1,4 @@
+import { bookmarkView } from './bookmarks';
 import { pdfView } from './pdf';
 import { imageView } from './images';
 import { attachmentView } from './attachments';
@@ -15,6 +16,7 @@ export function contentBlocks(
   openTable: (p: Paragraph, row?: number, col?: number) => void,
   openSource: OpenSource,
   openImage: (p: Paragraph) => void,
+  openBookmark: (p: Paragraph) => void,
   path: string,
   signal: AbortSignal,
 ) {
@@ -78,6 +80,11 @@ export function contentBlocks(
         }
         rendered.set(p, key);
       }
+      if (kind === 'bookmark') {
+        const key = JSON.stringify([p.text, p.marks[0]?.value, editable]);
+        if (old?.classList.contains('doc-bookmark') && rendered.get(p) === key) continue;
+        rendered.set(p, key);
+      }
       if (isSource(kind)) {
         const key = JSON.stringify([kind, p.text, p.language, editable]);
         if (old?.classList.contains('doc-source') && rendered.get(p) === key) continue;
@@ -87,6 +94,7 @@ export function contentBlocks(
       p.view.dom.hidden = p.leaf;
       let marker: HTMLElement;
       if (isSource(kind)) marker = sourceView(p, kind, editable, openSource);
+      else if (kind === 'bookmark') marker = bookmarkView(p, editable, openBookmark);
       else if (kind === 'attachment' && p.attachment) {
         const file = p.attachment;
         if (file.pdf) {

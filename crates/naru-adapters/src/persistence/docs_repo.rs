@@ -561,6 +561,12 @@ impl DocsRepository for PgDocsRepository {
                 .await
                 .map_err(db_error)?
                 .ok_or_else(resync)?;
+        if block.get::<&str, _>("kind") == "bookmark" {
+            return Err(DomainError::Unprocessable {
+                code: "BOOKMARK_TEXT",
+                message: "북마크 편집에서 변경해 주세요.".into(),
+            });
+        }
         if block.get::<&str, _>("kind") == "attachment" {
             return Err(attachments::invalid());
         }

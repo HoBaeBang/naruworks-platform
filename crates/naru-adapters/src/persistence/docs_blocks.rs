@@ -115,6 +115,7 @@ impl PgDocsRepository {
                 }
                 BlockOperation::Paste { .. }
                 | BlockOperation::Markdown { .. }
+                | BlockOperation::SetBookmark { .. }
                 | BlockOperation::SetSource { .. }
                 | BlockOperation::SetTable { .. }
                 | BlockOperation::Mention { .. }
@@ -185,11 +186,12 @@ async fn apply_command(
     let kind: String = row.get("kind");
 
     let marks = row.get::<Json<Vec<InlineMark>>, _>("marks").0;
-    if kind == "attachment"
+    if matches!(kind.as_str(), "attachment" | "bookmark")
         && !matches!(
             operation,
             BlockOperation::Add
                 | BlockOperation::Attach { .. }
+                | BlockOperation::SetBookmark { .. }
                 | BlockOperation::SetImage(_)
                 | BlockOperation::Indent
                 | BlockOperation::Outdent
@@ -199,7 +201,11 @@ async fn apply_command(
                 | BlockOperation::Delete
         )
     {
-        return Err(attachments::invalid());
+        return Err(if kind == "bookmark" {
+            invalid()
+        } else {
+            attachments::invalid()
+        });
     }
     // 원문 블록은 한 번에 저장하며 인라인 서식·멘션·분할 명령으로 덮어쓸 수 없다.
     if is_source(&kind)
@@ -213,6 +219,18 @@ async fn apply_command(
         return Err(invalid());
     }
     match operation {
+        BlockOperation::SetBookmark { title, url } => {
+            if !(kind == "bookmark" || (kind == "paragraph" && body.is_empty()))
+                || row.get::<bool, _>("has_children")
+            {
+                return Err(invalid());
+            }
+            let (title, links) = inline::bookmark(title, url)?;
+            body = title;
+            sqlx::query("UPDATE docs_blocks SET kind='bookmark',body=$3,marks=$4,last_seq=$5 WHERE document_id=$1 AND id=$2")
+                .bind(id).bind(block_id).bind(&body).bind(Json(links)).bind(seq)
+                .execute(&mut **tx).await.map_err(db_error)?;
+        }
         BlockOperation::SetImage(image) => {
             if image.alt.chars().count() > 500
                 || image.caption.chars().count() > 1000
@@ -325,7 +343,7 @@ async fn apply_command(
                 let block_kind: &str = row.get("kind");
                 if row.get::<Uuid, _>("id") != range.block_id
                     || is_source(block_kind)
-                    || matches!(block_kind, "divider" | "table" | "attachment")
+                    || matches!(block_kind, "divider" | "table" | "attachment" | "bookmark")
                 {
                     return Err(invalid());
                 }

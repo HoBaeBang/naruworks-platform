@@ -286,6 +286,12 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 3. [변환기](../crates/naru-adapters/src/storage/preview.rs)는 드라이브와 동시 실행 한도 두 건을 공유한다. 검증한 바이트를 Poppler 표준 입력으로 보내 `pdfinfo`로 쪽 수를 읽고 `pdftoppm`으로 요청한 한 쪽을 변환한다. 두 작업을 합쳐 10초로 제한한다. 응답은 긴 변 최대 1,280px의 `image/png`와 `X-Page-Count`, `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`를 사용한다.
 4. 쪽 번호 형식 오류나 1 미만은 400, 조회할 수 없는 문서·첨부는 404, 없는 쪽이나 변환 실패는 422로 응답한다. 미리보기에 원본을 반환하지 않는다. 쪽 이동은 문서 순번이나 편집 이력을 바꾸지 않는다.
 
+**4.3 웹 북마크**
+
+1. [북마크 편집 창](../web/src/docs/bookmarks.ts)은 웹 주소와 제목을 받는다. 제목을 비우면 호스트 이름을 넣는다. `POST /api/v1/docs/documents/{id}/blocks`에 `blockId`·`changeId`·`baseSeq`와 `operation={ "action": "setBookmark", "title": "검토 안내", "url": "https://example.org/review" }`를 보낸다. 외부 메타데이터 요청 없이 새 탭 링크에 `noopener noreferrer`를 적용한다.
+2. [블록 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 문서 편집 권한과 순번을 검사하고 자식이 없는 빈 본문 또는 기존 북마크에만 적용한다. [링크 검증](../crates/naru-core/src/application/docs_inline.rs)은 한 줄 제목 1~300자와 사용자 정보가 없는 HTTP·HTTPS 주소를 확인한다. 주소는 정규화 전후 2,048바이트까지 허용한다. 같은 변경의 재전송에는 최초 승인 순번을 돌려준다.
+3. [마이그레이션](../crates/naru-adapters/migrations/20261213000016_docs_bookmarks.sql)에서 `docs_blocks.kind`에 `bookmark`를 추가한다. 제목은 `body`, 주소는 제목 전체를 덮는 UTF-16 범위의 단일 `link` 서식에 저장한다. 기존 복제·실행 취소·다시 실행과 복원 ZIP에서 둘을 같이 보존한다. 일반 입력·서식·일괄 바꾸기와 자식 중첩은 차단한다. [내보내기](../crates/naru-adapters/src/persistence/docs_packages.rs)는 Markdown 링크와 CSV의 제목·주소 JSON을 생성한다.
+
 **4.3 날짜와 페이지 멘션**
 
 1. `GET /api/v1/docs/documents/{id}/mention-targets?q=`는 현재 문서의 편집 권한을 확인한 뒤 [대상 검색](../crates/naru-adapters/src/persistence/docs_mentions.rs)을 실행한다. 현재 문서를 제외하고 제목에 검색어가 포함된 문서를 최근 수정 순으로 최대 12개 반환한다. 소유자, 편집자, 다운로드가 허용된 열람자만 조회할 수 있다. 휴지통의 문서와 하위 항목은 제외한다.

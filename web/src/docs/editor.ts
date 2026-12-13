@@ -8,6 +8,7 @@ import {
 import { controls, type Operation, type Replace } from './commands';
 import { ApiError, change, get, getSession } from '../api';
 import { isSource } from './paragraph';
+import { bindBookmarks } from './bookmarks';
 import { bindSources } from './source';
 import { bindTables } from './table';
 import { bindMentions } from './mentions';
@@ -97,6 +98,7 @@ export function mountEditor(
   const locked = () => stopped || conflict || refresh || undoAfterSave || Boolean(task) || !canEdit;
   const mentions = bindMentions(editor, path, ordered, issue, locked, abort.signal);
   const blockLocked = () => locked() || ordered().some((p) => p.composing);
+  const bookmarks = bindBookmarks(issue, blockLocked, abort.signal);
   const sources = bindSources(issue, blockLocked, abort.signal);
   const images = bindImages(issue, blockLocked, abort.signal);
   const tables = bindTables(issue, blockLocked, abort.signal);
@@ -119,6 +121,7 @@ export function mountEditor(
     sources.open,
     formatting.blocks,
     attachments.pick,
+    bookmarks.open,
   );
   const content = contentBlocks(
     ordered,
@@ -127,6 +130,7 @@ export function mountEditor(
     tables.open,
     sources.open,
     images.open,
+    bookmarks.open,
     path,
     abort.signal,
   );
@@ -350,6 +354,7 @@ export function mountEditor(
     }
     if (
       operation.action === 'delete' ||
+      operation.action === 'setBookmark' ||
       operation.action === 'setSource' ||
       operation.action === 'setTable' ||
       operation.action === 'mention' ||
@@ -427,7 +432,8 @@ export function mountEditor(
     if (
       !undoAfterSave &&
       applied &&
-      (applied.operation.action === 'setSource' ||
+      (applied.operation.action === 'setBookmark' ||
+        applied.operation.action === 'setSource' ||
         applied.operation.action === 'setTable' ||
         applied.operation.action === 'mention' ||
         applied.operation.action === 'split' ||
@@ -440,9 +446,11 @@ export function mountEditor(
       if (!undoAfterSave && keep.has(applied.source.id) && !applied.source.row.hidden)
         applied.source.row.querySelector<HTMLButtonElement>('.image-tools button')?.focus();
     } else if (
+      applied?.operation.action === 'setBookmark' ||
       applied?.operation.action === 'setTable' ||
       applied?.operation.action === 'setSource'
     ) {
+      bookmarks.close();
       sources.close();
       tables.close();
       if (!undoAfterSave && keep.has(applied.source.id) && !applied.source.row.hidden)
@@ -515,6 +523,7 @@ export function mountEditor(
 
   function hold() {
     conflict = true;
+    bookmarks.reject();
     images.reject();
     tables.reject();
     sources.reject();
@@ -580,6 +589,7 @@ export function mountEditor(
             (edit.deleting && [...edit.deleting].some(([p, text]) => p.text !== text)) ||
             ((edit.operation.action === 'split' ||
               edit.operation.action === 'format' ||
+              edit.operation.action === 'setBookmark' ||
               edit.operation.action === 'setSource' ||
               edit.operation.action === 'setTable' ||
               edit.operation.action === 'mention' ||
@@ -762,7 +772,8 @@ export function mountEditor(
       } else if (
         error instanceof ApiError &&
         [409, 422].includes(error.status) &&
-        (task?.operation.action === 'setImage' ||
+        (task?.operation.action === 'setBookmark' ||
+          task?.operation.action === 'setImage' ||
           task?.operation.action === 'setTable' ||
           task?.operation.action === 'setSource') &&
         !task.receipt &&
@@ -771,6 +782,7 @@ export function mountEditor(
       ) {
         task = undefined;
         resumeHistory();
+        bookmarks.reject();
         images.reject();
         tables.reject();
         sources.reject();
@@ -875,7 +887,8 @@ export function mountEditor(
   function unsaved() {
     return (
       !stopped &&
-      (sources.dirty() ||
+      (bookmarks.dirty() ||
+        sources.dirty() ||
         tables.dirty() ||
         images.dirty() ||
         dirtyTitle?.() ||

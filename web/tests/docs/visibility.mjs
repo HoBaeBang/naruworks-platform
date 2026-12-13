@@ -103,4 +103,82 @@ export async function visibility(browser, url, input, step) {
   await expect(member).toHaveURL(address);
   await expect(body).toHaveText(text);
   await expect(member.locator('output')).toHaveText('저장됨');
+
+  await categories(admin, home, step);
+}
+
+async function categories(admin, member, step) {
+  const click = (name) => admin.getByRole('button', { name, exact: true }).click();
+  const dialog = admin.getByRole('dialog');
+  const choice = admin.getByRole('combobox', { name: '나루닥스' });
+  const title = '공동 작업';
+  const remove = title + ' 카테고리 삭제';
+
+  async function saveName(name) {
+    await dialog.getByRole('textbox').fill(name);
+    await click('저장');
+    await expect(dialog).toHaveCount(0);
+  }
+  async function assign(value) {
+    // 관리자 화면에서 저장이 끝나면 서비스 전환 메뉴를 열기 전에도 카탈로그가 갱신된다.
+    const refreshed = admin.waitForResponse((res) => res.url().endsWith('/catalog/services'));
+    await choice.selectOption(value);
+    const { items } = await (await refreshed).json();
+    expect(items.find((item) => item.slug === 'naru-docs').categoryId).toBe(value);
+    await expect(choice).toBeEnabled();
+    await expect(choice).toHaveValue(value);
+  }
+  async function checkHome(page, name, absent) {
+    await page.getByRole('button', { name: '서비스 전환' }).click();
+    const header = page.locator('header');
+    await expect(header.getByRole('link', { name: absent, exact: true })).toHaveCount(0);
+    await header.getByRole('link', { name, exact: true }).click();
+    await expect(page.locator('.filter')).toContainText(name);
+    await expect(page.locator('.tiles .service')).toHaveCount(1);
+    await expect(page.locator('.tiles').getByRole('link', { name: '나루닥스' })).toBeVisible();
+  }
+
+  step('관리자 카테고리 추가·이름 변경과 나루닥스 배정');
+  const tab = admin.getByRole('link', { name: '카테고리', exact: true });
+  await tab.click();
+  const original = await choice.inputValue();
+  await click('카테고리 추가');
+  await saveName('작업실');
+  await click('작업실 이름 변경');
+  await saveName(title);
+  const added = await choice.getByRole('option', { name: title }).getAttribute('value');
+  expect(added).toBeTruthy();
+  await assign(added);
+
+  step('배정된 카테고리 삭제 차단 대화상자와 서버의 원본 유지');
+  await click(remove);
+  await expect(dialog).toContainText('배정된 서비스를 다른 카테고리로 옮긴 뒤 삭제해 주세요.');
+  await expect(dialog.getByRole('button', { name: '카테고리 삭제' })).toHaveCount(0);
+  await dialog.getByText('닫기', { exact: true }).click();
+  await expect(choice).toHaveValue(added);
+  await expect(admin.getByRole('button', { name: remove })).toBeVisible();
+
+  step('관리자와 다시 조회한 회원의 헤더와 홈 필터 비교');
+  await checkHome(admin, title, '문서');
+  await member.reload();
+  await checkHome(member, title, '문서');
+
+  step('기존 카테고리로 복귀 후 삭제하고 두 화면의 서비스 배정 확인');
+  await Promise.all([
+    admin.waitForResponse((res) => res.url().endsWith('/catalog/services')),
+    admin.goto(new URL('/admin/categories', admin.url()).href),
+  ]);
+  await expect(choice).toHaveValue(added);
+  await assign(original);
+  await click(remove);
+  const deleted = admin.waitForResponse(
+    (res) => res.request().method() === 'DELETE' && res.url().endsWith('/categories/' + added),
+  );
+  await click('카테고리 삭제');
+  expect((await deleted).status()).toBe(204);
+  await expect(dialog).toHaveCount(0);
+  await expect(choice.getByRole('option', { name: title })).toHaveCount(0);
+  await checkHome(admin, '문서', title);
+  await member.reload();
+  await checkHome(member, '문서', title);
 }

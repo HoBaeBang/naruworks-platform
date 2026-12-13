@@ -8,7 +8,7 @@
 
 ## 화면별 준비 상태
 
-`develop`의 [#143](https://github.com/HoBaeBang/naruworks-platform/pull/143) 반영 시점(`d96bff1`)을 기준으로 [실행 서버](../crates/naru-api/src/main.rs), [등록된 라우트](../crates/naru-http/src/lib.rs), [웹 화면](../web/src/App.tsx)을 구분한다. **웹 반영**은 해당 화면이 머지된 상태, **연결 가능**은 필요한 API가 있는 상태다. 실서비스 검증과 신규 나루닥스 작업은 아래에서 별도로 추적한다.
+`develop`의 [#145](https://github.com/HoBaeBang/naruworks-platform/pull/145) 반영 시점(`229ee57`)을 기준으로 [실행 서버](../crates/naru-api/src/main.rs), [등록된 라우트](../crates/naru-http/src/lib.rs), [웹 화면](../web/src/App.tsx)을 구분한다. **웹 반영**은 해당 화면이 머지된 상태, **연결 가능**은 필요한 API가 있는 상태다. 실서비스 검증과 신규 나루닥스 작업은 아래에서 별도로 추적한다.
 
 경로는 `/api/v1` 기준이다. `S-05S`는 `S-05`에 딸린 별도 보기다.
 
@@ -18,7 +18,7 @@
 | S-02 홈·공통 탐색 | 웹 반영 | `/auth/session`의 `effectiveName`·`language`·`theme`·`isAdmin`·`dataRestored`와 `/catalog/categories`·`/catalog/services`를 사용한다. 숨김과 카테고리 변경을 모든 메뉴에 반영한다. |
 | 공통 법적 문서 | 웹 반영 | `/legal/{document}`에서 `terms`·`privacy`·`licenses`를 한·영으로 조회한다. 출시 문안 확정은 별도다. |
 | S-03 저장 폴더 선택 | 검증 환경 연결 | `/docs/storage-folder`와 드라이브 폴더 조회·생성을 연결했다. |
-| S-04 나루닥스 | 검증 환경 연결 | 기본 숨김이다. 활성화하면 첫 문서 편집, 드라이브 재열기와 복원 ZIP을 사용할 수 있다. 블록 편집·다중 선택·중첩에 이어 [#130](https://github.com/HoBaeBang/naruworks-platform/pull/130)에서 실행 취소와 다시 실행을 반영했다. [#131](https://github.com/HoBaeBang/naruworks-platform/pull/131)에서 체크리스트·토글·콜아웃·구분선·번호 목록을 추가했고 [#132](https://github.com/HoBaeBang/naruworks-platform/pull/132)에서 문단 내 글자 서식·색상·링크를 반영했다. [#133](https://github.com/HoBaeBang/naruworks-platform/pull/133)에서 날짜·페이지 멘션과 문서 검색을 추가했다. [#134](https://github.com/HoBaeBang/naruworks-platform/pull/134)에서 일반 표 편집과 내보내기를 반영했다. [#135](https://github.com/HoBaeBang/naruworks-platform/pull/135)에서 코드·수식·Mermaid 원문과 미리보기를 추가했다. [#136](https://github.com/HoBaeBang/naruworks-platform/pull/136)에서 여러 문단의 선택 서식과 일괄 실행 취소를 반영했다. [#137](https://github.com/HoBaeBang/naruworks-platform/pull/137)에서 블록·인라인 마크다운 자동 변환을 추가했다. [#138](https://github.com/HoBaeBang/naruworks-platform/pull/138)에서 외부 서식 붙여넣기와 선택 영역 복원을 반영했다. [#139](https://github.com/HoBaeBang/naruworks-platform/pull/139)에서 파일 드롭·첨부 다운로드와 복원 ZIP 원본 보존을 추가했다. [#140](https://github.com/HoBaeBang/naruworks-platform/pull/140)에서 본문·표 찾기와 단건·전체 바꾸기를 반영했다. [#141](https://github.com/HoBaeBang/naruworks-platform/pull/141)에서 한글 조합 확정 시 중복 문단 분할을 수정했다. [#142](https://github.com/HoBaeBang/naruworks-platform/pull/142)에서 이미지 미리보기와 캡션·대체 텍스트 편집을 반영했다. [#143](https://github.com/HoBaeBang/naruworks-platform/pull/143)에서 PDF 미리보기와 쪽 이동을 추가했다. |
+| S-04 나루닥스 | 검증 환경 연결 | 기본 숨김이다. 활성화하면 첫 문서 편집, 드라이브 재열기와 복원 ZIP을 사용할 수 있다. 블록 편집·다중 선택·중첩에 이어 [#130](https://github.com/HoBaeBang/naruworks-platform/pull/130)에서 실행 취소와 다시 실행을 반영했다. [#131](https://github.com/HoBaeBang/naruworks-platform/pull/131)에서 체크리스트·토글·콜아웃·구분선·번호 목록을 추가했고 [#132](https://github.com/HoBaeBang/naruworks-platform/pull/132)에서 문단 내 글자 서식·색상·링크를 반영했다. [#133](https://github.com/HoBaeBang/naruworks-platform/pull/133)에서 날짜·페이지 멘션과 문서 검색을 추가했다. [#134](https://github.com/HoBaeBang/naruworks-platform/pull/134)에서 일반 표 편집과 내보내기를 반영했다. [#135](https://github.com/HoBaeBang/naruworks-platform/pull/135)에서 코드·수식·Mermaid 원문과 미리보기를 추가했다. [#136](https://github.com/HoBaeBang/naruworks-platform/pull/136)에서 여러 문단의 선택 서식과 일괄 실행 취소를 반영했다. [#137](https://github.com/HoBaeBang/naruworks-platform/pull/137)에서 블록·인라인 마크다운 자동 변환을 추가했다. [#138](https://github.com/HoBaeBang/naruworks-platform/pull/138)에서 외부 서식 붙여넣기와 선택 영역 복원을 반영했다. [#139](https://github.com/HoBaeBang/naruworks-platform/pull/139)에서 파일 드롭·첨부 다운로드와 복원 ZIP 원본 보존을 추가했다. [#140](https://github.com/HoBaeBang/naruworks-platform/pull/140)에서 본문·표 찾기와 단건·전체 바꾸기를 반영했다. [#141](https://github.com/HoBaeBang/naruworks-platform/pull/141)에서 한글 조합 확정 시 중복 문단 분할을 수정했다. [#142](https://github.com/HoBaeBang/naruworks-platform/pull/142)에서 이미지 미리보기와 캡션·대체 텍스트 편집을 반영했다. [#143](https://github.com/HoBaeBang/naruworks-platform/pull/143)에서 PDF 미리보기와 쪽 이동을 추가했다. [#144](https://github.com/HoBaeBang/naruworks-platform/pull/144)에서 슬래시 명령 검색을, [#145](https://github.com/HoBaeBang/naruworks-platform/pull/145)에서 웹 북마크를 반영했다. |
 | S-04D DB와 업무 | 신규 개발 | 4.4~4.5에서 원본·속성·보기·권한·워크플로를 구현한다. |
 | S-04C 협업과 기록 | 신규 개발 | 실시간 병합은 4.1에서 검증하고 4.6에서 댓글·제안·권한·복원과 통합한다. |
 | S-04F 폼 응답 | 신규 개발 | 4.5에서 폼 제출 전용 경로와 응답자 접근 범위를 검증한다. |
@@ -227,7 +227,8 @@ S-10 콜백 전환과 썸네일 생성·조회는 서버 작업 후 연결한다
 - [x] `DOC-A4`　[브라우저 시험](../web/tests/docs/pdf.mjs)에서 [첫 쪽](assets/pdf/desktop.png), 보기 전용 탭의 독립적인 쪽 이동, 본문 동기화와 [모바일 재열기 후 둘째 쪽](assets/pdf/mobile.png)을 확인했다. 지연·변환 실패·접근 거부 응답을 모의해 다시 시도, 이전 쪽 숨김과 원본 자동 요청 차단을 확인하고 직접 다운로드한 원본을 대조했다.
 - [x] `DOC-A4`　[웹 북마크 API 시험](../crates/naru-http/tests/docs/bookmarks.rs)에서 제목·주소 검증, 권한과 변경 재전송, 오래된 순번 거부, 일반 입력·서식·바꾸기·자식 중첩 차단, 복제·실행 취소·다시 실행과 ZIP의 JSON·Markdown·CSV를 대조했다.
 - [x] `DOC-A4`　[브라우저 시험](../web/tests/docs/bookmarks.mjs)에서 [카드 생성](assets/bookmarks/desktop.png), [제목과 주소 편집](assets/bookmarks/edit.png), 보기 전용 탭 반영, [모바일 너비 재열기](assets/bookmarks/mobile.png), 외부 자동 요청 없음과 모의 충돌 시 초안 보존을 확인했다.
-- [ ] `DOC-A4`　동영상·오디오 재생·탐색·실패를 확인한다. 다운로드 금지 시 원본 요청이 없어야 한다.
+- [x] `DOC-A4`　[미디어 API 시험](../crates/naru-http/tests/docs/attachments.rs)에서 WebM·MP3 판별, 확장자 위장, 중복 전송, 권한 제한, 파일 손상, 설명 검증, 복제·실행 취소·다시 실행과 복원 ZIP을 확인했다.
+- [x] `DOC-A4`　[브라우저 시험](../web/tests/docs/media.mjs)에서 슬래시 검색과 첨부, [본문 재생](assets/media/desktop.png)·일시 정지·탐색·정지, 설명 동기화, [모바일 너비](assets/media/mobile.png), 요청 취소와 손상 응답 재시도, 접근 거부를 확인했다. 실제 재생 중 다운로드를 금지하면 플레이어가 사라지고 재진입해도 원본을 요청하지 않았다.
 - [ ] `DOC-C1`　페이지 트리·이동·복제·잠금·보관·휴지통 복원, 아이콘·커버·글꼴·폭, 즐겨찾기·최근·검색 필터·역링크의 권한별 결과를 대조한다.
 - [ ] `DOC-C2`　템플릿 미리보기·복제, 발표 모드와 키보드 전환을 확인한다. 위키 전환과 검증은 4.5에서 완료한다.
 

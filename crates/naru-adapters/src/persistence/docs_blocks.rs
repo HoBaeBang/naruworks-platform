@@ -192,6 +192,7 @@ async fn apply_command(
             BlockOperation::Add
                 | BlockOperation::Attach { .. }
                 | BlockOperation::SetBookmark { .. }
+                | BlockOperation::SetMediaDescription { .. }
                 | BlockOperation::SetImage(_)
                 | BlockOperation::Indent
                 | BlockOperation::Outdent
@@ -230,6 +231,17 @@ async fn apply_command(
             sqlx::query("UPDATE docs_blocks SET kind='bookmark',body=$3,marks=$4,last_seq=$5 WHERE document_id=$1 AND id=$2")
                 .bind(id).bind(block_id).bind(&body).bind(Json(links)).bind(seq)
                 .execute(&mut **tx).await.map_err(db_error)?;
+        }
+        BlockOperation::SetMediaDescription { description } => {
+            if description.chars().count() > 1000 || description.chars().any(char::is_control) {
+                return Err(invalid());
+            }
+            let update = sqlx::query("UPDATE docs_blocks SET media=jsonb_set(media,'{description}',to_jsonb($3::text)),last_seq=$4
+                WHERE document_id=$1 AND id=$2 AND media IS NOT NULL")
+                .bind(id).bind(block_id).bind(description).bind(seq).execute(&mut **tx).await.map_err(db_error)?;
+            if update.rows_affected() != 1 {
+                return Err(invalid());
+            }
         }
         BlockOperation::SetImage(image) => {
             if image.alt.chars().count() > 500
@@ -396,10 +408,12 @@ async fn apply_command(
             };
             let mut attachment_id = None;
             let mut description = None;
+            let mut media_info = None;
             let (new_kind, text, next_marks) = match operation {
                 BlockOperation::Attach {
                     id: file_id,
                     image,
+                    media,
                     pdf,
                     name,
                     mime,
@@ -420,6 +434,7 @@ async fn apply_command(
                     )
                     .await?;
                     attachment_id = Some(file_id);
+                    media_info = media.map(Json);
                     description = image.then(|| Json(ImageDescription::default()));
                     ("attachment", String::new(), Vec::new())
                 }
@@ -468,8 +483,8 @@ async fn apply_command(
             .execute(&mut **tx)
             .await
             .map_err(db_error)?;
-            sqlx::query("INSERT INTO docs_blocks(document_id,id,position,body,kind,last_seq,parent_id,marks,attachment_id,image) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
-                    .bind(id).bind(new_id).bind(position+1).bind(text).bind(new_kind).bind(seq).bind(parent).bind(Json(next_marks)).bind(attachment_id).bind(description)
+            sqlx::query("INSERT INTO docs_blocks(document_id,id,position,body,kind,last_seq,parent_id,marks,attachment_id,image,media) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
+                    .bind(id).bind(new_id).bind(position+1).bind(text).bind(new_kind).bind(seq).bind(parent).bind(Json(next_marks)).bind(attachment_id).bind(description).bind(media_info)
                     .execute(&mut **tx).await.map_err(db_error)?;
             created_block_id = Some(new_id);
         }

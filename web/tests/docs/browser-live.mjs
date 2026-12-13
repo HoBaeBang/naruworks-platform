@@ -1,3 +1,4 @@
+import { media } from './media.mjs';
 import { bookmarks } from './bookmarks.mjs';
 import { pdf } from './pdf.mjs';
 import { images } from './images.mjs';
@@ -19,7 +20,11 @@ import { createServer } from 'vite';
 const input = JSON.parse(readFileSync(0, 'utf8'));
 const vite = await createServer({
   logLevel: 'silent',
-  cacheDir: input.editorSuite ? 'node_modules/.vite-editor' : undefined,
+  cacheDir: input.mediaSuite
+    ? 'node_modules/.vite-media'
+    : input.editorSuite
+      ? 'node_modules/.vite-editor'
+      : undefined,
   envFile: false,
   server: {
     host: '127.0.0.1',
@@ -297,7 +302,28 @@ async function run() {
   expect((await snapshot()).headSeq).toBe(saved.headSeq + 1);
 }
 try {
-  if (input.editorSuite) {
+  if (input.mediaSuite) {
+    const owner = await open(input.owner);
+    await media(
+      owner,
+      url + '/docs/' + input.doc,
+      (label) => {
+        stage = label;
+      },
+      (track) => open(input.guest, true, track),
+      async () => {
+        const session = await owner.request.get(url + '/api/v1/auth/session');
+        const res = await owner.request.put(
+          url + '/api/v1/drive/files/' + input.file + '/shares/' + input.member,
+          {
+            headers: { 'x-csrf-token': session.headers()['x-csrf-token'] },
+            data: { role: 'view', downloadAllowed: false },
+          },
+        );
+        expect(res.ok()).toBe(true);
+      },
+    );
+  } else if (input.editorSuite) {
     const owner = await open(input.owner);
     const step = (label) => {
       stage = label;
@@ -305,9 +331,7 @@ try {
     await bookmarks(owner, url + '/docs/' + input.doc, step, (track) =>
       open(input.guest, true, track),
     );
-    await pdf(owner, url + '/docs/' + input.doc, step, (track) =>
-      open(input.guest, true, track),
-    );
+    await pdf(owner, url + '/docs/' + input.doc, step, (track) => open(input.guest, true, track));
     await images(owner, url + '/docs/' + input.doc, step, (track) =>
       open(input.guest, true, track),
     );
@@ -335,7 +359,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
+      /(?:media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

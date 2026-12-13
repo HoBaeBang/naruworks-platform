@@ -118,6 +118,7 @@ export class Paragraph {
   depth = 0;
   checked = false;
   language?: string;
+  media?: import('./media').Media;
   image?: import('./images').ImageDescription;
   preview?: AbortController;
   attachment?: import('./attachments').Attachment;
@@ -143,7 +144,7 @@ export class Paragraph {
     if (this.leaf) {
       this.row
         .querySelector<HTMLElement>(
-          '.doc-divider,.doc-table,.doc-source,.doc-attachment,.doc-pdf button,.doc-bookmark a,.image-tools button',
+          '.doc-divider,.doc-table,.doc-source,.doc-attachment,.doc-pdf button,.media-play,.doc-bookmark a,.image-tools button',
         )
         ?.focus();
       return;

@@ -14,7 +14,9 @@ use sqlx::types::Json;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
-use naru_core::application::docs::{BlockApproval, BlockChange, BlockOperation};
+#[path = "docs_mentions.rs"]
+mod mentions;
+use naru_core::application::docs::{BlockApproval, BlockChange, BlockOperation, MentionTarget};
 #[path = "docs_blocks.rs"]
 mod blocks;
 #[path = "docs_history.rs"]
@@ -361,6 +363,24 @@ impl DocsRepository for PgDocsRepository {
         }
         tx.commit().await.map_err(db_error)?;
         Ok(title)
+    }
+
+    async fn mention_targets(
+        &self,
+        access: DocumentAccess,
+        query: &str,
+    ) -> Result<Vec<MentionTarget>, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let (_, head) = self.authorize(&mut tx, access, false).await?;
+        if !head.can_edit {
+            return Err(DomainError::Forbidden {
+                code: "EDIT_FORBIDDEN",
+                message: "편집 권한이 필요합니다.".into(),
+            });
+        }
+        let targets = mentions::targets(&mut tx, access, query, None).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(targets)
     }
 
     async fn head(&self, access: DocumentAccess) -> Result<DocumentHead, DomainError> {

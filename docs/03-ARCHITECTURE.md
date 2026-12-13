@@ -227,6 +227,13 @@ naruworks-platform/
 4. 부분 편집은 실제 승인 위치에 따라 범위를 보정한다. 양쪽 경계에 덧붙인 글자는 서식을 물려받지 않는다. 문단 분할은 양쪽에 걸친 범위를 잘라 보존하며 본문 전체를 평문으로 교체하는 API는 서식을 비운다. 같은 문단의 서식 변경과 충돌하는 오래된 요청은 자동 병합하지 않는다.
 5. 복원 ZIP의 `document.json`에 서식과 링크를 기록한다. Markdown과 CSV는 기존 평문 표현을 유지한다. 여러 블록에 걸친 선택 서식과 외부 서식 붙여넣기는 후속 범위다.
 
+**4.3 날짜와 페이지 멘션**
+
+1. `GET /api/v1/docs/documents/{id}/mention-targets?q=`는 현재 문서의 편집 권한을 확인한 뒤 [대상 검색](../crates/naru-adapters/src/persistence/docs_mentions.rs)을 실행한다. 현재 문서를 제외하고 제목에 검색어가 포함된 문서를 최근 수정 순으로 최대 12개 반환한다. 소유자, 편집자, 다운로드가 허용된 열람자만 조회할 수 있다. 휴지통의 문서와 하위 항목은 제외한다.
+2. `POST /api/v1/docs/documents/{id}/blocks`의 `operation`에 `action=mention`, UTF-16 범위 `start`·`end`, `kind`, `value`, `label`을 보낸다. `date`는 실제 달력에 있는 `YYYY-MM-DD`를 값과 표시 문구로 사용한다. `page`는 문서 ID와 선택한 제목을 보내며 저장 직전에 대상의 접근 권한과 제목을 대조한다. 달라졌다면 422로 거부하고 다시 선택하도록 안내한다.
+3. [멘션 처리](../crates/naru-core/src/application/docs_inline.rs)는 본문과 `docs_blocks.marks`를 한 번에 바꾼다. 승인 순번과 실행 취소 이력을 함께 기록하며 기존 조회·동기화·복원 ZIP의 `document.json`을 사용한다. `format`의 `remove=true`로 연결만 제거할 수 있다. 멘션 내부 글자를 직접 변경하거나 중간에서 블록을 나누면 해당 멘션을 해제한다.
+4. 삽입한 제목은 현재 문서의 본문으로 남는다. 대상 문서를 개명해도 기존 문구는 그대로 유지한다. 열 때는 대상 문서의 현재 접근 권한을 확인한다. 공유 권한 부여, 역링크, 날짜 알림과 사람·그룹 멘션은 이 명령의 범위에 포함하지 않는다.
+
 #### 4.4.2 Litpage 내보내기 대조
 
 [합성 문서 시험](../web/tests/docs/litpage-export.mjs)에서 저장소의 [내보내기 코드](../services/litpage/apps/server/src/content/render.ts)를 임시 DB에 실행했다. 이 결과는 해당 샘플에 한정한다.

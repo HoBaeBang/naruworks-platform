@@ -109,6 +109,10 @@ pub fn build_router(state: AppState) -> Router {
             post(routes::docs::create_document),
         )
         .route(
+            "/api/v1/docs/documents/{id}/mention-targets",
+            get(routes::docs::mention_targets),
+        )
+        .route(
             "/api/v1/docs/documents/{id}/blocks",
             post(routes::docs::edit_block),
         )

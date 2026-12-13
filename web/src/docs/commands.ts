@@ -2,6 +2,14 @@ import type { Paragraph } from './paragraph';
 import { blockSelection, button, label, type Batch } from './selection';
 export type Operation =
   | Batch
+  | {
+      action: 'mention';
+      start: number;
+      end: number;
+      kind: 'date' | 'page';
+      value: string;
+      label: string;
+    }
   | { action: 'format'; start: number; end: number; kind: string; value?: string; remove: boolean }
   | { action: 'setChecked'; checked: boolean }
   | { action: 'convert'; kind: string }
@@ -23,6 +31,7 @@ export function controls(
   ordered: () => Paragraph[],
   issue: (p: Paragraph, op: Operation) => void,
   locked: () => boolean,
+  mention: (p: Paragraph) => void,
 ) {
   const visible = () => ordered().filter((p) => !p.row.hidden);
   const selection = blockSelection(editor, visible, issue, locked);
@@ -55,7 +64,12 @@ export function controls(
     const heading = document.createElement('strong');
     heading.textContent = label('블록 종류', 'Block type');
     box.append(heading);
-    function option(icon: string, name: string, op: Operation | 'select', disabled = false) {
+    function option(
+      icon: string,
+      name: string,
+      op: Operation | 'select' | 'mention',
+      disabled = false,
+    ) {
       const el = button('', name);
       const marker = document.createElement('span');
       marker.textContent = icon;
@@ -63,16 +77,17 @@ export function controls(
       el.append(marker, name);
       el.setAttribute('role', 'menuitem');
       el.disabled = disabled;
-      if (disabled && op !== 'select' && op.action === 'convert' && op.kind === 'divider') {
+      if (disabled && typeof op !== 'string' && op.action === 'convert' && op.kind === 'divider') {
         el.title = label(
           '하위 블록이 없는 빈 문단에서만 사용할 수 있습니다.',
           'Use an empty block without children.',
         );
       }
-      if (op !== 'select' && op.action === 'convert' && p.row.dataset.kind === op.kind)
+      if (typeof op !== 'string' && op.action === 'convert' && p.row.dataset.kind === op.kind)
         el.dataset.selected = 'true';
       el.onclick = () => {
         close();
+        if (op === 'mention') return mention(p);
         if (op === 'select') return selection.toggle(p);
         if (p.row.dataset.kind === 'divider') p.focus(0);
         else p.view.focus();
@@ -98,6 +113,12 @@ export function controls(
     const actions = document.createElement('strong');
     actions.textContent = label('블록 편집', 'Edit block');
     box.append(actions);
+    option(
+      '@',
+      label('날짜·페이지 멘션', 'Date or page mention'),
+      'mention',
+      p.row.dataset.kind === 'divider',
+    );
     option('+', label('아래에 추가', 'Add below'), { action: 'add' });
     option('⧉', label('복제', 'Duplicate'), { action: 'duplicate' });
     const up = neighbor(list, index, -1),

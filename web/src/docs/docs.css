@@ -770,3 +770,160 @@
   background-color: color-mix(in srgb, var(--ink) 17%, transparent);
   border-radius: 3px;
 }
+
+.mention-picker {
+  width: min(438px, calc(100vw - 32px));
+  max-height: 88dvh;
+  padding: clamp(16px, 4vw, 26px);
+  border: 1px solid var(--nw-border-subtle);
+}
+.mention-picker header,
+.mention-picker form {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.mention-picker header button {
+  font-size: 24px;
+  width: 34px;
+  height: 34px;
+  line-height: 1;
+  border-radius: 50%;
+  background: var(--nw-bg-sidebar);
+  color: var(--nw-text-secondary);
+}
+.mention-picker h2 {
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+.mention-picker h3 {
+  margin: 16px 0 7px;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--nw-text-secondary);
+}
+.mention-picker p {
+  font-size: 13px;
+  line-height: 1.55;
+  word-break: keep-all;
+  margin-top: 10px;
+  color: var(--nw-text-muted);
+}
+.mention-picker p:empty {
+  display: none;
+}
+.mention-picker p[role='alert'],
+.mention-picker > button {
+  color: var(--nw-status-danger);
+}
+.mention-picker > button {
+  font-weight: 600;
+  margin-top: 15px;
+}
+.mention-picker input {
+  width: 100%;
+  min-width: 0;
+  border-radius: 11px;
+  background: var(--nw-bg-sidebar);
+  color: var(--nw-text-primary);
+  height: 44px;
+  font-size: 16px;
+  padding: 0 12px;
+  border: 1px solid var(--nw-border-subtle);
+}
+.mention-picker form button {
+  border-radius: 11px;
+  padding: 0 14px;
+  white-space: nowrap;
+  height: 44px;
+  background: var(--nw-accent-primary);
+  color: var(--nw-text-on-accent);
+  font-size: 14px;
+  font-weight: 600;
+}
+.mention-picker form button:hover {
+  background: var(--nw-accent-hover);
+}
+.mention-results {
+  display: grid;
+  max-height: min(25dvh, 190px);
+  overflow: auto;
+  margin-top: 10px;
+  color: var(--nw-text-secondary);
+  font-size: 14px;
+  gap: 3px;
+}
+.mention-results button {
+  display: flex;
+  text-align: left;
+  align-items: center;
+  min-height: 42px;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+  color: var(--nw-text-primary);
+  font-weight: 550;
+}
+.mention-results button:is(:hover, :focus-visible) {
+  background: var(--nw-bg-selected);
+  color: var(--nw-accent-text);
+}
+.mention-results button::before,
+.doc-block .ProseMirror a[data-page]::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 0.8em;
+  height: 1em;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+  background:
+    linear-gradient(currentColor, currentColor) center 40% /55% 1px no-repeat,
+    linear-gradient(currentColor, currentColor) center 65% /55% 1px no-repeat;
+  color: var(--nw-accent-text);
+  vertical-align: -0.12em;
+}
+.mention-results button::after {
+  content: '↗';
+  margin-left: auto;
+  color: var(--nw-text-muted);
+}
+.doc-block .ProseMirror a[data-page],
+.doc-block .ProseMirror time[data-date] {
+  background: var(--nw-bg-selected);
+  color: var(--nw-accent-text);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 0.94em;
+  font-weight: 550;
+  text-decoration: none;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.doc-block .ProseMirror a[data-page]::before {
+  margin-right: 5px;
+}
+.doc-block .ProseMirror a[data-page]:hover {
+  cursor: pointer;
+  background: var(--nw-bg-accent-soft);
+  text-decoration: underline;
+}
+.doc-block .ProseMirror time[data-date] {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  background: var(--nw-bg-hover);
+  color: var(--nw-text-secondary);
+}
+.doc-block .ProseMirror time[data-date]::before {
+  content: '';
+  display: inline-block;
+  border: 1.5px solid;
+  border-top-width: 4px;
+  border-radius: 3px;
+  width: 0.87em;
+  height: 0.82em;
+  margin-right: 5px;
+  vertical-align: -0.04em;
+}

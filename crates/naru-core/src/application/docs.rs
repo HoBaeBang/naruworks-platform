@@ -53,6 +53,13 @@ pub struct Paragraph {
 #[derive(serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
+    Mention {
+        start: i32,
+        end: i32,
+        kind: String,
+        value: String,
+        label: String,
+    },
     Format {
         mark: inline::InlineMark,
         remove: bool,
@@ -192,8 +199,18 @@ impl TextRange {
     }
 }
 
+pub struct MentionTarget {
+    pub document_id: Uuid,
+    pub title: String,
+}
+
 #[async_trait]
 pub trait DocsRepository: Send + Sync {
+    async fn mention_targets(
+        &self,
+        access: DocumentAccess,
+        query: &str,
+    ) -> Result<Vec<MentionTarget>, DomainError>;
     async fn storage(&self, session: &SessionRecord) -> Result<Option<StorageFolder>, DomainError>;
     async fn set_storage(
         &self,

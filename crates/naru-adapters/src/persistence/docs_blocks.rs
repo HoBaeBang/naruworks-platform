@@ -80,8 +80,26 @@ impl PgDocsRepository {
                     .map_err(db_error)?
                     .unwrap_or_default();
         } else {
+            if let BlockOperation::Mention {
+                kind, value, label, ..
+            } = &change.operation
+                && kind == "page"
+            {
+                let target = Uuid::parse_str(value).map_err(|_| invalid())?;
+                if !mentions::targets(&mut tx, access, "", Some(target))
+                    .await?
+                    .iter()
+                    .any(|t| t.title == *label)
+                {
+                    return Err(DomainError::Unprocessable {
+                        code: "MENTION_UNAVAILABLE",
+                        message: "연결할 페이지를 다시 선택해 주세요.".into(),
+                    });
+                }
+            }
             let copy_text = match &change.operation {
-                BlockOperation::Format { .. }
+                BlockOperation::Mention { .. }
+                | BlockOperation::Format { .. }
                 | BlockOperation::Split { .. }
                 | BlockOperation::Delete => std::slice::from_ref(&change.block_id),
                 BlockOperation::Batch {
@@ -142,11 +160,33 @@ async fn apply_command(
         .map_err(db_error)?
         .ok_or_else(resync)?;
     let position: i32 = row.get("position");
-    let body: String = row.get("body");
+    let mut body: String = row.get("body");
     let kind: String = row.get("kind");
 
     let marks = row.get::<Json<Vec<InlineMark>>, _>("marks").0;
     match operation {
+        BlockOperation::Mention {
+            start,
+            end,
+            kind: mention_kind,
+            value,
+            label,
+        } => {
+            if kind == "divider" {
+                return Err(invalid());
+            }
+            let next;
+            (body, next) = inline::mention(
+                body,
+                marks,
+                TextRange { start, end },
+                mention_kind,
+                value,
+                &label,
+            )?;
+            sqlx::query("UPDATE docs_blocks SET body=$3,marks=$4,last_seq=$5 WHERE document_id=$1 AND id=$2")
+                .bind(id).bind(block_id).bind(&body).bind(Json(next)).bind(seq).execute(&mut **tx).await.map_err(db_error)?;
+        }
         BlockOperation::Format { mark, remove } => {
             let next = inline::format(&body, marks, mark, remove)?;
             sqlx::query(

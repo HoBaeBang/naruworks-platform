@@ -7,6 +7,7 @@ export type Operation =
   | Batch
   | Markdown
   | Paste
+  | import('./attachments').Attach
   | {
       action: 'formatRanges';
       ranges: { blockId: string; start: number; end: number }[];
@@ -49,6 +50,7 @@ export function controls(
   table: (p: Paragraph) => void,
   source: OpenSource,
   format: (rows: Paragraph[]) => void,
+  pick: (p: Paragraph) => void,
 ) {
   const visible = () => ordered().filter((p) => !p.row.hidden);
   const selection = blockSelection(editor, visible, issue, locked, format);
@@ -84,7 +86,7 @@ export function controls(
     function option(
       icon: string,
       name: string,
-      op: Operation | SourceKind | 'select' | 'mention' | 'table',
+      op: Operation | SourceKind | 'select' | 'mention' | 'table' | 'file',
       disabled = false,
     ) {
       const el = button('', name);
@@ -98,6 +100,9 @@ export function controls(
       el.disabled =
         disabled ||
         !!populated ||
+        (p.row.dataset.kind === 'attachment' &&
+          typeof op !== 'string' &&
+          op.action === 'convert') ||
         (isSource(p.row.dataset.kind) &&
           typeof op !== 'string' &&
           op.action === 'convert' &&
@@ -127,6 +132,7 @@ export function controls(
         el.dataset.selected = 'true';
       el.onclick = () => {
         close();
+        if (op === 'file') return pick(p);
         if (op === 'table') return table(p);
         if (op === 'mention') return mention(p);
         if (op === 'select') return selection.toggle(p);
@@ -178,6 +184,7 @@ export function controls(
     actions.textContent = label('블록 편집', 'Edit block');
     box.append(actions);
     option('@', label('날짜·페이지 멘션', 'Date or page mention'), 'mention', p.leaf);
+    option('＋', label('파일 첨부', 'Attach file'), 'file');
     option('+', label('아래에 추가', 'Add below'), { action: 'add' });
     option('⧉', label('복제', 'Duplicate'), { action: 'duplicate' });
     const up = neighbor(list, index, -1),

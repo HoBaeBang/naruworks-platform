@@ -94,7 +94,28 @@ pub fn validate_source(kind: &str, language: Option<&str>, text: &str) -> Result
     Ok(())
 }
 
+pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+
+pub struct FileUpload {
+    pub block_id: Uuid,
+    pub base_seq: i64,
+    pub change_id: Uuid,
+    pub name: String,
+    pub mime: String,
+    pub data: Vec<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+pub struct Attachment {
+    pub id: Uuid,
+    pub name: String,
+    pub mime: String,
+    pub size: i64,
+    pub sha256: String,
+}
+
 pub struct Paragraph {
+    pub attachment: Option<Attachment>,
     pub language: Option<String>,
     pub cells: Option<TableCells>,
     pub marks: Vec<inline::InlineMark>,
@@ -117,6 +138,14 @@ pub struct FormatRange {
 #[derive(serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
+    Attach {
+        #[serde(skip)]
+        id: Uuid,
+        name: String,
+        mime: String,
+        size: i64,
+        sha256: String,
+    },
     SetSource {
         kind: String,
         language: Option<String>,
@@ -295,6 +324,16 @@ pub struct MentionTarget {
 
 #[async_trait]
 pub trait DocsRepository: Send + Sync {
+    async fn upload(
+        &self,
+        access: DocumentAccess,
+        upload: FileUpload,
+    ) -> Result<BlockApproval, DomainError>;
+    async fn download(
+        &self,
+        access: DocumentAccess,
+        attachment: Uuid,
+    ) -> Result<(String, Vec<u8>), DomainError>;
     async fn mention_targets(
         &self,
         access: DocumentAccess,

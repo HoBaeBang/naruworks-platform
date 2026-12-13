@@ -1,3 +1,4 @@
+import { attachments } from './attachments.mjs';
 import { paste } from './paste.mjs';
 import { markdown } from './markdown.mjs';
 import { ranges } from './ranges.mjs';
@@ -317,6 +318,7 @@ try {
     };
     await markdown(owner, url, step);
     await paste(owner, url, step);
+    await attachments(owner, url, step);
   } else await run();
 } catch (error) {
   console.error(
@@ -324,7 +326,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
+      /(?:attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

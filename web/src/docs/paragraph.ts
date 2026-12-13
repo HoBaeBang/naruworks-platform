@@ -118,10 +118,12 @@ export class Paragraph {
   depth = 0;
   checked = false;
   language?: string;
+  attachment?: import('./attachments').Attachment;
   cells?: string[][];
   get leaf() {
     return (
       isSource(this.row.dataset.kind) ||
+      this.row.dataset.kind === 'attachment' ||
       this.row.dataset.kind === 'divider' ||
       this.row.dataset.kind === 'table'
     );
@@ -136,7 +138,9 @@ export class Paragraph {
   readonly row = document.createElement('div');
   focus(offset: number) {
     if (this.leaf) {
-      this.row.querySelector<HTMLElement>('.doc-divider,.doc-table,.doc-source')?.focus();
+      this.row
+        .querySelector<HTMLElement>('.doc-divider,.doc-table,.doc-source,.doc-attachment')
+        ?.focus();
       return;
     }
     this.select(offset, offset);

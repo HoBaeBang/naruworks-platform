@@ -11,6 +11,7 @@ import { isSource } from './paragraph';
 import { bindSources } from './source';
 import { bindTables } from './table';
 import { bindMentions } from './mentions';
+import { bindAttachments, upload, type Attachment } from './attachments';
 import { bindPaste } from './paste';
 import { bindMarkdown } from './markdown';
 import { bindFormatting } from './formatting';
@@ -31,6 +32,7 @@ export type Snapshot = {
     kind: string;
     marks: InlineMark[];
     language?: string;
+    attachment?: Attachment;
     cells?: string[][];
     checked: boolean;
     text: string;
@@ -95,6 +97,7 @@ export function mountEditor(
     abort.signal,
     mentions.open,
   );
+  const attachments = bindAttachments(editor, ordered, issue, blockLocked, abort.signal);
   const tools = controls(
     editor,
     ordered,
@@ -104,6 +107,7 @@ export function mountEditor(
     tables.open,
     sources.open,
     formatting.blocks,
+    attachments.pick,
   );
   const content = contentBlocks(
     ordered,
@@ -111,6 +115,8 @@ export function mountEditor(
     () => stopped || conflict || refresh || undoAfterSave || Boolean(task),
     tables.open,
     sources.open,
+    path,
+    abort.signal,
   );
   let lastControls: HistoryControls | undefined;
   function publishHistory() {
@@ -236,7 +242,8 @@ export function mountEditor(
     const kind = source.row.dataset.kind;
     if (operation.action === 'convert' && kind === operation.kind) return;
     if (operation.action === 'convert' && operation.kind === 'divider' && source.text) return;
-    if (operation.action === 'add' || operation.action === 'split') content.expand(source);
+    if (operation.action === 'add' || operation.action === 'split' || operation.action === 'attach')
+      content.expand(source);
     tools.close();
     superseded = false;
     localEdit?.apply();
@@ -361,6 +368,7 @@ export function mountEditor(
       p.row.dataset.kind = b.kind;
       p.cells = b.cells;
       p.language = b.language;
+      p.attachment = b.attachment;
       p.checked = b.checked;
       p.row.dataset.checked = String(b.checked);
       p.nest(b.parentId, b.parentId ? (paragraphs.get(b.parentId)?.depth ?? 0) + 1 : 0);
@@ -535,20 +543,31 @@ export function mountEditor(
             hold();
             return;
           }
-          edit.payload = JSON.stringify({
-            changeId: crypto.randomUUID(),
-            blockId: edit.history?.blockId ?? edit.source.id,
-            baseSeq: head,
-            operation: edit.operation,
-          });
+          edit.payload =
+            edit.operation.action === 'attach'
+              ? new URLSearchParams({
+                  changeId: crypto.randomUUID(),
+                  blockId: edit.source.id,
+                  baseSeq: String(head),
+                }).toString()
+              : JSON.stringify({
+                  changeId: crypto.randomUUID(),
+                  blockId: edit.history?.blockId ?? edit.source.id,
+                  baseSeq: head,
+                  operation: edit.operation,
+                });
         }
-        const response = await change(sessionId, path + '/blocks', {
-          method: 'POST',
-          signal: abort.signal,
-          headers: { 'Content-Type': 'application/json' },
-          body: edit.payload,
-        });
+        const response =
+          edit.operation.action === 'attach'
+            ? await upload(sessionId, path, edit.payload, edit.operation, abort.signal)
+            : await change(sessionId, path + '/blocks', {
+                method: 'POST',
+                signal: abort.signal,
+                headers: { 'Content-Type': 'application/json' },
+                body: edit.payload,
+              });
         edit.receipt = await response.json();
+        if (edit.operation.action === 'attach') attachments.clear();
       }
       if (op || edit || head < target || refresh) {
         const snapshot = await read(head);
@@ -659,6 +678,24 @@ export function mountEditor(
       if (stopped) return;
       if (fatal(error)) deny();
       else if (
+        task?.operation.action === 'attach' &&
+        task.payload &&
+        !task.receipt &&
+        !pending &&
+        (task.operation.controller.signal.aborted ||
+          (error instanceof ApiError && error.status < 500))
+      ) {
+        attachments.reject(
+          task.source,
+          task.operation.controller.signal.aborted,
+          error instanceof ApiError && error.status === 409,
+        );
+        task = undefined;
+        undoAfterSave = false;
+        resumeHistory();
+        refresh = true;
+        delay = 0;
+      } else if (
         error instanceof ApiError &&
         [409, 422].includes(error.status) &&
         (task?.operation.action === 'setTable' || task?.operation.action === 'setSource') &&

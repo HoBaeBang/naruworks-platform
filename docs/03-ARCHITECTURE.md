@@ -188,7 +188,7 @@ naruworks-platform/
 **4.2 문단 복원 버전**
 
 1. `naru-worker`는 API와 같은 PostgreSQL과 파일 저장소를 사용한다. 10초마다 현재 드라이브 버전과 문서의 승인 순번 또는 제목이 다른 문서를 최대 32개 고른다. 문서와 파일을 잠시 잠가 같은 시점의 문단을 읽고 잠금을 해제한다.
-2. [패키지 처리기](../crates/naru-adapters/src/persistence/docs_packages.rs)는 `document.json`에 문서·드라이브·문단 ID, 순서, 제목, 본문과 승인 순번을 보관한다. `document.md`는 읽기용이고 `blocks.csv`는 문단 목록이다. 수식으로 해석될 수 있는 CSV 셀은 이스케이프한다. `manifest.json`에 각 파일의 SHA-256과 크기를 기록한다. 아직 DB 표나 첨부가 포함되지 않는다.
+2. [패키지 처리기](../crates/naru-adapters/src/persistence/docs_packages.rs)는 `document.json`에 문서·드라이브·문단 ID, 순서, 제목, 본문과 승인 순번을 보관한다. `document.md`는 읽기용이고 `blocks.csv`는 문단 목록이다. 수식으로 해석될 수 있는 CSV 셀은 이스케이프한다. `manifest.json`에 각 파일의 SHA-256과 크기를 기록한다. 첨부가 있으면 `attachments/{id}`에 원본을 포함한다. 데이터베이스 표는 후속 범위다.
 3. 새 ZIP을 독립된 키에 쓴 뒤 저장된 바이트를 다시 읽어 비교한다. 승인 순번·제목·기존 리비전과 파일 활성 상태가 그대로일 때만 드라이브 리비전, 복원 버전, 현재 버전 포인터를 한 트랜잭션으로 변경한다. 실패 시 기존 버전과 승인 본문은 유지된다. 다음 주기에 다시 시도하며 이미 최신인 경우 건너뛴다.
 4. 새 버전을 발행할 때 현재 버전을 제외하고 최근 10개 또는 30일 범위를 벗어난 이전 패키지를 정리한다. 삭제된 버전과 발행하지 못한 임시 객체는 대기열에서 정리한다. 임시 객체에는 한 시간의 유예를 둔다.
 5. 편집 화면의 `복원 ZIP`은 `GET /api/v1/drive/files/{fileId}/download`를 사용한다. 서비스가 공개 상태이고 최신 승인 순번과 제목이 일치할 때만 소유자에게 `.naru-meta.zip`을 전달한다. 저장 중·보류 중에는 버튼을 비활성화한다. ZIP을 다시 가져와 기존 문서로 복원하는 작업은 후속 범위다.
@@ -242,6 +242,14 @@ naruworks-platform/
 2. [편집기](../web/src/docs/paste.ts)는 한 문단 안의 선택을 교체하고 삽입한 글자 끝으로 커서를 옮긴다. 미승인 원문이 있으면 `/changes`로 먼저 저장한 뒤 `POST /api/v1/docs/documents/{id}/blocks`에 `action=paste`, `start`·`end`, `text`·`marks`를 담은 `operation`을 보낸다. 교체 범위는 원문 기준이고 서식은 삽입 문자열 기준이다. 두 범위 모두 UTF-16 단위를 사용하며 끝 위치는 제외한다.
 3. [서식 검증](../crates/naru-core/src/application/docs_inline.rs)은 이모지 경계, 같은 종류의 서식 중복, 링크·색상, 교체 후 본문 65,536바이트와 서식 512개 한도를 확인한다. 외부 멘션 생성과 표·구분선·원문 블록 편집은 허용하지 않는다. 교체 구간에 걸친 기존 서식은 양쪽으로 나누고 잘린 멘션은 해제한다.
 4. [블록 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 `docs_blocks`의 본문과 서식을 같은 트랜잭션에서 갱신하고 승인 순번과 이력을 하나씩 기록한다. 같은 `changeId`의 재전송은 기존 승인 결과를 반환한다. 다른 탭에서 변경 내용을 조회하고 실행 취소·다시 실행으로 본문과 서식을 함께 복원할 수 있다.
+
+**4.3 파일 드롭과 첨부**
+
+1. [첨부 입력](../web/src/docs/attachments.ts)은 문서 안의 파일 드롭과 블록 메뉴의 파일 선택을 처리한다. [편집기](../web/src/docs/editor.ts)가 직전 입력을 승인받은 뒤 `POST /api/v1/docs/documents/{id}/attachments`에 쿼리 `blockId`·`baseSeq`·`changeId`와 `multipart/form-data`의 `file` 한 개를 보낸다. 다시 보낼 때는 같은 변경 ID를 유지한다. 전송 취소 시 서버가 이미 승인했을 수 있어 현재 상태를 다시 읽는다.
+2. [저장소](../crates/naru-adapters/src/persistence/docs_attachments.rs)는 문서 편집 권한과 기준 순번, 파일명, 크기를 확인한다. ZIP 생성에 필요한 메모리를 고려해 나루닥스 첨부는 1바이트부터 10 MiB까지, 문서 내 고유 원본은 총 32 MiB까지 허용한다. 드라이브 일반 업로드 한도는 그대로다. 원본은 드라이브와 같은 객체 저장소의 문서별 경로에 저장한다. 공개 드라이브 항목은 추가하지 않는다.
+3. SHA-256과 저장한 바이트를 대조한 뒤 다시 문서 잠금을 잡고 권한과 순번을 확인한다. [첨부 테이블](../crates/naru-adapters/migrations/20261213000013_docs_attachments.sql)의 메타데이터와 `docs_blocks.attachment_id`, 승인 기록, 실행 취소 이력을 함께 저장하고 `seq`와 `createdBlockId`를 반환한다. 블록 복제 시 첨부 ID를 공유한다. 이력과 현재 블록에서 모두 사라진 원본과 확정되지 않은 임시 객체는 워커가 정리한다.
+4. `GET /api/v1/docs/documents/{id}/attachments/{attachment}`는 문서 접근 권한과 현재 블록 참조를 확인한다. 원본 다운로드가 금지된 열람자는 받을 수 없다. 크기와 SHA-256을 대조하고 `application/octet-stream`, `attachment`, `nosniff`, `no-store`로 전달한다. 문서 조회 응답에는 이름·크기·MIME·ID·해시만 포함한다.
+5. [패키지 처리기](../crates/naru-adapters/src/persistence/docs_packages.rs)는 `document.json`에 블록별 첨부 ID와 고유 파일 목록을 기록한다. 원본은 ZIP에 한 번씩 포함하고 `manifest.json`의 크기와 SHA-256으로 대조할 수 있게 한다. 원본이 없거나 다르면 새 리비전을 공개하지 않는다. 보존 중인 ZIP은 원본이 정리돼도 독립적으로 읽을 수 있다.
 
 **4.3 날짜와 페이지 멘션**
 

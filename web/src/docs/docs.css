@@ -1324,3 +1324,76 @@
   font-weight: 500;
   color: var(--nw-status-danger);
 }
+
+.doc-block.file-target {
+  box-shadow: 0 2px var(--nw-accent-primary);
+  background: var(--nw-bg-selected);
+}
+.doc-attachment {
+  display: grid;
+  width: 100%;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 2px 14px;
+  align-items: center;
+  margin: 12px 0;
+  padding: 14px 18px;
+  border: 1px solid var(--nw-border-subtle);
+  border-radius: 14px;
+  background: var(--nw-bg-surface);
+  color: var(--nw-text-primary);
+  font-size: 15px;
+  line-height: 1.5;
+  text-align: left;
+}
+.doc-attachment:is(:hover, :focus-visible) {
+  border-color: var(--nw-accent-primary);
+}
+.doc-attachment span:first-child {
+  grid-row: 1 / 3;
+  border-radius: 9px;
+  padding: 12px 6px;
+  min-width: 44px;
+  background: var(--nw-bg-selected);
+  color: var(--nw-accent-text);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+.doc-attachment bdi {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.doc-attachment small {
+  grid-column: 2;
+  color: var(--nw-text-muted);
+}
+.doc-attachment span:last-child {
+  grid-area: 1 / 3 / 3 / 4;
+  color: var(--nw-accent-text);
+  font-size: 13px;
+}
+.attachment-status {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  color: var(--nw-text-secondary);
+}
+.attachment-status[role='alert'] {
+  color: var(--nw-status-danger);
+}
+.attachment-status button {
+  margin-inline-start: 12px;
+  color: var(--nw-accent-text);
+}
+@media (max-width: 600px) {
+  .doc-attachment {
+    gap: 3px 10px;
+    padding: 12px;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .doc-attachment span:first-child {
+    grid-row: 1 / 4;
+  }
+  .doc-attachment span:last-child {
+    grid-area: 3 / 2;
+  }
+}

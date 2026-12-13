@@ -178,6 +178,21 @@ async fn apply_command(
     let kind: String = row.get("kind");
 
     let marks = row.get::<Json<Vec<InlineMark>>, _>("marks").0;
+    if kind == "attachment"
+        && !matches!(
+            operation,
+            BlockOperation::Add
+                | BlockOperation::Attach { .. }
+                | BlockOperation::Indent
+                | BlockOperation::Outdent
+                | BlockOperation::Move { .. }
+                | BlockOperation::Duplicate
+                | BlockOperation::Batch { .. }
+                | BlockOperation::Delete
+        )
+    {
+        return Err(attachments::invalid());
+    }
     // 원문 블록은 한 번에 저장하며 인라인 서식·멘션·분할 명령으로 덮어쓸 수 없다.
     if is_source(&kind)
         && matches!(
@@ -285,7 +300,7 @@ async fn apply_command(
                 let block_kind: &str = row.get("kind");
                 if row.get::<Uuid, _>("id") != range.block_id
                     || is_source(block_kind)
-                    || matches!(block_kind, "divider" | "table")
+                    || matches!(block_kind, "divider" | "table" | "attachment")
                 {
                     return Err(invalid());
                 }
@@ -329,14 +344,37 @@ async fn apply_command(
             .await
             .map_err(db_error)?;
         }
-        BlockOperation::Add | BlockOperation::Split { .. } => {
+        BlockOperation::Add | BlockOperation::Attach { .. } | BlockOperation::Split { .. } => {
             // 바로 다음 줄은 하위 블록이 있으면 첫 자식, 없으면 다음 형제다.
             let parent: Option<Uuid> = if kind == "toggle" || row.get::<bool, _>("has_children") {
                 Some(block_id)
             } else {
                 row.get("parent_id")
             };
+            let mut attachment_id = None;
             let (new_kind, text, next_marks) = match operation {
+                BlockOperation::Attach {
+                    id: file_id,
+                    name,
+                    mime,
+                    size,
+                    sha256,
+                } => {
+                    attachments::claim(
+                        tx,
+                        id,
+                        Attachment {
+                            id: file_id,
+                            name,
+                            mime,
+                            size,
+                            sha256,
+                        },
+                    )
+                    .await?;
+                    attachment_id = Some(file_id);
+                    ("attachment", String::new(), Vec::new())
+                }
                 BlockOperation::Split { offset } => {
                     if matches!(kind.as_str(), "divider" | "table") {
                         return Err(invalid());
@@ -382,8 +420,8 @@ async fn apply_command(
             .execute(&mut **tx)
             .await
             .map_err(db_error)?;
-            sqlx::query("INSERT INTO docs_blocks(document_id,id,position,body,kind,last_seq,parent_id,marks) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
-                    .bind(id).bind(new_id).bind(position+1).bind(text).bind(new_kind).bind(seq).bind(parent).bind(Json(next_marks))
+            sqlx::query("INSERT INTO docs_blocks(document_id,id,position,body,kind,last_seq,parent_id,marks,attachment_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+                    .bind(id).bind(new_id).bind(position+1).bind(text).bind(new_kind).bind(seq).bind(parent).bind(Json(next_marks)).bind(attachment_id)
                     .execute(&mut **tx).await.map_err(db_error)?;
             created_block_id = Some(new_id);
         }

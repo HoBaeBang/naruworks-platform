@@ -29,7 +29,19 @@ pub struct Mark {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct AttachmentInfo {
+    id: Uuid,
+    name: String,
+    mime: String,
+    size: i64,
+    sha256: String,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Block {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attachment: Option<AttachmentInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     language: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -193,6 +205,13 @@ pub async fn get_document(
             .into_iter()
             .map(|b| Block {
                 block_id: b.id,
+                attachment: b.attachment.map(|a| AttachmentInfo {
+                    id: a.id,
+                    name: a.name,
+                    mime: a.mime,
+                    size: a.size,
+                    sha256: a.sha256,
+                }),
                 kind: b.kind,
                 marks: b
                     .marks
@@ -659,4 +678,100 @@ pub async fn edit_block(
         seq: approval.seq,
         created_block_id: approval.created_block_id,
     }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UploadQuery {
+    block_id: Uuid,
+    change_id: Uuid,
+    base_seq: i64,
+}
+
+#[utoipa::path(post,path="/api/v1/docs/documents/{id}/attachments",tag="docs",
+ params(("id"=Uuid,Path,description="문서 ID"),("blockId"=Uuid,Query,description="기준 블록"),("changeId"=Uuid,Query,description="변경 ID"),("baseSeq"=i64,Query,description="기준 순번")),
+ request_body(content=inline(UploadBody),content_type="multipart/form-data"),
+ responses((status=200,body=EditedBlock,description="첨부 블록 생성 승인"),(status=403,description="편집 권한 없음"),(status=404,description="열 수 없는 문서"),(status=409,description="변경 충돌"),(status=422,description="잘못된 파일 또는 용량 초과")))]
+pub async fn upload_attachment(
+    State(state): State<AppState>,
+    session: CsrfVerifiedSession,
+    Path(id): Path<Uuid>,
+    Query(query): Query<UploadQuery>,
+    mut form: axum::extract::Multipart,
+) -> Result<Json<EditedBlock>, ApiError> {
+    let invalid = || {
+        ApiError::from_domain(
+            DomainError::Unprocessable {
+                code: "INVALID_ATTACHMENT",
+                message: "첨부 파일 한 개를 선택해 주세요.".into(),
+            },
+            &session.request_id,
+        )
+    };
+    let field = form
+        .next_field()
+        .await
+        .map_err(|_| invalid())?
+        .ok_or_else(invalid)?;
+    if field.name() != Some("file") {
+        return Err(invalid());
+    }
+    let name = field.file_name().ok_or_else(invalid)?.to_owned();
+    let mime = field
+        .content_type()
+        .unwrap_or("application/octet-stream")
+        .to_owned();
+    let data = field.bytes().await.map_err(|_| invalid())?.to_vec();
+    if form.next_field().await.map_err(|_| invalid())?.is_some() {
+        return Err(invalid());
+    }
+    let approval = repository(state, &session.request_id)?
+        .upload(
+            access(id, &session.context),
+            naru_core::application::docs::FileUpload {
+                block_id: query.block_id,
+                change_id: query.change_id,
+                base_seq: query.base_seq,
+                name,
+                mime,
+                data,
+            },
+        )
+        .await
+        .map_err(|err| ApiError::from_domain(err, session.request_id))?;
+    Ok(Json(EditedBlock {
+        seq: approval.seq,
+        created_block_id: approval.created_block_id,
+    }))
+}
+
+#[derive(ToSchema)]
+pub struct UploadBody {
+    #[schema(value_type=String,format=Binary)]
+    pub file: Vec<u8>,
+}
+
+#[utoipa::path(get,path="/api/v1/docs/documents/{id}/attachments/{attachment}",tag="docs",
+ params(("id"=Uuid,Path,description="문서 ID"),("attachment"=Uuid,Path,description="첨부 ID")),
+ responses((status=200,content_type="application/octet-stream",description="검증한 원본"),(status=404,description="열 수 없는 문서 또는 첨부")))]
+pub async fn download_attachment(
+    State(state): State<AppState>,
+    session: AuthenticatedSession,
+    Path((id, attachment)): Path<(Uuid, Uuid)>,
+) -> Result<Response, ApiError> {
+    let (name, data) = repository(state, &session.request_id)?
+        .download(access(id, &session.context), attachment)
+        .await
+        .map_err(|err| ApiError::from_domain(err, session.request_id))?;
+    let disposition = super::drive::build_content_disposition(&name);
+    Ok((
+        [
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (header::CONTENT_DISPOSITION, disposition.as_str()),
+        ],
+        data,
+    )
+        .into_response())
 }

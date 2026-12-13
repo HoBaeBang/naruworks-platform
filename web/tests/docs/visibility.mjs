@@ -105,6 +105,9 @@ export async function visibility(browser, url, input, step) {
   await expect(member.locator('output')).toHaveText('저장됨');
 
   await categories(admin, home, step);
+  await home.close();
+  await create.close();
+  await suspension(admin, member, address, text, step);
 }
 
 async function categories(admin, member, step) {
@@ -181,4 +184,51 @@ async function categories(admin, member, step) {
   await checkHome(admin, '문서', title);
   await member.reload();
   await checkHome(member, '문서', title);
+}
+
+async function suspension(admin, member, address, text, step) {
+  const api = new URL('/api/v1', address).href;
+  const row = admin.getByRole('row').filter({ hasText: '일반 회원' });
+  const suspend = row.getByRole('button', { name: '정지', exact: true });
+  const dialog = admin.getByRole('dialog');
+  step('정지 취소 후 회원 상태와 문서 유지');
+  await admin.goto(new URL('/admin/members', address).href);
+  await suspend.click();
+  await expect(dialog).toContainText('최대 5분');
+  await dialog.getByRole('button', { name: '취소' }).click();
+  await admin.reload();
+  await expect(row).toContainText('활동 중');
+  await member.goto(address);
+  await expect(member.locator('.ProseMirror')).toHaveText(text);
+
+  step('회원 정지 확정 후 기존 세션의 직접 주소 진입 차단');
+  await member.goto(new URL('/', address).href);
+  await member.clock.install();
+  await suspend.click();
+  await dialog.getByRole('button', { name: '회원 정지' }).click();
+  await expect(row).toContainText('정지됨');
+  const document = api + '/docs/documents/' + new URL(address).pathname.split('/').pop();
+  const denied = member.waitForResponse((res) => res.url() === document);
+  await member.goto(address);
+  expect((await denied).status()).toBe(404);
+  await expect(member).toHaveURL(address);
+  await expect(member.getByRole('alert')).toContainText('문서를 열 수 없습니다');
+  await expect(member.locator('.ProseMirror')).toHaveCount(0);
+  await expect(member.getByText(text)).toHaveCount(0);
+
+  step('회원 화면의 4분 자동 갱신이 정지를 감지하고 세션을 폐기');
+  const refresh = member.waitForResponse((res) => res.url() === api + '/auth/session/refresh');
+  await member.clock.fastForward(245000);
+  const response = await refresh;
+  expect(response.status()).toBe(403);
+  expect((await response.json()).code).toBe('MEMBER_SUSPENDED');
+  await expect(member.getByRole('alert')).toContainText('정지된 계정');
+  await expect(member.getByText(text)).toHaveCount(0);
+
+  step('정지 해제 후 활동 상태 복구와 폐기한 세션의 재사용 거부');
+  await row.getByRole('button', { name: '정지 해제' }).click();
+  await expect(row).toContainText('활동 중');
+  await admin.reload();
+  await expect(row).toContainText('활동 중');
+  expect((await member.request.get(api + '/auth/session')).status()).toBe(401);
 }

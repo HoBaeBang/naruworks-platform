@@ -69,6 +69,13 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
     let store = LocalObjectStore::new(&root);
     let visibility = matches!(suite, Suite::Visibility);
+    if visibility {
+        sqlx::query("UPDATE members SET google_name='일반 회원' WHERE id=$1")
+            .bind(owner.member)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
     let app = router_with_admin(
         pool,
         &key,
@@ -144,6 +151,17 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .await
         .unwrap();
         assert_eq!(actions, ["service_hide", "service_show"]);
+        let membership: Vec<String> = sqlx::query_scalar(
+            "SELECT action FROM admin_audit_logs
+             WHERE actor_id=$1 AND target_type='member' AND target_id=$2
+             ORDER BY occurred_at",
+        )
+        .bind(guest.member)
+        .bind(owner.member)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        assert_eq!(membership, ["member_suspend", "member_unsuspend"]);
         return;
     }
     if editor_suite {

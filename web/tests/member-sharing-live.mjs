@@ -29,6 +29,14 @@ export async function memberSharing(owner, guest, recipient, step) {
     await expect(guest.getByText('공유받은 파일이 없습니다.')).toBeVisible();
   }
 
+  async function revokeSelected() {
+    await click(owner, '회원 공유');
+    await click(dialog, '변경');
+    await click(dialog, '공유 취소');
+    await click(dialog, '공유 취소');
+    await expect(dialog.getByText('공유 중인 회원 0명')).toBeVisible();
+  }
+
   step('회원 검색과 기본 보기 권한');
   await click(owner, name);
   await click(owner, '회원 공유');
@@ -59,12 +67,50 @@ export async function memberSharing(owner, guest, recipient, step) {
   await shared.click();
   await click(guest, name);
   await expect(editor).toHaveValue(original);
+
+  step('같은 편집 회원의 두 탭에서 저장 전 원본 열기');
+  const second = await guest.context().newPage();
+  second.setDefaultTimeout(12000);
+  await second.goto(guest.url());
+  await click(second, name);
+  const draft = second.getByRole('textbox', { name: '파일 내용' });
+  await expect(draft).toHaveValue(original);
+
   step('수신자 저장과 소유자 미리보기 반영');
   await editor.fill(updated);
   await click(guest, '저장');
   await expect(guest.getByText('저장했습니다.', { exact: true })).toBeVisible();
   await owner.keyboard.press('Escape');
   await expect(owner.locator('aside pre')).toHaveText(updated);
+
+  step('늦게 저장한 탭의 충돌 사본 안내와 두 회원의 독립된 본문 확인');
+  const copy = '회의 기록 (충돌 사본).txt';
+  const alternative = '회의는 저녁에 진행합니다.';
+  await draft.fill(alternative);
+  const [conflict] = await Promise.all([
+    second.waitForResponse('**/drive/files/' + id + '/revisions'),
+    click(second, '저장'),
+  ]);
+  expect(conflict.status()).toBe(201);
+  await expect(second.getByRole('dialog').getByRole('status')).toContainText(
+    '원본 폴더에 ‘' + copy + '’ 파일로 따로 저장했습니다.',
+  );
+  await second.close();
+
+  async function verifyContents(file, content) {
+    await click(owner, file);
+    await expect(owner.locator('aside pre')).toHaveText(content);
+    await click(guest, file);
+    await expect(editor).toHaveValue(content);
+  }
+
+  await Promise.all([owner.reload(), guest.reload()]);
+  await verifyContents(copy, alternative);
+  // 이후 원본의 휴지통 이동·공유 회수 때 빈 목록을 확인하도록 사본 공유만 먼저 회수한다.
+  await guest.keyboard.press('Escape');
+  await revokeSelected();
+  await owner.keyboard.press('Escape');
+  await verifyContents(name, updated);
 
   step('회원 공유 파일을 휴지통에 옮긴 뒤 접근 차단과 복원 후 편집 재개');
   await editor.fill('휴지통 이동 후 저장 시도');
@@ -76,11 +122,7 @@ export async function memberSharing(owner, guest, recipient, step) {
 
   step('회수 후 열어 둔 편집기의 쓰기와 다시 읽기 차단');
   await editor.fill('회수 후 저장 시도');
-  await click(owner, '회원 공유');
-  await click(dialog, '변경');
-  await click(dialog, '공유 취소');
-  await click(dialog, '공유 취소');
-  await expect(dialog.getByText('공유 중인 회원 0명')).toBeVisible();
+  await revokeSelected();
   await expectAccessBlocked();
   await owner.keyboard.press('Escape');
   await expect(owner.locator('aside pre')).toHaveText(updated);

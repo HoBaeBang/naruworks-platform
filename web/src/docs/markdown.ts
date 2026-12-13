@@ -1,7 +1,6 @@
-import type { Paragraph } from './paragraph';
+import type { LocalEdit, Paragraph } from './paragraph';
 
 export type Markdown = { action: 'markdown'; marker: string; start: number; end: number };
-export type Shortcut = { raw: string; apply: () => void };
 
 const blocks = new Map(
   Object.entries({
@@ -33,7 +32,7 @@ const inline = Object.entries({
 // 키보드로 마지막 기호를 직접 입력할 때만 처리한다. 붙여넣기·조합·원격 갱신은 그대로 둔다.
 export function bindMarkdown(
   p: Paragraph,
-  issue: (op: Markdown, shortcut: Shortcut) => boolean | undefined,
+  issue: (op: Markdown, edit: LocalEdit) => boolean | undefined,
 ) {
   p.view.dom.addEventListener(
     'beforeinput',
@@ -59,7 +58,7 @@ export function bindMarkdown(
       function trigger(marker: string, start: number, apply: () => void) {
         const raw = before + p.text.slice(end - 1);
         if (new TextEncoder().encode(raw).length > 65536) return;
-        if (issue({ action: 'markdown', marker, start, end }, { raw, apply })) {
+        if (issue({ action: 'markdown', marker, start, end }, { before: raw, apply })) {
           e.preventDefault();
           e.stopPropagation();
         }

@@ -1,3 +1,4 @@
+import { paste } from './paste.mjs';
 import { markdown } from './markdown.mjs';
 import { ranges } from './ranges.mjs';
 import { sources } from './source.mjs';
@@ -309,18 +310,21 @@ async function run() {
   expect((await snapshot()).headSeq).toBe(saved.headSeq + 1);
 }
 try {
-  if (input.markdown)
-    await markdown(await open(input.owner), url, (label) => {
+  if (input.markdown) {
+    const owner = await open(input.owner);
+    const step = (label) => {
       stage = label;
-    });
-  else await run();
+    };
+    await markdown(owner, url, step);
+    await paste(owner, url, step);
+  } else await run();
 } catch (error) {
   console.error(
     '실패한 단계',
     stage,
     error.name,
     error.stack?.match(
-      /(?:markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
+      /(?:paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

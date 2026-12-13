@@ -6,6 +6,7 @@ export type SourceKind = 'code' | 'math' | 'mermaid';
 export function isSource(kind?: string): kind is SourceKind {
   return kind === 'code' || kind === 'math' || kind === 'mermaid';
 }
+export type LocalEdit = { before: string; apply: () => void };
 export type InlineMark = { kind: string; start: number; end: number; value: string | null };
 export function linkAddress(raw: string) {
   if (raw.length > 2048 || /[\x00-\x1f\x7f]/.test(raw)) return;
@@ -181,13 +182,6 @@ export class Paragraph {
         if (!view.editable || event.key !== 'Enter' || event.isComposing || view.composing)
           return false;
         view.dispatch(view.state.tr.insertText('\n').scrollIntoView());
-        return true;
-      },
-      handlePaste(view, event) {
-        if (!view.editable) return false;
-        const text = event.clipboardData?.getData('text/plain');
-        if (text)
-          view.dispatch(view.state.tr.insertText(text.replace(/\r\n?/g, '\n')).scrollIntoView());
         return true;
       },
       dispatchTransaction: (tr) => {

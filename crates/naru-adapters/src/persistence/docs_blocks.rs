@@ -106,7 +106,8 @@ impl PgDocsRepository {
                     formatted = ranges.iter().map(|r| r.block_id).collect::<Vec<_>>();
                     &formatted[..]
                 }
-                BlockOperation::Markdown { .. }
+                BlockOperation::Paste { .. }
+                | BlockOperation::Markdown { .. }
                 | BlockOperation::SetSource { .. }
                 | BlockOperation::SetTable { .. }
                 | BlockOperation::Mention { .. }
@@ -236,6 +237,21 @@ async fn apply_command(
             )?;
             sqlx::query("UPDATE docs_blocks SET body=$3,marks=$4,last_seq=$5 WHERE document_id=$1 AND id=$2")
                 .bind(id).bind(block_id).bind(&body).bind(Json(next)).bind(seq).execute(&mut **tx).await.map_err(db_error)?;
+        }
+        BlockOperation::Paste {
+            start,
+            end,
+            text,
+            marks: incoming,
+        } => {
+            if is_source(&kind) || matches!(kind.as_str(), "divider" | "table") {
+                return Err(invalid());
+            }
+            let next;
+            (body, next) = inline::paste(body, marks, TextRange { start, end }, &text, incoming)?;
+            sqlx::query("UPDATE docs_blocks SET body=$3,marks=$4,last_seq=$5 WHERE document_id=$1 AND id=$2")
+                .bind(id).bind(block_id).bind(&body).bind(Json(next)).bind(seq)
+                .execute(&mut **tx).await.map_err(db_error)?;
         }
         BlockOperation::Markdown { marker, start, end } => {
             let next = naru_core::application::docs::markdown::convert(

@@ -11,9 +11,10 @@ import { isSource } from './paragraph';
 import { bindSources } from './source';
 import { bindTables } from './table';
 import { bindMentions } from './mentions';
-import { bindMarkdown, type Shortcut } from './markdown';
+import { bindPaste } from './paste';
+import { bindMarkdown } from './markdown';
 import { bindFormatting } from './formatting';
-import { difference, Paragraph, type InlineMark } from './paragraph';
+import { difference, Paragraph, type InlineMark, type LocalEdit } from './paragraph';
 
 export type Snapshot = {
   driveFileId: string;
@@ -42,7 +43,7 @@ type StructuralEdit = {
   operation: Operation | { action: HistoryAction; targetSeq: number };
   history?: HistoryTarget;
   sourceText: string;
-  markdownRaw?: string;
+  beforeText?: string;
   draft?: Paragraph;
   deleting?: Map<Paragraph, string>;
   formatting?: Map<Paragraph, string>;
@@ -206,17 +207,18 @@ export function mountEditor(
     );
     if (canEdit) {
       tools.attach(p);
-      bindMarkdown(p, (operation, shortcut) => issue(p, operation, shortcut));
+      bindMarkdown(p, (operation, edit) => issue(p, operation, edit));
+      bindPaste(p, (operation, edit) => issue(p, operation, edit));
     }
     return p;
   }
-  function issue(source: Paragraph, operation: Operation, shortcut?: Shortcut) {
+  function issue(source: Paragraph, operation: Operation, localEdit?: LocalEdit) {
     // 연속 Enter는 아직 블록 ID를 받지 않은 바로 앞 초안을 기준으로 차례로 처리한다.
     const previous = queued.at(-1) ?? task;
     const follow =
-      (operation.action === 'split' || operation.action === 'markdown') &&
+      (operation.action === 'split' || localEdit !== undefined) &&
       (previous?.draft === source ||
-        (previous?.operation.action === 'markdown' && previous.source === source) ||
+        (previous?.beforeText !== undefined && previous.source === source) ||
         (operation.action === 'split' &&
           previous?.operation.action === 'convert' &&
           previous.source === source));
@@ -237,12 +239,12 @@ export function mountEditor(
     if (operation.action === 'add' || operation.action === 'split') content.expand(source);
     tools.close();
     superseded = false;
-    shortcut?.apply();
+    localEdit?.apply();
     const edit: StructuralEdit = {
       source,
       operation,
       sourceText: source.text,
-      markdownRaw: shortcut?.raw,
+      beforeText: localEdit?.before,
     };
     if (operation.action === 'formatRanges') {
       const selected = new Set(operation.ranges.map((r) => r.blockId));
@@ -483,11 +485,11 @@ export function mountEditor(
     busy = true;
     let delay = 100;
     try {
-      // 기호까지 입력한 시점의 원문을 먼저 승인받는다. 변환 뒤 계속 입력한 글자는 다음 저장으로 분리한다.
-      const shortcut = task?.markdownRaw !== undefined ? task : undefined;
-      const local = shortcut?.source ?? blocks.find((p) => p.dirty);
-      if (!pending && local && !task?.payload && local.base !== shortcut?.markdownRaw) {
-        const after = shortcut?.markdownRaw ?? local.text;
+      // 붙여넣기와 마크다운 변환 직전의 원문을 먼저 승인받고 이후 입력은 다음 저장으로 분리한다.
+      const staged = task?.beforeText !== undefined ? task : undefined;
+      const local = staged?.source ?? blocks.find((p) => p.dirty);
+      if (!pending && local && !task?.payload && local.base !== staged?.beforeText) {
+        const after = staged?.beforeText ?? local.text;
         pending = {
           paragraph: local,
           after,
@@ -580,8 +582,8 @@ export function mountEditor(
             hold();
             return;
           }
-          if (task?.markdownRaw !== undefined && task.source === p) {
-            // 원문 승인과 변환 승인 사이에는 편집기에 기호를 다시 삽입하지 않는다.
+          if (task?.beforeText !== undefined && task.source === p) {
+            // 원문 승인과 명령 승인 사이에 먼저 표시한 변경을 되돌리지 않는다.
             if (op?.paragraph === p) {
               if (remote !== op.after) {
                 hold();

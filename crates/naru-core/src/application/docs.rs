@@ -132,6 +132,12 @@ pub enum BlockOperation {
         value: String,
         label: String,
     },
+    Paste {
+        start: i32,
+        end: i32,
+        text: String,
+        marks: Vec<inline::InlineMark>,
+    },
     Markdown {
         marker: String,
         start: i32,

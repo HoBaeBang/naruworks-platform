@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
   Download,
+  Users,
   Trash2,
   ChevronLeft,
   ChevronRight,
@@ -48,7 +49,15 @@ export function Icon({
   return <File {...props} />;
 }
 
-function Preview({ scope, item }: { scope: Scope; item: Item }) {
+export function Preview({
+  scope,
+  item,
+  allowDownload = true,
+}: {
+  scope: Scope;
+  item: Item;
+  allowDownload?: boolean;
+}) {
   const { t } = useTranslation();
   const [page, setPage] = useState(1);
   const query = useQuery({
@@ -112,7 +121,7 @@ function Preview({ scope, item }: { scope: Scope; item: Item }) {
           </button>
         </div>
       )}
-      {view?.downloadAllowed && (
+      {allowDownload && view?.downloadAllowed && (
         <a
           className="drive-btn"
           href={'/api/v1/drive/files/' + encodeURIComponent(item.id) + '/download'}
@@ -121,7 +130,7 @@ function Preview({ scope, item }: { scope: Scope; item: Item }) {
           {t('transfer.download')}
         </a>
       )}
-      {view && !view.downloadAllowed && <small>{t('files.restricted')}</small>}
+      {view && (!allowDownload || !view.downloadAllowed) && <small>{t('files.restricted')}</small>}
     </>
   );
 }
@@ -145,12 +154,16 @@ export function Details({
   close,
   edit,
   remove,
+  share,
+  editText,
 }: {
   scope: Scope;
   item: Item;
   close: () => void;
   edit: (task: Task) => void;
   remove: () => void;
+  share: () => void;
+  editText?: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const [overlay, setOverlay] = useState(() => matchMedia('(max-width:1199px)').matches);
@@ -185,6 +198,20 @@ export function Details({
             <MoveRight size={15} />
             {t('files.move')}
           </button>
+        </div>
+      )}
+      {!folder && (
+        <div className="drive-controls file-actions">
+          <button className="drive-btn" onClick={share}>
+            <Users size={15} />
+            {t('share.title')}
+          </button>
+          {editText && (
+            <button className="drive-btn" onClick={editText}>
+              <Pencil size={15} />
+              {t('share.edit')}
+            </button>
+          )}
         </div>
       )}
       <button className="drive-btn trash-action" onClick={remove}>

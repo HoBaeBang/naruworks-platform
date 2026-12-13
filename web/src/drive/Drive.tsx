@@ -9,13 +9,17 @@ import { Icon, Details, description } from './Details';
 import { FolderDialog, More, type Task } from './FolderDialog';
 import { ConfirmTrash, Trash } from './Trash';
 import { UploadDialog } from './UploadDialog';
+import { Shared, TextEditor, supportsEdit } from './Shared';
+import { ShareDialog } from './ShareDialog';
 import './drive.css';
+import './sharing.css';
 
 const path = (id: string) => '/drive?folder=' + encodeURIComponent(id);
 
 export function Drive({ services, ...scope }: Scope & { services: ReactNode }) {
   const { t } = useTranslation();
   const [params] = useSearchParams();
+  const shared = params.get('tab') === 'shared';
   const trash = params.get('tab') === 'trash';
   return (
     <>
@@ -29,17 +33,23 @@ export function Drive({ services, ...scope }: Scope & { services: ReactNode }) {
       </nav>
       <section className="drive-body" aria-label={t('drive')}>
         <div className="drive-tabs">
-          <Link to="/drive" aria-current={trash ? undefined : 'page'}>
+          <Link to="/drive" aria-current={trash || shared ? undefined : 'page'}>
             {t('files.my')}
           </Link>
-          <button disabled title={t('preparing')}>
+          <Link to="/drive?tab=shared" aria-current={shared ? 'page' : undefined}>
             {t('files.received')}
-          </button>
+          </Link>
           <Link to="/drive?tab=trash" aria-current={trash ? 'page' : undefined}>
             {t('files.trash')}
           </Link>
         </div>
-        {trash ? <Trash scope={scope} /> : <Items scope={scope} />}
+        {trash ? (
+          <Trash scope={scope} />
+        ) : shared ? (
+          <Shared scope={scope} />
+        ) : (
+          <Items scope={scope} />
+        )}
       </section>
     </>
   );
@@ -48,6 +58,7 @@ export function Drive({ services, ...scope }: Scope & { services: ReactNode }) {
 function Items({ scope }: { scope: Scope }) {
   const [params] = useSearchParams();
   const { t, i18n } = useTranslation();
+  const [panel, setPanel] = useState<'share' | 'text' | null>(null);
   const [uploading, showUpload] = useState(false);
   const [removing, showRemove] = useState(false);
   const parent = params.get('folder') || null;
@@ -194,13 +205,15 @@ function Items({ scope }: { scope: Scope }) {
                 )}
                 <More query={query} />
               </div>
-              {selected && (
+              {selected && !panel && (
                 <Details
                   scope={scope}
                   key={selected.id}
                   item={selected}
                   close={() => select(null)}
                   edit={setTask}
+                  share={() => setPanel('share')}
+                  editText={supportsEdit(selected) ? () => setPanel('text') : undefined}
                   remove={() => showRemove(true)}
                 />
               )}
@@ -208,6 +221,12 @@ function Items({ scope }: { scope: Scope }) {
           </>
         )}
       </div>
+      {selected && panel === 'share' && (
+        <ShareDialog item={selected} scope={scope} close={() => setPanel(null)} />
+      )}
+      {selected && panel === 'text' && (
+        <TextEditor item={selected} scope={scope} close={() => setPanel(null)} />
+      )}
       {uploading && <UploadDialog scope={scope} parent={parent} close={() => showUpload(false)} />}
       {removing && selected && (
         <ConfirmTrash

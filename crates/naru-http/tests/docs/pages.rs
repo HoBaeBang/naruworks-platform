@@ -215,12 +215,51 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         owner.request(&app, &changes, Some(&insert(" 가"))).await.0,
         200
     );
-    edit(16, None, a, create(Uuid::new_v4(), "추가"), 200).await;
+    let extra = Uuid::new_v4();
+    edit(16, None, a, create(extra, "추가"), 200).await;
     assert_eq!(
         owner.request(&app, &changes, Some(&insert(" 나"))).await.0,
         200
     );
     assert_eq!(read(None).await["blocks"][0]["text"], "공통 가 나");
+
+    // 마지막 두 형제를 서로의 자식으로 옮기는 두 세션 중 하나만 승인해야 한다.
+    let other = Client::new(pool, &key, owner.member).await;
+    let before = read(None).await;
+    let head = before["headSeq"].as_i64().unwrap();
+    let move_under = async |id, parent| {
+        let page = read(Some(id)).await;
+        let anchor = serde_json::from_value(page["blocks"][0]["blockId"].clone()).unwrap();
+        request(head, Some(id), anchor, relocate(Some(parent), 0))
+    };
+    let left = move_under(last, extra).await;
+    let right = move_under(extra, last).await;
+    let (one, two) = tokio::join!(
+        owner.request(&app, &ops, Some(&left)),
+        other.request(&app, &ops, Some(&right))
+    );
+    let mut expected = before["pages"].as_array().unwrap().clone();
+    let (approved, moved, parent) = match (one.0.as_u16(), two.0.as_u16()) {
+        (200, 409) => (one.1, last, extra),
+        (409, 200) => (two.1, extra, last),
+        status => panic!("상호 이동 승인과 충돌 응답 불일치 {status:?}"),
+    };
+    let index = expected
+        .iter()
+        .position(|p| p["id"] == json!(moved))
+        .unwrap();
+    let mut moved_page = expected.remove(index);
+    let sibling = expected.last_mut().unwrap();
+    assert_eq!(sibling["id"], json!(parent));
+    sibling["position"] = json!(1);
+    moved_page["parentId"] = json!(parent);
+    moved_page["position"] = json!(0);
+    expected.push(moved_page);
+    let after = read(None).await;
+    assert_eq!(approved["seq"], head + 1);
+    assert_eq!(after["headSeq"], head + 1);
+    assert_eq!(after["pages"], Value::Array(expected));
+
     sqlx::query("DELETE FROM member_file_shares WHERE file_id=$1")
         .bind(file)
         .execute(pool)

@@ -579,3 +579,10 @@ mod content;
 async fn docs_content_blocks_and_export() {
     isolated(content::verify).await;
 }
+
+#[path = "docs/inline.rs"]
+mod inline;
+#[tokio::test]
+async fn docs_inline_format_and_export() {
+    isolated(inline::verify).await;
+}

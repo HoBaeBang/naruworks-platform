@@ -1,8 +1,63 @@
-import { Schema } from 'prosemirror-model';
+import { Schema, type MarkSpec } from 'prosemirror-model';
 import { EditorState, TextSelection } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
 
+export type InlineMark = { kind: string; start: number; end: number; value: string | null };
+export function linkAddress(raw: string) {
+  if (raw.length > 2048 || /[\x00-\x1f\x7f]/.test(raw)) return;
+  try {
+    const url = new URL(raw);
+    if (
+      ['https:', 'http:'].includes(url.protocol) &&
+      !url.username &&
+      !url.password &&
+      url.href.length <= 2048
+    )
+      return url.href;
+  } catch {
+    return;
+  }
+}
+
+const tint = (kind: string): MarkSpec => ({
+  attrs: { value: {} },
+  inclusive: false,
+  toDOM: (mark) => ['span', { ['data-' + kind]: mark.attrs.value }, 0],
+  parseDOM: [
+    {
+      tag: 'span[data-' + kind + ']',
+      getAttrs: (el: HTMLElement) => ({ value: el.getAttribute('data-' + kind) }),
+    },
+  ],
+});
 const schema = new Schema({
+  marks: {
+    link: {
+      attrs: { value: {} },
+      inclusive: false,
+      toDOM: (m) => [
+        'a',
+        { href: linkAddress(m.attrs.value) ?? null, target: '_blank', rel: 'noopener noreferrer' },
+        0,
+      ],
+      parseDOM: [
+        {
+          tag: 'a[href]',
+          getAttrs: (el: HTMLElement) => {
+            const value = linkAddress(el.getAttribute('href')!);
+            return value ? { value } : false;
+          },
+        },
+      ],
+    },
+    bold: { inclusive: false, toDOM: () => ['strong', 0], parseDOM: [{ tag: 'strong' }] },
+    italic: { inclusive: false, toDOM: () => ['em', 0], parseDOM: [{ tag: 'em' }] },
+    underline: { inclusive: false, toDOM: () => ['u', 0], parseDOM: [{ tag: 'u' }] },
+    strike: { inclusive: false, toDOM: () => ['s', 0], parseDOM: [{ tag: 's' }] },
+    code: { inclusive: false, toDOM: () => ['code', 0], parseDOM: [{ tag: 'code' }] },
+    color: tint('color'),
+    highlight: tint('highlight'),
+  },
   nodes: {
     doc: { content: 'paragraph' },
     paragraph: {
@@ -67,6 +122,7 @@ export class Paragraph {
     public seq: number,
     editable: boolean,
     notify: () => void,
+    onSelection: () => void,
   ) {
     const doc = schema.node('doc', null, [
       schema.node('paragraph', null, base ? [schema.text(base)] : []),
@@ -98,6 +154,7 @@ export class Paragraph {
       dispatchTransaction: (tr) => {
         this.view.updateState(this.view.state.apply(tr));
         if (tr.docChanged && !tr.getMeta('remote')) notify();
+        if (tr.selectionSet || tr.docChanged) onSelection();
       },
     });
     this.view.dom.addEventListener('compositionstart', () => {
@@ -107,6 +164,19 @@ export class Paragraph {
       this.ime = false;
       notify();
     });
+  }
+  marks: InlineMark[] = [];
+  applyMarks(marks: InlineMark[]) {
+    if (!marks.length && !this.marks.length) return;
+    this.marks = marks;
+    const { state } = this.view;
+    const tr = state.tr.removeMark(1, this.text.length + 1);
+    for (const m of marks) {
+      const type = schema.marks[m.kind];
+      if (type && m.start >= 0 && m.end <= this.text.length && m.start < m.end)
+        tr.addMark(m.start + 1, m.end + 1, type.create({ value: m.value }));
+    }
+    if (!tr.doc.eq(state.doc)) this.view.dispatch(tr.setMeta('remote', true));
   }
   get composing() {
     return this.ime || this.view.composing;

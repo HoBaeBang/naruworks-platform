@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use naru_core::application::docs::inline::{self, InlineMark};
 use naru_core::application::docs::{
     DocsRepository, DocumentAccess, DocumentHead, DocumentSnapshot, Paragraph, ParagraphChange,
     TextRange, resync,
@@ -9,6 +10,7 @@ use naru_core::application::ports::Clock;
 use naru_core::domain::error::DomainError;
 use naru_core::domain::session::is_session_expired;
 use sha2::{Digest, Sha256};
+use sqlx::types::Json;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
@@ -388,7 +390,7 @@ impl DocsRepository for PgDocsRepository {
         .map_err(db_error)?;
         let full_snapshot = after.is_none_or(|seq| seq < structure_seq);
         let blocks = sqlx::query(
-            "SELECT id, parent_id, kind, checked, body, last_seq FROM docs_blocks WHERE document_id = $1 AND last_seq > $2 ORDER BY position",
+            "SELECT id, parent_id, kind, checked, marks, body, last_seq FROM docs_blocks WHERE document_id = $1 AND last_seq > $2 ORDER BY position",
         )
         .bind(access.document_id)
         .bind(if full_snapshot{-1}else{after.unwrap_or(-1)})
@@ -397,7 +399,7 @@ impl DocsRepository for PgDocsRepository {
         .map_err(db_error)?
         .into_iter()
         .map(|r| Paragraph {
-            parent_id:r.get("parent_id"),
+            marks:r.get::<Json<Vec<InlineMark>>,_>("marks").0, parent_id:r.get("parent_id"),
             kind:r.get("kind"),checked:r.get("checked"),
             id: r.get("id"),
             text: r.get("body"),
@@ -471,7 +473,7 @@ impl DocsRepository for PgDocsRepository {
             return Err(resync());
         }
         let block =
-            sqlx::query("SELECT last_seq,body,kind,checked,position,parent_id FROM docs_blocks WHERE document_id=$1 AND id=$2")
+            sqlx::query("SELECT last_seq,body,kind,checked,marks,position,parent_id FROM docs_blocks WHERE document_id=$1 AND id=$2")
                 .bind(id)
                 .bind(change.block_id)
                 .fetch_optional(&mut *tx)
@@ -488,17 +490,23 @@ impl DocsRepository for PgDocsRepository {
             });
         }
         let last_seq: i64 = block.get("last_seq");
-        let (body, applied_start) = if change.range.is_some() {
+        let original = block.get::<Json<Vec<InlineMark>>, _>("marks").0;
+        let (body, applied_start, marks) = if change.range.is_some() {
             let range = Self::rebase(&mut tx, id, &change, last_seq).await?;
             (
                 range.splice(block.get("body"), &change.text)?,
                 Some(range.start),
+                inline::splice(
+                    original.clone(),
+                    range,
+                    change.text.encode_utf16().count() as i32,
+                ),
             )
         } else {
             if change.base_seq < last_seq {
                 return Err(resync());
             }
-            (change.text.clone(), None)
+            (change.text.clone(), None, Vec::new())
         };
         let seq: i64 = sqlx::query_scalar(
             "UPDATE docs_documents SET head_seq = head_seq + 1 WHERE id = $1 RETURNING head_seq",
@@ -508,12 +516,13 @@ impl DocsRepository for PgDocsRepository {
         .await
         .map_err(db_error)?;
         sqlx::query(
-            "UPDATE docs_blocks SET body = $3, last_seq = $4 WHERE document_id = $1 AND id = $2",
+            "UPDATE docs_blocks SET body = $3, last_seq = $4, marks=$5 WHERE document_id = $1 AND id = $2",
         )
         .bind(id)
         .bind(change.block_id)
         .bind(&body)
         .bind(seq)
+        .bind(Json(&marks))
         .execute(&mut *tx)
         .await
         .map_err(db_error)?;
@@ -546,8 +555,9 @@ impl DocsRepository for PgDocsRepository {
                 change.block_id,
                 &block,
                 block.get("body"),
+                original,
             )],
-            vec![history::State::text(change.block_id, &block, body)],
+            vec![history::State::text(change.block_id, &block, body, marks)],
         )
         .await?;
         sqlx::query("UPDATE drive_items SET updated_at=now() WHERE id=$1")

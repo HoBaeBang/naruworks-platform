@@ -219,6 +219,14 @@ naruworks-platform/
 3. [편집 화면](../web/src/docs/content.ts)은 부모별 연속 번호를 다시 계산한다. 토글을 접어도 하위 블록은 동기화하며 접힘 상태는 화면을 닫으면 초기화한다. 문서 저장이나 다른 사용자의 화면에 영향을 주지 않는다.
 4. 복원 ZIP의 JSON과 CSV에 `checked`를 기록한다. Markdown은 번호, 체크 표시, 토글 제목과 들여쓰기, 메모 인용, 구분선을 출력한다. 이전 ZIP은 변경하지 않는다.
 
+**4.3 선택 영역 서식과 링크**
+
+1. [서식 저장](../crates/naru-adapters/migrations/20261213000010_docs_inline_marks.sql)은 `docs_blocks.marks`에 JSONB 배열을 추가한다. 원문은 평문 그대로 유지한다. 이전 문단은 빈 배열로 시작하며 조회 시 `marks`를 함께 반환한다.
+2. `POST /api/v1/docs/documents/{id}/blocks`의 `operation`에 `action=format`, `start`, `end`, `kind`, `remove`를 보낸다. 글자색·배경색과 링크를 지정할 때는 `value`를 추가한다. 한 문단 안의 UTF-16 위치를 사용하며 끝 위치는 제외한다. 권한·순번·재전송·실행 취소 규칙은 기존 블록 명령과 같다.
+3. [범위 처리](../crates/naru-core/src/application/docs_inline.rs)는 `bold`, `italic`, `underline`, `strike`, `code`, `color`, `highlight`, `link`를 지원한다. 색상은 `blue`, `red`, `green`, `amber`로 한정한다. 링크는 사용자 정보가 없는 HTTP·HTTPS 절대 주소만 허용하고 정규화 전후 각각 2,048바이트 이내로 제한한다. 같은 속성의 인접 범위를 합치고 문단당 최대 512개를 허용한다.
+4. 부분 편집은 실제 승인 위치에 따라 범위를 보정한다. 양쪽 경계에 덧붙인 글자는 서식을 물려받지 않는다. 문단 분할은 양쪽에 걸친 범위를 잘라 보존하며 본문 전체를 평문으로 교체하는 API는 서식을 비운다. 같은 문단의 서식 변경과 충돌하는 오래된 요청은 자동 병합하지 않는다.
+5. 복원 ZIP의 `document.json`에 서식과 링크를 기록한다. Markdown과 CSV는 기존 평문 표현을 유지한다. 여러 블록에 걸친 선택 서식과 외부 서식 붙여넣기는 후속 범위다.
+
 #### 4.4.2 Litpage 내보내기 대조
 
 [합성 문서 시험](../web/tests/docs/litpage-export.mjs)에서 저장소의 [내보내기 코드](../services/litpage/apps/server/src/content/render.ts)를 임시 DB에 실행했다. 이 결과는 해당 샘플에 한정한다.

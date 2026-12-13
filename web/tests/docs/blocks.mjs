@@ -26,6 +26,24 @@ export async function blocks(page, step) {
   await choose('제목 2');
   await saved();
   await page.keyboard.insertText('이번 주 목표');
+  await saved();
+  step('입력기가 조합을 확정한 키와 다음 Enter 구분');
+  // 일반 CI에서도 IBus가 같은 시각에 보낸 두 keydown을 재현한다.
+  await text(0).evaluate((el) => {
+    const options = { code: 'Enter', bubbles: true, cancelable: true };
+    const ime = new KeyboardEvent('keydown', {
+      ...options,
+      key: 'Process',
+      keyCode: 229,
+      isComposing: true,
+    });
+    const replay = new KeyboardEvent('keydown', { ...options, key: 'Enter', keyCode: 13 });
+    Object.defineProperty(replay, 'timeStamp', { value: ime.timeStamp });
+    el.dispatchEvent(ime);
+    el.dispatchEvent(replay);
+    el.dispatchEvent(new KeyboardEvent('keyup', { ...options, key: 'Enter' }));
+  });
+  await expect(rows).toHaveCount(1);
   await page.keyboard.press('Enter');
   await page.keyboard.insertText('첫 문서를 팀과 함께 완성합니다.');
   await saved();

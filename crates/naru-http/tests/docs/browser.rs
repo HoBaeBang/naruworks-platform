@@ -5,14 +5,25 @@ use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{io::AsyncWriteExt, net::TcpListener, process::Command, time::timeout};
 
 pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
-    run(pool, fixture, false).await;
+    run(pool, fixture, Suite::Live).await;
 }
 
 pub(super) async fn verify_editor(pool: &PgPool, fixture: Fixture) {
-    run(pool, fixture, true).await;
+    run(pool, fixture, Suite::Editor).await;
 }
 
-async fn run(pool: &PgPool, fixture: Fixture, editor_suite: bool) {
+pub(super) async fn verify_ime(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::KoreanIme).await;
+}
+
+enum Suite {
+    Live,
+    Editor,
+    KoreanIme,
+}
+
+async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
+    let editor_suite = matches!(suite, Suite::Editor);
     let Fixture {
         key,
         owner,
@@ -33,6 +44,13 @@ async fn run(pool: &PgPool, fixture: Fixture, editor_suite: bool) {
         .await
         .unwrap();
 
+    if matches!(suite, Suite::KoreanIme) {
+        sqlx::query("UPDATE docs_blocks SET body='🌊' WHERE document_id=$1 AND position=1")
+            .bind(doc)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
     let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
     let store = LocalObjectStore::new(&root);
     let app = router_with_store(pool, &key, store.clone());
@@ -51,7 +69,10 @@ async fn run(pool: &PgPool, fixture: Fixture, editor_suite: bool) {
     // 브라우저에는 테스트 세션만 표준 입력으로 전달한다.
     let mut child = Command::new("node")
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web"))
-        .arg("tests/docs/browser-live.mjs")
+        .arg(match suite {
+            Suite::KoreanIme => "tests/docs/ime/run.mjs",
+            _ => "tests/docs/browser-live.mjs",
+        })
         .env_remove("DATABASE_URL")
         .env_remove("POSTGRES_PASSWORD")
         .stdin(Stdio::piped())
@@ -80,6 +101,17 @@ async fn run(pool: &PgPool, fixture: Fixture, editor_suite: bool) {
         std::fs::remove_dir_all(root).unwrap();
     }
     assert!(status.success(), "나루닥스 브라우저 통합 검사 실패");
+    if matches!(suite, Suite::KoreanIme) {
+        let bodies: Vec<String> = sqlx::query_scalar(
+            "SELECT body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
+        )
+        .bind(doc)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        assert_eq!(bodies, ["한 줄의 글", "나루", "🌊"]);
+        return;
+    }
     if editor_suite {
         let found: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM docs_blocks WHERE kind='checklist' AND checked)",

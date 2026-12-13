@@ -282,6 +282,10 @@ export function controls(
       true,
     );
     row.prepend(handle);
+    // IBus와 Chromium은 한 번의 조합 확정 키를 Process(229)와 Enter로 두 번 보낼 수 있다.
+    // 같은 물리 키와 시각의 재전달만 막아 바로 다음 Enter는 문단 분할에 쓸 수 있게 한다.
+    let imeEnter: KeyboardEvent | undefined;
+    row.addEventListener('keyup', () => (imeEnter = undefined), true);
     row.addEventListener(
       'beforeinput',
       (event) => {
@@ -303,6 +307,24 @@ export function controls(
     row.addEventListener(
       'keydown',
       (e) => {
+        const previous = imeEnter;
+        imeEnter = undefined;
+        if (
+          p.view.dom.contains(e.target as Node) &&
+          (e.code === 'Enter' || e.code === 'NumpadEnter')
+        ) {
+          if (e.isComposing && e.keyCode === 229) {
+            imeEnter = e;
+          } else if (
+            e.key === 'Enter' &&
+            previous?.code === e.code &&
+            previous.timeStamp === e.timeStamp
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+        }
         if (
           (!p.view.dom.contains(e.target as Node) &&
             !(

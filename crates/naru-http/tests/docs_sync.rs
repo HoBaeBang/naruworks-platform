@@ -155,10 +155,14 @@ fn router_with_store(pool: &PgPool, key: &str, store: LocalObjectStore) -> Route
         )))),
         drive_service: Some(Arc::new(DriveService::new(
             Arc::new(PgDriveRepository::new(pool.clone())),
-            Arc::new(store),
+            Arc::new(store.clone()),
             clock.clone(),
         ))),
-        docs_repo: Some(Arc::new(PgDocsRepository::new(pool.clone(), clock))),
+        docs_repo: Some(Arc::new(PgDocsRepository::new(
+            pool.clone(),
+            clock,
+            Arc::new(store),
+        ))),
         ..Default::default()
     })
 }
@@ -494,12 +498,12 @@ async fn browser_live() {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
-async fn browser_live_markdown_and_paste() {
+async fn browser_live_editor() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
         "테스트용 PostgreSQL이 필요합니다."
     );
-    isolated(browser::verify_markdown).await;
+    isolated(browser::verify_editor).await;
 }
 
 #[path = "docs/browser.rs"]
@@ -637,4 +641,16 @@ mod paste;
 #[tokio::test]
 async fn docs_paste_formats_and_history() {
     isolated(paste::verify).await;
+}
+
+#[path = "docs/attachments.rs"]
+mod attachments;
+#[tokio::test]
+async fn docs_attachment_access_history_and_package() {
+    isolated(attachments::verify).await;
+}
+
+#[tokio::test]
+async fn docs_attachment_size_limits() {
+    isolated(attachments::limits).await;
 }

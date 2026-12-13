@@ -72,11 +72,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     ));
     let sharing_service = Arc::new(SharingService::new(
         sharing_repo,
-        object_store,
+        object_store.clone(),
         clock.clone(),
         config.csrf_secret.clone(),
     ));
-    let docs_repo = Arc::new(PgDocsRepository::new(pool.clone(), clock.clone()));
+    let docs_repo = Arc::new(PgDocsRepository::new(
+        pool.clone(),
+        clock.clone(),
+        object_store,
+    ));
     let admin_service = Arc::new(AdminService::new(admin_repo, clock));
 
     let app = build_router(AppState {

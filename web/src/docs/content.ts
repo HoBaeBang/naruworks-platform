@@ -1,3 +1,4 @@
+import { attachmentView } from './attachments';
 import { tableView } from './table';
 import { sourceView, type OpenSource } from './source';
 import { isSource, type Paragraph } from './paragraph';
@@ -11,6 +12,8 @@ export function contentBlocks(
   locked: () => boolean,
   openTable: (p: Paragraph, row?: number, col?: number) => void,
   openSource: OpenSource,
+  path: string,
+  signal: AbortSignal,
 ) {
   const rendered = new WeakMap<Paragraph, string>();
   const folded = new Set<string>();
@@ -66,6 +69,8 @@ export function contentBlocks(
       p.view.dom.hidden = p.leaf;
       let marker: HTMLElement;
       if (isSource(kind)) marker = sourceView(p, kind, editable, openSource);
+      else if (kind === 'attachment' && p.attachment)
+        marker = attachmentView(p.attachment, path, signal);
       else if (kind === 'table' && p.cells) marker = tableView(p, editable, openTable);
       else if (kind === 'checklist') {
         const check = button('', label(`블록 ${i + 1} 완료`, `Complete block ${i + 1}`));

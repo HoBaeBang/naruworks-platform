@@ -2,13 +2,16 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use naru_core::application::docs::inline::{self, InlineMark};
+use naru_core::application::docs::{Attachment, FileUpload, MAX_ATTACHMENT_BYTES};
 use naru_core::application::docs::{
     DocsRepository, DocumentAccess, DocumentHead, DocumentSnapshot, Paragraph, ParagraphChange,
     TextRange, resync,
 };
 use naru_core::application::docs::{TableCells, validate_table};
 use naru_core::application::docs::{is_source, validate_source};
-use naru_core::application::ports::Clock;
+use naru_core::application::ports::{Clock, ObjectStore};
+#[path = "docs_attachments.rs"]
+mod attachments;
 use naru_core::domain::error::DomainError;
 use naru_core::domain::session::is_session_expired;
 use sha2::{Digest, Sha256};
@@ -32,6 +35,7 @@ use naru_core::domain::drive::{resolve_conflict_name, validate_entry_name};
 pub struct PgDocsRepository {
     pool: PgPool,
     clock: Arc<dyn Clock>,
+    store: Arc<dyn ObjectStore>,
 }
 
 fn db_error(_: sqlx::Error) -> DomainError {
@@ -138,8 +142,8 @@ impl PgDocsRepository {
         Ok(folder)
     }
 
-    pub fn new(pool: PgPool, clock: Arc<dyn Clock>) -> Self {
-        Self { pool, clock }
+    pub fn new(pool: PgPool, clock: Arc<dyn Clock>, store: Arc<dyn ObjectStore>) -> Self {
+        Self { pool, clock, store }
     }
 
     // 문서 잠금 안에서 같은 문단에 승인된 범위만 순서대로 반영한다.
@@ -264,6 +268,20 @@ impl PgDocsRepository {
 
 #[async_trait]
 impl DocsRepository for PgDocsRepository {
+    async fn upload(
+        &self,
+        access: DocumentAccess,
+        upload: FileUpload,
+    ) -> Result<BlockApproval, DomainError> {
+        self.upload_attachment(access, upload).await
+    }
+    async fn download(
+        &self,
+        access: DocumentAccess,
+        attachment: Uuid,
+    ) -> Result<(String, Vec<u8>), DomainError> {
+        self.download_attachment(access, attachment).await
+    }
     async fn storage(&self, session: &SessionRecord) -> Result<Option<StorageFolder>, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         self.authorize_member(&mut tx, session).await?;
@@ -412,7 +430,10 @@ impl DocsRepository for PgDocsRepository {
         .map_err(db_error)?;
         let full_snapshot = after.is_none_or(|seq| seq < structure_seq);
         let blocks = sqlx::query(
-            "SELECT id, parent_id, kind, language, checked, marks, cells, body, last_seq FROM docs_blocks WHERE document_id = $1 AND last_seq > $2 ORDER BY position",
+            "SELECT b.id, parent_id, kind, language, checked, marks, cells, body, last_seq,
+              CASE WHEN a.id IS NOT NULL THEN jsonb_build_object('id',a.id,'name',a.name,'size',a.size_bytes,'mime',a.mime,'sha256',a.sha256) END AS attachment
+            FROM docs_blocks b LEFT JOIN docs_attachments a ON a.document_id=b.document_id AND a.id=b.attachment_id
+            WHERE b.document_id = $1 AND last_seq > $2 ORDER BY position",
         )
         .bind(access.document_id)
         .bind(if full_snapshot{-1}else{after.unwrap_or(-1)})
@@ -421,6 +442,7 @@ impl DocsRepository for PgDocsRepository {
         .map_err(db_error)?
         .into_iter()
         .map(|r| Paragraph {
+            attachment:r.get::<Option<Json<Attachment>>,_>("attachment").map(|j|j.0),
             marks:r.get::<Json<Vec<InlineMark>>,_>("marks").0, parent_id:r.get("parent_id"),
             kind:r.get("kind"),language:r.get("language"),checked:r.get("checked"),cells:r.get::<Option<Json<TableCells>>,_>("cells").map(|j|j.0),
             id: r.get("id"),
@@ -502,6 +524,9 @@ impl DocsRepository for PgDocsRepository {
                 .await
                 .map_err(db_error)?
                 .ok_or_else(resync)?;
+        if block.get::<&str, _>("kind") == "attachment" {
+            return Err(attachments::invalid());
+        }
         if is_source(block.get("kind")) {
             if change.base_seq < head.head_seq {
                 return Err(resync());

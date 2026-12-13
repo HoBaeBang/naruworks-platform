@@ -24,6 +24,8 @@ fn hash(bytes: &[u8]) -> String {
 #[serde(rename_all = "camelCase")]
 struct Block {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    attachment_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cells: Option<naru_core::application::docs::TableCells>,
@@ -47,9 +49,12 @@ struct Document {
     title: String,
     snapshot_seq: i64,
     blocks: Vec<Block>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    attachments: Vec<naru_core::application::docs::Attachment>,
 }
 
 pub struct Candidate {
+    keys: Vec<String>,
     doc: Document,
     previous: Option<Uuid>,
 }
@@ -78,7 +83,7 @@ fn markdown_table(out: &mut String, indent: &str, cells: &[Vec<String>]) {
     }
 }
 
-fn archive(doc: &Document) -> Result<Bytes, DomainError> {
+fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> {
     let json = serde_json::to_vec(doc).map_err(failed)?;
     // 현재 지원하는 일반 텍스트는 실행 가능한 HTML과 링크로 해석하지 않는다.
     let mut markdown = format!(
@@ -129,7 +134,23 @@ fn archive(doc: &Document) -> Result<Bytes, DomainError> {
             _ => "    ",
         };
         let encoded;
-        let csv_text = if naru_core::application::docs::is_source(&b.kind) {
+        let csv_text = if let Some(id) = b.attachment_id {
+            let file = doc
+                .attachments
+                .iter()
+                .find(|f| f.id == id)
+                .ok_or_else(|| failed(()))?;
+            markdown.push_str(&indent);
+            markdown.push('[');
+            for ch in file.name.chars() {
+                if ch.is_ascii_punctuation() {
+                    markdown.push('\\');
+                }
+                markdown.push(ch);
+            }
+            markdown.push_str(&format!("](attachments/{id})\n"));
+            &file.name
+        } else if naru_core::application::docs::is_source(&b.kind) {
             let lang = b.language.as_deref().unwrap_or(&b.kind);
             // 원문 안의 백틱으로 내보낸 코드 울타리가 닫히지 않도록 한 글자 더 길게 만든다.
             let longest = b
@@ -210,6 +231,15 @@ fn archive(doc: &Document) -> Result<Bytes, DomainError> {
             serde_json::json!({"sha256":hash(content),"size":content.len()}),
         );
     }
+    for (file, data) in doc.attachments.iter().zip(originals) {
+        let path = format!("attachments/{}", file.id);
+        zip.start_file(&path, opts).map_err(failed)?;
+        zip.write_all(&data).map_err(failed)?;
+        files.insert(
+            path,
+            serde_json::json!({"size":file.size,"sha256":file.sha256}),
+        );
+    }
     zip.start_file("manifest.json", opts).map_err(failed)?;
     serde_json::to_writer(&mut zip,&serde_json::json!({"formatVersion":1,"documentId":doc.document_id,"snapshotSeq":doc.snapshot_seq,"files":files})).map_err(failed)?;
     Ok(zip.finish().map_err(failed)?.into_inner().into())
@@ -251,7 +281,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
         return Ok(None);
     }
     let blocks = sqlx::query(
-        "SELECT id,parent_id,kind,language,checked,marks,cells,position,last_seq,body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
+        "SELECT id,attachment_id,parent_id,kind,language,checked,marks,cells,position,last_seq,body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
     )
     .bind(id)
     .fetch_all(&mut *tx)
@@ -259,14 +289,20 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     .map_err(failed)?
     .into_iter()
     .map(|r| Block {
+        attachment_id:r.get("attachment_id"),
         language:r.get("language"),cells:r.get::<Option<sqlx::types::Json<_>>,_>("cells").map(|j|j.0),marks:r.get::<sqlx::types::Json<_>,_>("marks").0,checked:r.get("checked"),kind:r.get("kind"),id: r.get("id"),parent_id:r.get("parent_id"),
         position: r.get("position"),
         last_seq: r.get("last_seq"),
         text: r.get("body"),
     })
     .collect();
+    let (attachments,keys)=sqlx::query("SELECT id,name,mime,sha256,size_bytes,object_key FROM docs_attachments WHERE document_id=$1
+      AND id IN (SELECT attachment_id FROM docs_blocks WHERE document_id=$1) ORDER BY id")
+        .bind(id).fetch_all(&mut *tx).await.map_err(failed)?.into_iter()
+        .map(|r|(naru_core::application::docs::Attachment{id:r.get("id"),name:r.get("name"),mime:r.get("mime"),sha256:r.get("sha256"),size:r.get("size_bytes")},r.get("object_key"))).unzip();
     tx.commit().await.map_err(failed)?;
     Ok(Some(Candidate {
+        keys,
         previous: row.get("current_revision_id"),
         doc: Document {
             schema_version: 1,
@@ -275,6 +311,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
             title: row.get("name"),
             snapshot_seq: row.get("head_seq"),
             blocks,
+            attachments,
         },
     }))
 }
@@ -287,7 +324,15 @@ impl Candidate {
         store: &dyn ObjectStore,
     ) -> Result<bool, DomainError> {
         let doc = self.doc;
-        let data = archive(&doc)?;
+        let mut originals = Vec::new();
+        for (file, key) in doc.attachments.iter().zip(self.keys) {
+            let data = store.get_bytes(&key).await?;
+            if data.len() as i64 != file.size || hash(&data) != file.sha256 {
+                return Err(failed(()));
+            }
+            originals.push(data);
+        }
+        let data = archive(&doc, originals)?;
         let digest = hash(&data);
         let rev = Uuid::new_v4();
         let key = format!("docs-packages/{}/{rev}.naru-meta.zip", doc.document_id);
@@ -341,6 +386,15 @@ impl Candidate {
 }
 
 pub async fn cleanup(pool: &PgPool, store: &dyn ObjectStore) -> Result<(), DomainError> {
+    // 보존 중인 ZIP은 자체 원본을 가진다. 현재 블록과 실행 취소·다시 실행에서 모두 빠진 원본만 정리한다.
+    sqlx::query("DELETE FROM docs_attachments a WHERE (document_id,id) IN (
+        SELECT f.document_id,f.id FROM docs_attachments f
+        WHERE NOT EXISTS(SELECT 1 FROM docs_blocks b WHERE b.document_id=f.document_id AND b.attachment_id=f.id)
+        AND NOT EXISTS(SELECT 1 FROM docs_edit_history h WHERE h.document_id=f.document_id AND
+          (h.before_blocks @> jsonb_build_array(jsonb_build_object('attachment_id',f.id))
+          OR h.after_blocks @> jsonb_build_array(jsonb_build_object('attachment_id',f.id))))
+        LIMIT 64)")
+        .execute(pool).await.map_err(failed)?;
     let keys: Vec<String> = sqlx::query_scalar(
         "SELECT object_key FROM docs_package_cleanup WHERE due_at<=now() ORDER BY due_at LIMIT 64",
     )

@@ -113,6 +113,16 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::docs::mention_targets),
         )
         .route(
+            "/api/v1/docs/documents/{id}/attachments",
+            post(routes::docs::upload_attachment).layer(DefaultBodyLimit::max(
+                naru_core::application::docs::MAX_ATTACHMENT_BYTES + 65536,
+            )),
+        )
+        .route(
+            "/api/v1/docs/documents/{id}/attachments/{attachment}",
+            get(routes::docs::download_attachment),
+        )
+        .route(
             "/api/v1/docs/documents/{id}/blocks",
             post(routes::docs::edit_block),
         )

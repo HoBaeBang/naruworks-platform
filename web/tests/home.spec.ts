@@ -71,6 +71,23 @@ test('법적 문서는 새 창, 라이선스는 안전한 텍스트와 닫기 �
   await expect(page.getByRole('heading')).toHaveText('privacy en');
 });
 
+for (const path of ['/login', '/login/blocked']) {
+  test(`${path} 라이선스 창을 키보드로 닫으면 호출 버튼에 초점 복귀`, async ({ page }) => {
+    const api = await setup(page);
+    api.signedIn = false;
+    await page.goto(path);
+    const trigger = page.getByRole('button', { name: '오픈소스 라이선스' });
+    const dialog = page.getByRole('dialog');
+    for (const key of ['Escape', 'Enter']) {
+      await trigger.press('Enter');
+      await expect(dialog.getByRole('button', { name: '닫기' })).toBeFocused();
+      await page.keyboard.press(key);
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+    }
+  });
+}
+
 test('세션 회전 후 최신 CSRF로 로그아웃', async ({ page }) => {
   const api = await setup(page);
   await page.clock.install();

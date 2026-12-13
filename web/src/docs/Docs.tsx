@@ -13,7 +13,7 @@ import {
   FileText,
   HardDrive,
 } from 'lucide-react';
-import { change, get } from '../api';
+import { ApiError, change, get } from '../api';
 import { Feedback } from '../Common';
 import { type Scope, useDriveError, useFolder } from '../drive/model';
 import { FolderDialog, More } from '../drive/FolderDialog';
@@ -162,7 +162,15 @@ function Create({ scope }: { scope: Scope }) {
       navigate('/docs/' + doc.documentId, { replace: true });
     },
   });
-  useDriveError(folder.error || update.error || create.error, scope.expire);
+  const problem = folder.error || update.error || create.error;
+  useDriveError(problem, scope.expire);
+  // 기존 메뉴로 진입하는 사이 서비스가 숨겨졌다면 현재 노출 상태를 다시 확인한다.
+  useEffect(() => {
+    if (problem instanceof ApiError && problem.code === 'DOCUMENT_UNAVAILABLE')
+      void client.invalidateQueries({ queryKey: ['catalog', scope.sessionId] });
+  }, [client, problem, scope.sessionId]);
+  if (folder.error instanceof ApiError && folder.error.code === 'DOCUMENT_UNAVAILABLE')
+    return <Feedback text={t('denied')} />;
   if (folder.isPending) return <Feedback text={t('loading')} />;
   if (folder.isError)
     return <Feedback text={t('files.listError')} retry={() => void folder.refetch()} />;

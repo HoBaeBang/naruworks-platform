@@ -7,12 +7,14 @@ use axum::http::{Request, StatusCode, header};
 use futures_util::StreamExt;
 use naru_adapters::identity::google::{HttpGoogleOidcClient, InMemoryOAuthTxStore};
 use naru_adapters::persistence::account_repo::PgAccountRepository;
+use naru_adapters::persistence::admin_repo::PgAdminRepository;
 use naru_adapters::persistence::{
     auth_repo::PgAuthRepository, catalog_repo::PgCatalogRepository, docs_repo::PgDocsRepository,
     drive_repo::PgDriveRepository, run_migrations, sharing_repo::PgSharingRepository,
 };
 use naru_adapters::storage::local::LocalObjectStore;
 use naru_core::application::account_service::AccountService;
+use naru_core::application::admin_service::AdminService;
 use naru_core::application::{
     auth_service::AuthService, catalog_service::CatalogService, drive_service::DriveService,
     ports::SystemClock, sharing_service::SharingService,
@@ -126,6 +128,14 @@ fn router(pool: &PgPool, key: &str) -> Router {
     )
 }
 fn router_with_store(pool: &PgPool, key: &str, store: LocalObjectStore) -> Router {
+    router_with_admin(pool, key, store, None)
+}
+fn router_with_admin(
+    pool: &PgPool,
+    key: &str,
+    store: LocalObjectStore,
+    admin: Option<Uuid>,
+) -> Router {
     let clock = Arc::new(SystemClock);
     build_router(AppState {
         auth_service: Some(Arc::new(AuthService::new(
@@ -138,7 +148,11 @@ fn router_with_store(pool: &PgPool, key: &str, store: LocalObjectStore) -> Route
             Arc::new(InMemoryOAuthTxStore::new()),
             clock.clone(),
             key.to_owned(),
-            vec![],
+            admin.map(|id| id.to_string()).into_iter().collect(),
+        ))),
+        admin_service: Some(Arc::new(AdminService::new(
+            Arc::new(PgAdminRepository::new(pool.clone())),
+            clock.clone(),
         ))),
         sharing_service: Some(Arc::new(SharingService::new(
             Arc::new(PgSharingRepository::new(pool.clone())),

@@ -1,4 +1,4 @@
-use super::{Fixture, LocalObjectStore, Uuid, router_with_store};
+use super::{Fixture, LocalObjectStore, Uuid, router_with_admin};
 use serde_json::json;
 use sqlx::PgPool;
 use std::{path::Path, process::Stdio, time::Duration};
@@ -16,7 +16,22 @@ pub(super) async fn verify_ime(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::KoreanIme).await;
 }
 
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_visibility() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_visibility).await;
+}
+
+async fn verify_visibility(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Visibility).await;
+}
+
 enum Suite {
+    Visibility,
     Live,
     Editor,
     KoreanIme,
@@ -53,7 +68,13 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     }
     let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
     let store = LocalObjectStore::new(&root);
-    let app = router_with_store(pool, &key, store.clone());
+    let visibility = matches!(suite, Suite::Visibility);
+    let app = router_with_admin(
+        pool,
+        &key,
+        store.clone(),
+        visibility.then_some(guest.member),
+    );
     let worker_pool = pool.clone();
     let worker = tokio::spawn(async move {
         loop {
@@ -81,7 +102,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .expect("Node.js 실행 실패");
     let config = json!({
         "origin": format!("http://{addr}"),"doc":doc,"file":file,"member":guest.member,
-        "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite
+        "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite, "visibility":visibility
     });
     child
         .stdin
@@ -110,6 +131,19 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .await
         .unwrap();
         assert_eq!(bodies, ["한 줄의 글", "나루", "🌊"]);
+        return;
+    }
+    if visibility {
+        let actions: Vec<String> = sqlx::query_scalar(
+            "SELECT action FROM admin_audit_logs
+             WHERE actor_id=$1 AND target_id=(SELECT id FROM services WHERE slug='naru-docs')
+             ORDER BY occurred_at",
+        )
+        .bind(guest.member)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        assert_eq!(actions, ["service_hide", "service_show"]);
         return;
     }
     if editor_suite {

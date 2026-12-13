@@ -1,3 +1,4 @@
+import { toc } from './toc.mjs';
 import { bookmarks } from './bookmarks.mjs';
 import { pdf } from './pdf.mjs';
 import { images } from './images.mjs';
@@ -19,7 +20,11 @@ import { createServer } from 'vite';
 const input = JSON.parse(readFileSync(0, 'utf8'));
 const vite = await createServer({
   logLevel: 'silent',
-  cacheDir: input.editorSuite ? 'node_modules/.vite-editor' : undefined,
+  cacheDir: input.tocSuite
+    ? 'node_modules/.vite-toc'
+    : input.editorSuite
+      ? 'node_modules/.vite-editor'
+      : undefined,
   envFile: false,
   server: {
     host: '127.0.0.1',
@@ -297,7 +302,17 @@ async function run() {
   expect((await snapshot()).headSeq).toBe(saved.headSeq + 1);
 }
 try {
-  if (input.editorSuite) {
+  if (input.tocSuite) {
+    const owner = await open(input.owner);
+    await toc(
+      owner,
+      url + '/docs/' + input.doc,
+      (label) => {
+        stage = label;
+      },
+      () => open(input.guest, true),
+    );
+  } else if (input.editorSuite) {
     const owner = await open(input.owner);
     const step = (label) => {
       stage = label;
@@ -335,7 +350,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
+      /(?:toc|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

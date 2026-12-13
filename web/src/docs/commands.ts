@@ -2,7 +2,7 @@ import { slashSearch } from './slash';
 import type { Paste } from './paste';
 import type { Markdown } from './markdown';
 import type { OpenSource } from './source';
-import { isSource, type SourceKind, type Paragraph } from './paragraph';
+import { isEmptyBlock, isSource, type SourceKind, type Paragraph } from './paragraph';
 import { blockSelection, button, label, type Batch } from './selection';
 export type Replace = {
   action: 'replace';
@@ -144,7 +144,7 @@ export function controls(
           '하위 블록이 없는 빈 본문에서만 표를 만들 수 있습니다.',
           'Use an empty paragraph without children.',
         );
-      if (disabled && typeof op !== 'string' && op.action === 'convert' && op.kind === 'divider') {
+      if (disabled && typeof op !== 'string' && op.action === 'convert' && isEmptyBlock(op.kind)) {
         el.title = label(
           '하위 블록이 없는 빈 문단에서만 사용할 수 있습니다.',
           'Use an empty block without children.',
@@ -196,6 +196,12 @@ export function controls(
     );
     const empty =
       p.row.dataset.kind === 'paragraph' && !p.text && list[index + 1]?.parentId !== p.id;
+    option(
+      '☰',
+      command('목차', 'Table of contents', 'toc'),
+      { action: 'convert', kind: 'toc' },
+      !empty,
+    );
     option(
       '</>',
       command('코드 블록', 'Code block'),
@@ -375,7 +381,8 @@ export function controls(
         if (
           (!p.view.dom.contains(e.target as Node) &&
             !(
-              e.target instanceof Element && e.target.matches('.doc-divider,.doc-table,.doc-source')
+              e.target instanceof Element &&
+              e.target.matches('.doc-toc,.doc-divider,.doc-table,.doc-source')
             )) ||
           !p.view.editable ||
           e.isComposing ||
@@ -390,6 +397,7 @@ export function controls(
           e.preventDefault();
           e.stopPropagation();
         }
+        if (e.key === 'Tab' && p.row.dataset.kind === 'toc') return;
         if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey && !locked()) {
           const list = ordered(),
             prev = neighbor(list, index, -1);
@@ -406,7 +414,7 @@ export function controls(
         } else if (e.key === 'Enter' && p.cells) {
           consume();
           table(p);
-        } else if (e.key === 'Enter' && p.row.dataset.kind === 'divider') {
+        } else if (e.key === 'Enter' && isEmptyBlock(p.row.dataset.kind)) {
           consume();
           issue(p, { action: 'add' });
         } else if (

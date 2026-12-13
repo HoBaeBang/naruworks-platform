@@ -281,7 +281,7 @@ async fn apply_command(
             value,
             label,
         } => {
-            if matches!(kind.as_str(), "divider" | "table") {
+            if matches!(kind.as_str(), "divider" | "toc" | "table") {
                 return Err(invalid());
             }
             let next;
@@ -302,7 +302,7 @@ async fn apply_command(
             text,
             marks: incoming,
         } => {
-            if is_source(&kind) || matches!(kind.as_str(), "divider" | "table") {
+            if is_source(&kind) || matches!(kind.as_str(), "divider" | "toc" | "table") {
                 return Err(invalid());
             }
             let next;
@@ -343,7 +343,10 @@ async fn apply_command(
                 let block_kind: &str = row.get("kind");
                 if row.get::<Uuid, _>("id") != range.block_id
                     || is_source(block_kind)
-                    || matches!(block_kind, "divider" | "table" | "attachment" | "bookmark")
+                    || matches!(
+                        block_kind,
+                        "divider" | "toc" | "table" | "attachment" | "bookmark"
+                    )
                 {
                     return Err(invalid());
                 }
@@ -424,7 +427,7 @@ async fn apply_command(
                     ("attachment", String::new(), Vec::new())
                 }
                 BlockOperation::Split { offset } => {
-                    if matches!(kind.as_str(), "divider" | "table") {
+                    if matches!(kind.as_str(), "divider" | "toc" | "table") {
                         return Err(invalid());
                     }
                     let left = TextRange {
@@ -499,7 +502,12 @@ async fn apply_command(
             {
                 return Err(invalid());
             }
-            if next == "divider" && (!body.is_empty() || row.get::<bool, _>("has_children")) {
+            if next == "toc" && kind != "paragraph" {
+                return Err(invalid());
+            }
+            if matches!(next.as_str(), "divider" | "toc")
+                && (!body.is_empty() || row.get::<bool, _>("has_children"))
+            {
                 return Err(invalid());
             }
             if !matches!(
@@ -516,6 +524,7 @@ async fn apply_command(
                     | "toggle"
                     | "callout"
                     | "divider"
+                    | "toc"
             ) {
                 return Err(invalid());
             }

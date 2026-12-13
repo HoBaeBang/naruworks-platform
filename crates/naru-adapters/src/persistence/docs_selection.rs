@@ -178,7 +178,7 @@ pub(super) async fn apply(
         op => {
             if let Some(parent) = relocate(&rows, &mut children, first, op)? {
                 let leaf: bool = sqlx::query_scalar(
-                    "SELECT kind IN ('divider','table','code','math','mermaid','attachment','bookmark') FROM docs_blocks WHERE document_id=$1 AND id=$2",
+                    "SELECT kind IN ('divider','toc','table','code','math','mermaid','attachment','bookmark') FROM docs_blocks WHERE document_id=$1 AND id=$2",
                 )
                 .bind(document)
                 .bind(parent)

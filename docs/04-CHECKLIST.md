@@ -219,6 +219,8 @@ S-10 콜백 전환과 썸네일 생성·조회는 서버 작업 후 연결한다
 - [x] `DOC-A2`　[브라우저 시험](../web/tests/docs/source.mjs)에서 [코드 구문 강조와 수식·Mermaid 표시](assets/source/desktop.png), [원문 편집](assets/source/editor.png), 오류 수정·저장·재열기, 다이어그램 이동과 [모바일 미리보기](assets/source/mobile.png)를 확인했다.
 - [x] `DOC-A2`　[다중 서식 API 시험](../crates/naru-http/tests/docs/format_ranges.rs)에서 보기 전용 권한, 재전송과 기준 순번 충돌, 이모지 경계, 대상 중복·누락, 원문 블록 보호와 일괄 실행 취소·다시 실행을 확인했다.
 - [x] `DOC-A2`　[브라우저 시험](../web/tests/docs/ranges.mjs)에서 [여러 문단의 부분 선택](assets/ranges/desktop.png), 역방향 드래그와 단축키, Shift 클릭과 링크, 두 탭 동기화, [모바일 문단 선택](assets/ranges/mobile.png)과 [배경색 저장 후 재열기](assets/ranges/result.png)를 확인했다.
+- [ ] `DOC-A3`　[목차 API 시험](../crates/naru-http/tests/docs/toc.rs)으로 편집 권한·순번 충돌·재전송, 빈 본문과 자식 제한, 실행 취소·다시 실행, 다중 복제, 복원 ZIP의 JSON·CSV·Markdown을 확인한다.
+- [ ] `DOC-A3`　[목차 브라우저 시험](../web/tests/docs/toc.mjs)으로 [제목 단계와 문서 순서](assets/toc/desktop.png), 검색·메뉴·빈 상태, 중복 제목과 접힌 토글 탐색, 보기 전용 탭의 변경 반영, 충돌 시 초안 보존과 [모바일 재열기](assets/toc/mobile.png)를 확인한다.
 - [ ] `DOC-A3`　목차·경로·다단·탭 순서와 본문을 저장하고 동기화 블록의 양방향 변경, 연결 해제, 원본 권한 회수와 순환 차단을 확인한다.
 - [x] `DOC-A4`　[일반 파일 첨부 시험](../crates/naru-http/tests/docs/attachments.rs)에서 파일명과 크기, 편집·다운로드 권한, 재전송, 삭제와 복원, 복제 시 중복 제거, ZIP의 원본과 해시, 원본 누락 시 직전 리비전 보존을 확인했다.
 - [x] `DOC-A4`　[이미지 API 시험](../crates/naru-http/tests/docs/attachments.rs)에서 파일 헤더 판별, WebP 축소, 권한 회수, 손상 파일, 설명 검증, 복제본의 독립 편집과 실행 취소·다시 실행, 복원 ZIP을 대조했다.

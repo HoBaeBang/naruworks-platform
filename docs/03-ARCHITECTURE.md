@@ -221,6 +221,12 @@ naruworks-platform/
 3. [편집 화면](../web/src/docs/content.ts)은 부모별 연속 번호를 다시 계산한다. 토글을 접어도 하위 블록은 동기화하며 접힘 상태는 화면을 닫으면 초기화한다. 문서 저장이나 다른 사용자의 화면에 영향을 주지 않는다.
 4. 복원 ZIP의 JSON과 CSV에 `checked`를 기록한다. Markdown은 번호, 체크 표시, 토글 제목과 들여쓰기, 메모 인용, 구분선을 출력한다. 이전 ZIP은 변경하지 않는다.
 
+**4.3 목차 블록**
+
+1. 빈 본문에서 목차를 선택하면 `POST /api/v1/docs/documents/{id}/blocks`에 `blockId`, `baseSeq`, `changeId`와 `operation={ "action": "convert", "kind": "toc" }`를 보낸다. [블록 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 편집 권한과 순번을 확인하고 하위 블록이 없는 빈 본문에만 변환을 허용한다. 같은 변경을 재전송하면 최초 승인 순번을 반환한다.
+2. [목차 마이그레이션](../crates/naru-adapters/migrations/20261213000018_docs_toc.sql)은 기존 `docs_blocks.kind`에 `toc`를 허용하고 본문과 서식을 비워 둔다. 목차에 직접 입력하거나 분할하거나 자식을 둘 수 없다. 블록 이동·복제와 실행 취소·다시 실행은 기존 구조 이력을 사용한다. 복원 ZIP의 JSON·CSV는 블록 종류와 ID를, Markdown은 해당 위치에 `[TOC]` 표식을 남긴다.
+3. [편집기](../web/src/docs/content.ts)는 전체 스냅샷과 부분 변경, 로컬 제목 입력을 반영한 문서 순서에서 `heading1`~`heading4`를 읽는다. [목차](../web/src/docs/toc.ts)는 제목 목록을 따로 저장하지 않는다. 항목을 누르면 현재 블록 ID로 대상을 찾고 부모 토글을 펼친 뒤 해당 제목에 초점을 둔다.
+
 **4.3 마크다운 입력**
 
 1. [입력 처리기](../web/src/docs/markdown.ts)는 편집 가능한 문단에서 선택 영역이 비어 있고 조합 중이 아닐 때 직접 입력한 공백 또는 닫는 기호를 확인한다. ProseMirror에 변환 결과를 먼저 표시하고 변환 시점의 원문을 보관한다. 붙여넣기·원격 갱신·재열기에는 규칙을 다시 적용하지 않는다.

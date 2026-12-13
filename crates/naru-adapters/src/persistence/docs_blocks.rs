@@ -1,4 +1,7 @@
 use super::*;
+use naru_core::application::docs::BatchAction;
+#[path = "docs_selection.rs"]
+mod selection;
 
 fn invalid() -> DomainError {
     DomainError::Unprocessable {
@@ -59,6 +62,12 @@ impl PgDocsRepository {
         let seq = head.head_seq + 1;
         let mut created_block_id = None;
         match change.operation {
+            BlockOperation::Batch { ids, command } => {
+                if ids.first() != Some(&change.block_id) {
+                    return Err(invalid());
+                }
+                selection::apply(&mut tx, id, seq, ids, command).await?;
+            }
             BlockOperation::Add | BlockOperation::Duplicate | BlockOperation::Split { .. } => {
                 let (new_kind, text) = match change.operation {
                     BlockOperation::Split { offset } => {

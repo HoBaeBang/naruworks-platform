@@ -42,9 +42,28 @@ pub struct Paragraph {
 pub enum BlockOperation {
     Add,
     Duplicate,
-    Split { offset: i32 },
-    Move { position: i32 },
-    Convert { kind: String },
+    Split {
+        offset: i32,
+    },
+    Move {
+        position: i32,
+    },
+    Convert {
+        kind: String,
+    },
+    Delete,
+    Batch {
+        ids: Vec<Uuid>,
+        command: BatchAction,
+    },
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BatchAction {
+    Up,
+    Down,
+    Duplicate,
     Delete,
 }
 

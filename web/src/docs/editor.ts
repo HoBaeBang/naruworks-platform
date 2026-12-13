@@ -18,6 +18,7 @@ type StructuralEdit = {
   operation: Operation;
   sourceText: string;
   draft?: Paragraph;
+  deleting?: Map<Paragraph, string>;
   payload?: string;
   receipt?: { seq: number; createdBlockId: string | null };
 };
@@ -79,6 +80,15 @@ export function mountEditor(
     if (operation.action === 'convert' && kind === operation.kind) return;
     tools.close();
     const edit: StructuralEdit = { source, operation, sourceText: source.text };
+    if (operation.action === 'batch' && operation.command === 'delete') {
+      const ids = new Set(operation.ids);
+      edit.deleting = new Map(
+        ordered()
+          .filter((p) => ids.has(p.id))
+          .map((p) => [p, p.text]),
+      );
+      for (const p of edit.deleting.keys()) p.view.setProps({ editable: () => false });
+    }
     if (task) queued.push(edit);
     else task = edit;
     if (
@@ -113,7 +123,9 @@ export function mountEditor(
     tools.close();
     const focus = ordered().find((p) => p.view.hasFocus());
     const deletedIndex =
-      applied?.operation.action === 'delete' ? ordered().indexOf(applied.source) : -1;
+      applied?.deleting || applied?.operation.action === 'delete'
+        ? ordered().indexOf(applied.source)
+        : -1;
     const keep = new Set(snapshot.blocks.map((b) => b.blockId));
     const draft = applied?.draft;
     if (draft) {
@@ -155,7 +167,7 @@ export function mountEditor(
     if (applied?.operation.action === 'split' && keep.has(applied.source.id))
       applied.source.view.setProps({ editable: () => true });
     if (deletedIndex >= 0) {
-      const neighbor = ordered()[Math.max(0, deletedIndex - 1)];
+      const neighbor = ordered()[Math.min(paragraphs.size - 1, Math.max(0, deletedIndex - 1))];
       neighbor?.focus(neighbor.text.length);
     } else if (focus && keep.has(focus.id) && !focus.view.hasFocus()) focus.view.focus();
   }
@@ -255,8 +267,9 @@ export function mountEditor(
       if (edit && !edit.receipt) {
         if (!edit.payload) {
           if (
-            (edit.operation.action === 'split' || edit.operation.action === 'delete') &&
-            edit.source.text !== edit.sourceText
+            (edit.deleting && [...edit.deleting].some(([p, text]) => p.text !== text)) ||
+            ((edit.operation.action === 'split' || edit.operation.action === 'delete') &&
+              edit.source.text !== edit.sourceText)
           ) {
             hold();
             return;

@@ -1,21 +1,11 @@
 import type { Paragraph } from './paragraph';
+import { blockSelection, button, label, type Batch } from './selection';
 export type Operation =
+  | Batch
   | { action: 'convert'; kind: string }
   | { action: 'move'; position: number }
   | { action: 'split'; offset: number }
   | { action: 'add' | 'delete' | 'duplicate' };
-
-function label(ko: string, en: string) {
-  return document.documentElement.lang === 'en' ? en : ko;
-}
-function button(text: string, name: string) {
-  const el = document.createElement('button');
-  el.type = 'button';
-  el.textContent = text;
-  el.setAttribute('aria-label', name);
-  el.title = name;
-  return el;
-}
 
 export function controls(
   editor: HTMLElement,
@@ -23,9 +13,11 @@ export function controls(
   issue: (p: Paragraph, op: Operation) => void,
   locked: () => boolean,
 ) {
+  const selection = blockSelection(editor, ordered, issue, locked);
   let menu: HTMLDivElement | undefined;
   let dragging: Paragraph | undefined;
   function close() {
+    selection.reset();
     menu?.remove();
     menu = undefined;
     editor.querySelector('[aria-expanded=true]')?.setAttribute('aria-expanded', 'false');
@@ -49,7 +41,7 @@ export function controls(
     const heading = document.createElement('strong');
     heading.textContent = label('블록 종류', 'Block type');
     box.append(heading);
-    function option(icon: string, name: string, op: Operation, disabled = false) {
+    function option(icon: string, name: string, op: Operation | 'select', disabled = false) {
       const el = button('', name);
       const marker = document.createElement('span');
       marker.textContent = icon;
@@ -57,9 +49,11 @@ export function controls(
       el.append(marker, name);
       el.setAttribute('role', 'menuitem');
       el.disabled = disabled;
-      if (op.action === 'convert' && p.row.dataset.kind === op.kind) el.dataset.selected = 'true';
+      if (op !== 'select' && op.action === 'convert' && p.row.dataset.kind === op.kind)
+        el.dataset.selected = 'true';
       el.onclick = () => {
         close();
+        if (op === 'select') return selection.toggle(p);
         p.view.focus();
         issue(p, op);
       };
@@ -88,6 +82,7 @@ export function controls(
       index === list.length - 1,
     );
     option('−', label('삭제', 'Delete'), { action: 'delete' }, list.length === 1);
+    option('☑', label('여러 블록 선택', 'Select blocks'), 'select');
     box.onkeydown = (e) => {
       const buttons = [...box.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
       const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
@@ -124,7 +119,7 @@ export function controls(
     handle.className = 'block-handle';
     handle.setAttribute('aria-haspopup', 'menu');
     handle.setAttribute('aria-expanded', 'false');
-    handle.onclick = () => open(p, handle);
+    selection.bind(p, handle, () => open(p, handle));
     handle.draggable = true;
     handle.ondragstart = (e) => {
       if (locked() || p.composing) {

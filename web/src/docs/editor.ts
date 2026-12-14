@@ -860,7 +860,7 @@ export function mountEditor(
         error instanceof ApiError &&
         (error.status === 409 || error.status === 422) &&
         task &&
-        ['createPage', 'renamePage', 'movePage'].includes(task.operation.action) &&
+        ['createPage', 'duplicatePage', 'renamePage', 'movePage'].includes(task.operation.action) &&
         task.payload &&
         !task.receipt &&
         !pending

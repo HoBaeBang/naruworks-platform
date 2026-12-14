@@ -61,6 +61,7 @@ impl PgDocsRepository {
         if matches!(
             change.operation,
             BlockOperation::CreatePage { .. }
+                | BlockOperation::DuplicatePage { .. }
                 | BlockOperation::RenamePage { .. }
                 | BlockOperation::MovePage { .. }
         ) {

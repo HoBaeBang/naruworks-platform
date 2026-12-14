@@ -14,7 +14,7 @@ export type Replace = {
   sources: boolean;
 };
 export type PageOperation =
-  | { action: 'createPage'; id: string; title: string }
+  | { action: 'createPage' | 'duplicatePage'; id: string; title: string }
   | { action: 'renamePage'; title: string }
   | { action: 'movePage'; parentId: string | null; position: number };
 export type Operation =

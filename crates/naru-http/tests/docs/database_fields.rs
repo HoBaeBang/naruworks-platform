@@ -50,6 +50,10 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         result
     };
     let original = read(&owner, db).await;
+    run_migrations(pool).await.unwrap();
+    let migrated = read(&owner, db).await;
+    assert!(page(&original, db)["properties"] == page(&migrated, db)["properties"]);
+    assert!(page(&original, row)["values"] == page(&migrated, row)["values"]);
     let src = page(&original, db);
     let source = &src["sourceId"];
     let row_id = &page(&original, row)["rowId"];
@@ -74,7 +78,15 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     let op = |change: Value| json!({"action":"database","sourceId":source,"change":change});
     let lock = |locked: bool| op(json!({"action":"setStructureLock","locked":locked}));
     let create = |kind: &str| op(json!({"action":"createProperty","kind":kind,"name":kind}));
-    let kinds = ["date", "dateRange", "url", "email", "phone"];
+    let kinds = [
+        "date",
+        "dateRange",
+        "url",
+        "email",
+        "phone",
+        "location",
+        "place",
+    ];
     check(&owner, db, create("date"), 409).await;
     check(&owner, db, lock(false), 200).await;
     for kind in kinds {
@@ -100,6 +112,8 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         json!("http://example.invalid/일정"),
         json!(email("Test+event")),
         json!(["000", "0000", "0000"].join("-")),
+        json!("0,0"),
+        json!("한글, 공연장"),
     ];
     let updated = [
         json!("0001-01-01"),
@@ -107,6 +121,8 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         json!("HTTPS://example.invalid/path?day=1#week"),
         json!(email("Tour.Team")),
         json!(phone),
+        json!("-90.00,180"),
+        json!("한글, 공연장\n90,-180.000"),
     ];
     check(&owner, db, lock(true), 200).await;
     check(
@@ -151,6 +167,22 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         (4, json!(123)),
         (4, json!(null)),
         (4, json!(["unknown"])),
+        (5, json!("90.00000000000000000001,0")),
+        (5, json!("0,-180.00000000000000000001")),
+        (5, json!("0,")),
+        (5, json!("1e1,2")),
+        (5, json!("1,2,3")),
+        (5, json!("NaN,0")),
+        (5, json!("1.,0")),
+        (5, json!("0,-181")),
+        (6, json!("\n0,0")),
+        (6, json!("   ")),
+        (6, json!("가".repeat(201))),
+        (6, json!("공연장\n0")),
+        (6, json!("공연장\n")),
+        (6, json!("공연장\n-91,0")),
+        (6, json!("공연장\n0,0\n0,0")),
+        (6, json!("공연\t장")),
     ] {
         check(&guest, row, set(i, bad), 422).await;
     }
@@ -179,11 +211,10 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     assert_eq!(send(&guest, &reused).await, 409);
     let history: Vec<String> = sqlx::query_scalar("SELECT block_operation FROM docs_changes WHERE document_id=$1 AND block_operation IS NOT NULL")
         .bind(doc).fetch_all(pool).await.unwrap();
-    assert!(
-        !history
-            .iter()
-            .any(|s| s.contains("example.invalid") || s.contains(&phone))
-    );
+    assert!(!history.iter().any(|s| s.contains("example.invalid")
+        || s.contains(&phone)
+        || s.contains("공연장")
+        || s.contains("-90.00")));
     check(&owner, db, delete(1), 409).await;
     check(&owner, db, lock(false), 200).await;
     check(&guest, db, rename(0), 403).await;
@@ -198,6 +229,30 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     let restrict = |mode: &str| {
         op(json!({"action":"setRowAccess","rowId":row_id,"memberId":guest.member,"mode":mode}))
     };
+    for i in [5, 6] {
+        let change = request(row, set(i, updated[i].clone())).await;
+        let first = guest.request(&app, &ops, Some(&change)).await;
+        assert_eq!(first.0, 200);
+        let repeat = guest.request(&app, &ops, Some(&change)).await;
+        assert_eq!(repeat.1["seq"], first.1["seq"]);
+        let access = |mode: &str| {
+            op(
+                json!({"action":"setColumnAccess","propertyId":id(i),"memberId":guest.member,"mode":mode}),
+            )
+        };
+        check(&owner, db, access("readOnly"), 200).await;
+        assert_eq!(send(&guest, &change).await, 403);
+        check(&guest, row, clear(i), 403).await;
+        check(&owner, db, access("hidden"), 200).await;
+        for target in [db, row] {
+            let response = read(&guest, target).await.to_string();
+            assert!(
+                !response.contains(id(i))
+                    && !response.contains(if i == 5 { "-90.00" } else { "공연장" })
+            );
+        }
+        check(&owner, db, access("inherit"), 200).await;
+    }
     check(&owner, db, column("readOnly"), 200).await;
     assert_eq!(send(&guest, &replay).await, 403);
     check(&guest, db, clear(3), 403).await;
@@ -210,7 +265,8 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     check(&owner, db, restrict("readOnly"), 200).await;
     check(&guest, db, clear(4), 403).await;
     check(&owner, db, restrict("hidden"), 200).await;
-    assert!(!read(&guest, db).await.to_string().contains(&phone));
+    let hidden = read(&guest, db).await.to_string();
+    assert!(!hidden.contains(&phone) && !hidden.contains("공연장") && !hidden.contains("-90.00"));
     assert_eq!(
         guest
             .request(&app, &format!("{path}?pageId={row}"), None)

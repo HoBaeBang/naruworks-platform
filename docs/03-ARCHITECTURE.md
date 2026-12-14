@@ -455,6 +455,12 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 4. 기존 `POST /api/v1/docs/documents/{id}/blocks`의 `database` 명령으로 속성을 추가·개명·삭제한다. `setValue`의 `value`에는 선택한 `choice`만 받는다. 소유자도 임의 회원 ID를 넣을 수 없다. 승인 전 회원과 공유 상태를 다시 확인한다. 다른 셀의 참조, 이름 변경이나 공유 해제 후 재생성으로 무효화된 참조는 422로 거부한다. `clearValue`는 연결만 지운다. 실제 변경만 행 수정 기록에 반영한다. 지정과 해제는 공유나 알림을 만들지 않는다.
 5. 전체·증분 조회와 소유자 ZIP은 현재 권한을 다시 확인해 행 값에 표시용 문자열만 담는다. 접근 불가 상태의 연결은 ‘지정 불가’로 남기고 교체·해제를 허용한다. 같은 회원이 접근 권한을 되찾으면 기존 연결에 표시 이름이 다시 보인다. [복제](../crates/naru-adapters/src/persistence/docs_duplicate.sql)는 데이터 포함 사본에만 연결을 옮기고 새 원본에서 구분 코드를 다시 만든다.
 
+**4.4 위치·장소**
+
+1. [마이그레이션](../crates/naru-adapters/migrations/20261215000010_docs_locations.sql)은 기존 열과 값을 유지하며 `docs_properties`와 `docs_property_values`의 제약을 확장한다. 두 유형 모두 JSON 문자열을 쓴다. `location`은 `위도,경도`, `place`는 한 줄 장소명 또는 장소명에 LF 한 개와 좌표 쌍을 붙인 값이다. 장소명 안의 쉼표는 그대로 보존한다. 공백만 있는 이름, 제어 문자와 200자를 넘는 이름은 거부한다.
+2. [편집창](../web/src/docs/PropertyDialog.tsx)과 [서버](../crates/naru-adapters/src/persistence/docs_fields.rs)는 선택적 마이너스 부호, 정수부 1~3자리와 선택적 소수부 1~20자리만 받는다. 위도는 ±90, 경도는 ±180 이내다. 정수부가 한계에 닿으면 소수부의 모든 자리가 0이어야 한다. PostgreSQL은 형식 검사 후 `numeric`으로 비교한다. 지수나 외부 위치 조회를 사용하지 않는다.
+3. 기존 `POST /api/v1/docs/documents/{id}/blocks`의 `database` 명령에서 열 추가·개명·삭제는 구조 권한과 잠금을 확인한다. `setValue`와 `clearValue`는 문서·행·열 권한과 승인 순번을 확인한다. 잘못된 값은 422로 거부하고 응답과 변경 기록에 원문을 복제하지 않는다. 실제 변경만 행 수정 정보에 반영하고 재시도에는 기존 승인 순번을 돌려준다. 전체·증분 조회는 숨긴 행과 열을 제외한다. 데이터 포함 사본과 소유자 복원 ZIP에 값이 보존된다.
+
 **4.4 원본별 구조 잠금**
 
 1. [구조 잠금 마이그레이션](../crates/naru-adapters/migrations/20261215000002_docs_database_structure.sql)은 `docs_databases.structure_locked`를 추가한다. 기존 원본과 새 원본 모두 기본값은 `false`다. 문서 조회의 `pages`와 복원 ZIP의 `document.json`은 원본 페이지에만 `structureLocked`를 담는다. 행은 부모 원본의 상태를 사용한다. 이 필드가 없는 이전 자료는 잠금 해제로 해석한다.

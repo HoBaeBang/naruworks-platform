@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Modal } from '../Common';
-import { fieldError, displayField } from './propertyFields';
+import { fieldError, displayField, readLocation, writeLocation } from './propertyFields';
 import { AssigneePicker } from './AssigneePicker';
 import { mergeDefinition } from './optionMerge';
 import { OptionEditor, OptionPicker } from './PropertyOptions';
@@ -52,9 +52,12 @@ export function PropertyDialog({
   const definition = { name: prop ? prop.name : '', options: current };
   const [original, remember] = useState(definition);
   const [options, update] = useState<OptionDraft[]>(current);
-  const [draft, edit] = useState<PropertyValue>(
+  const locating = cell && (kind === 'location' || kind === 'place');
+  const [point, setPoint] = useState(() => readLocation(kind, locating ? String(value ?? '') : ''));
+  const [input, edit] = useState<PropertyValue>(
     assigning ? '' : cell ? (value ?? (selectable ? [] : kind === 'checkbox' ? false : '')) : prop ? prop.name : '',
   );
+  const draft = locating ? writeLocation(point, kind === 'place') : input;
   const [changed, markChanged] = useState(false);
   const [saving, pending] = useState(false);
   const [deleting, confirmDelete] = useState(false);
@@ -67,6 +70,7 @@ export function PropertyDialog({
   const inputError = cell && typeof draft === 'string' && draft ? fieldError(kind, draft, label) : '';
   const [start = '', end = ''] = typeof draft === 'string' && kind === 'dateRange' ? draft.split('/') : [];
   const contact = cell && (kind === 'url' || kind === 'email' || kind === 'phone');
+  const separateLatest = contact || locating;
   const inputMode = !cell ? 'text' : kind === 'number' ? 'decimal' : kind === 'phone' ? 'tel'
     : kind === 'email' || kind === 'url' ? kind : 'text';
   const names = options.map((o) => o.name.trim().toLowerCase());
@@ -223,6 +227,8 @@ export function PropertyDialog({
                   <option value="url">URL</option>
                   <option value="email">{label('이메일', 'Email')}</option>
                   <option value="phone">{label('전화번호', 'Phone')}</option>
+                  <option value="location">{label('위치', 'Location')}</option>
+                  <option value="place">{label('장소', 'Place')}</option>
                   <option value="assignee">{label('담당자', 'Assignee')}</option>
                   <optgroup label={label('읽기 전용', 'Read only')}>
                     {Object.entries(rowRecords).map(([id, [ko, en]]) =>
@@ -264,6 +270,33 @@ export function PropertyDialog({
                     disabled={saving || Boolean(locked)}
                     update={edit}
                   />
+                ) : locating && prop ? (
+                  <>
+                    <strong>{prop.name}</strong>
+                    {kind === 'place' && <small>{label('장소명만 저장해도 됩니다.', 'Coordinates are optional.')}</small>}
+                    {(['name', 'latitude', 'longitude'] as const).map((field) => {
+                      if (field === 'name' && kind !== 'place') return null;
+                      const title = field === 'name' ? label('장소명', 'Place name')
+                        : field === 'latitude' ? label('위도', 'Latitude') : label('경도', 'Longitude');
+                      return (
+                        <label key={field}>
+                          {title}
+                          <input
+                            autoFocus={field === (kind === 'place' ? 'name' : 'latitude')}
+                            autoComplete="off" spellCheck={false} disabled={saving || Boolean(locked)}
+                            required={field === 'name' || kind === 'location'}
+                            placeholder={field === 'name' ? undefined : field === 'latitude' ? '-90 ~ 90' : '-180 ~ 180'}
+                            value={point[field]}
+                            onChange={(e) => {
+                              setPoint({ ...point, [field]: e.target.value });
+                              markChanged(true);
+                              fail('');
+                            }}
+                          />
+                        </label>
+                      );
+                    })}
+                  </>
                 ) : cell && prop && kind === 'dateRange' ? (
                   <>
                     <strong>{prop.name}</strong>
@@ -348,13 +381,13 @@ export function PropertyDialog({
                 <p role="alert">
                   {label('문서가 변경되었습니다.', 'The document changed.')}
                   {assigning && label(' 담당자를 다시 선택해 주세요.', ' Select an assignee again.')}
-                  {!assigning && !contact && latest && label(' 현재 내용은 ', ' Current content is ') + latest}
+                  {!assigning && !separateLatest && latest && label(' 현재 내용은 ', ' Current content is ') + latest}
                   {merged?.conflict && label(
                     ' 같은 항목을 수정했습니다. 내 변경을 적용하면 상대가 삭제한 항목은 새 선택지로 추가됩니다.',
                     ' Both editors changed the same item. Keeping your edits restores deleted items as new options.',
                   )}
                 </p>
-                {contact && latest && (
+                {separateLatest && latest && (
                   <label>
                     {label('현재 저장된 값', 'Currently saved value')}
                     <input readOnly value={latest} />

@@ -347,6 +347,9 @@ try {
   } else if (input.databaseRecordsSuite) {
     const { databaseRecords } = await import('./database-records.mjs');
     await databaseRecords(await open(input.owner), await open(input.guest), address, step);
+  } else if (input.databaseLocationsSuite) {
+    const { databaseLocations } = await import('./database-locations.mjs');
+    await databaseLocations(await open(input.owner), await open(input.guest), address, step);
   } else if (input.databaseFieldsSuite) {
     const { databaseFields } = await import('./database-fields.mjs');
     await databaseFields(await open(input.owner), await open(input.guest), address, step);
@@ -466,7 +469,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|database-options|database-fields|database-records|database-assignees|database-rows|database-columns|database-access|database-copy|properties|structure|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
+      /(?:visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|database-options|database-fields|database-locations|database-records|database-assignees|database-rows|database-columns|database-access|database-copy|properties|structure|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

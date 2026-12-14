@@ -40,7 +40,39 @@ function phone(value: string) {
   return digits >= 3 && digits <= 15 && /^\+?(?:[0-9 .-]|\([0-9]+\))+$/.test(value);
 }
 
+export function readLocation(kind: PropertyKind, value: string) {
+  const [name, pair = ''] = kind === 'place' ? value.split('\n') : ['', value];
+  const [latitude, longitude = ''] = pair.split(',');
+  return { name, latitude, longitude };
+}
+
+export function writeLocation({ name, latitude, longitude }: ReturnType<typeof readLocation>, place: boolean) {
+  const pair = latitude || longitude ? latitude + ',' + longitude : '';
+  return place ? name + (pair ? '\n' + pair : '') : pair;
+}
+
+function within(raw: string, limit: number) {
+  const match = /^-?([0-9]{1,3})(?:\.([0-9]{1,20}))?$/.exec(raw);
+  if (!match) return false;
+  const whole = Number(match[1]);
+  return whole < limit || (whole === limit && !/[1-9]/.test(match[2] ?? ''));
+}
+
 export function fieldError(kind: PropertyKind, value: string, label: (ko: string, en: string) => string) {
+  if (kind === 'location' || kind === 'place') {
+    const [name, pair, ...extra] = kind === 'place' ? value.split('\n') : ['', value];
+    if (kind === 'place') {
+      if (!name.trim() || [...name].length > 200 || /\p{Cc}/u.test(name))
+        return label('장소명을 한 줄로 200자 이내로 입력해 주세요.', 'Enter a single-line place name of up to 200 characters.');
+      if (pair === undefined) return '';
+    }
+    const [lat, lon, ...rest] = pair.split(',');
+    if (extra.length || rest.length || !lat || !lon)
+      return label('위도와 경도를 함께 입력해 주세요.', 'Enter latitude and longitude together.');
+    if (!within(lat, 90) || !within(lon, 180))
+      return label('위도는 -90~90, 경도는 -180~180 사이로 소수점 아래 20자리까지 입력해 주세요.',
+        'Use latitude −90 to 90 and longitude −180 to 180, with up to 20 decimal places.');
+  }
   if (kind === 'date' && !calendarDate(value))
     return label('올바른 날짜를 입력해 주세요.', 'Enter a valid date.');
   if (kind === 'dateRange') {
@@ -62,5 +94,9 @@ export function fieldError(kind: PropertyKind, value: string, label: (ko: string
 }
 
 export function displayField(kind: PropertyKind, value: string) {
+  if (kind === 'location' || kind === 'place') {
+    const { name, latitude, longitude } = readLocation(kind, value);
+    return [name, latitude && latitude + ', ' + longitude].filter(Boolean).join(' · ');
+  }
   return kind === 'dateRange' ? value.replace('/', ' – ') : value;
 }

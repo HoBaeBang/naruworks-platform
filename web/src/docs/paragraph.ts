@@ -6,9 +6,13 @@ export type SourceKind = 'code' | 'math' | 'mermaid';
 export function isSource(kind?: string): kind is SourceKind {
   return kind === 'code' || kind === 'math' || kind === 'mermaid';
 }
+export function isEmptyBlock(kind?: string) {
+  return kind === 'divider' || kind === 'toc';
+}
 export type LocalEdit = { before: string; apply: () => void };
 export type InlineMark = { kind: string; start: number; end: number; value: string | null };
 export function linkAddress(raw: string) {
+  // eslint-disable-next-line no-control-regex -- URL 파싱 전에 ASCII 제어 문자를 거부한다.
   if (raw.length > 2048 || /[\x00-\x1f\x7f]/.test(raw)) return;
   try {
     const url = new URL(raw);
@@ -118,6 +122,7 @@ export class Paragraph {
   depth = 0;
   checked = false;
   language?: string;
+  media?: import('./media').Media;
   image?: import('./images').ImageDescription;
   preview?: AbortController;
   attachment?: import('./attachments').Attachment;
@@ -127,7 +132,7 @@ export class Paragraph {
       isSource(this.row.dataset.kind) ||
       this.row.dataset.kind === 'bookmark' ||
       this.row.dataset.kind === 'attachment' ||
-      this.row.dataset.kind === 'divider' ||
+      isEmptyBlock(this.row.dataset.kind) ||
       this.row.dataset.kind === 'table'
     );
   }
@@ -143,7 +148,7 @@ export class Paragraph {
     if (this.leaf) {
       this.row
         .querySelector<HTMLElement>(
-          '.doc-divider,.doc-table,.doc-source,.doc-attachment,.doc-pdf button,.doc-bookmark a,.image-tools button',
+          '.doc-toc,.doc-divider,.doc-table,.doc-source,.doc-attachment,.doc-pdf button,.media-play,.doc-bookmark a,.image-tools button',
         )
         ?.focus();
       return;

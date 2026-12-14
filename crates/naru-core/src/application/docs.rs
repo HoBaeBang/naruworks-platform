@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 #[derive(Clone, Copy)]
 pub struct DocumentAccess {
+    pub page_id: Option<Uuid>,
     pub document_id: Uuid,
     pub member_id: Uuid,
     pub session_id: Uuid,
@@ -27,7 +28,17 @@ pub struct HistoryTarget {
     pub block_id: Uuid,
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    pub id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub position: i32,
+    pub title: String,
+}
+
 pub struct DocumentSnapshot {
+    pub pages: Vec<Page>,
     pub undo: Option<HistoryTarget>,
     pub redo: Option<HistoryTarget>,
     pub full_snapshot: bool,
@@ -42,6 +53,8 @@ pub struct DocumentSnapshot {
 pub mod inline;
 #[path = "docs_markdown.rs"]
 pub mod markdown;
+#[path = "docs_templates.rs"]
+pub mod templates;
 pub type TableCells = Vec<Vec<String>>;
 
 pub fn validate_table(cells: &[Vec<String>]) -> Result<(), DomainError> {
@@ -127,7 +140,14 @@ pub struct ImageDescription {
     pub caption: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+pub struct Media {
+    pub mime: String,
+    pub description: String,
+}
+
 pub struct Paragraph {
+    pub media: Option<Media>,
     pub image: Option<ImageDescription>,
     pub attachment: Option<Attachment>,
     pub language: Option<String>,
@@ -152,9 +172,26 @@ pub struct FormatRange {
 #[derive(serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
+    CreatePage {
+        id: Uuid,
+        title: String,
+    },
+    RenamePage {
+        title: String,
+    },
+    MovePage {
+        #[serde(rename = "parentId")]
+        parent_id: Option<Uuid>,
+        position: i32,
+    },
     Replace(inline::Replacement),
+    SetMediaDescription {
+        description: String,
+    },
     SetImage(ImageDescription),
     Attach {
+        #[serde(skip)]
+        media: Option<Media>,
         #[serde(skip)]
         image: bool,
         #[serde(skip)]
@@ -374,6 +411,10 @@ pub trait DocsRepository: Send + Sync {
         access: DocumentAccess,
         query: &str,
     ) -> Result<Vec<MentionTarget>, DomainError>;
+    async fn templates(
+        &self,
+        session: &SessionRecord,
+    ) -> Result<Vec<templates::Template>, DomainError>;
     async fn storage(&self, session: &SessionRecord) -> Result<Option<StorageFolder>, DomainError>;
     async fn set_storage(
         &self,
@@ -385,6 +426,7 @@ pub trait DocsRepository: Send + Sync {
         session: &SessionRecord,
         folder: Option<Uuid>,
         title: &str,
+        template_id: Option<&str>,
     ) -> Result<Uuid, DomainError>;
     async fn rename(
         &self,

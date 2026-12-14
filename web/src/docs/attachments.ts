@@ -12,11 +12,27 @@ export type Attachment = {
 };
 export type Attach = { action: 'attach'; file: File; controller: AbortController };
 
+export class AttachmentDenied extends Error {}
+
+export async function fetchAttachment(file: Attachment, path: string, signal: AbortSignal) {
+  const response = await fetch('/api/v1' + path + '/attachments/' + encodeURIComponent(file.id), {
+    signal,
+    cache: 'no-store',
+  });
+  if ([401, 403, 404].includes(response.status)) throw new AttachmentDenied();
+  if (!response.ok || response.headers.get('content-type') !== 'application/octet-stream')
+    throw new Error();
+  const blob = await response.blob();
+  if (blob.size !== file.size) throw new Error();
+  return blob;
+}
+
 export function attachmentView(
   file: Attachment,
   path: string,
   signal: AbortSignal,
   compact = false,
+  denied?: () => void,
 ) {
   const download = label('다운로드', 'Download');
   const card = button('', file.name + ' ' + download);
@@ -47,22 +63,16 @@ export function attachmentView(
     card.disabled = true;
     action.textContent = label('받는 중', 'Saving');
     try {
-      const response = await fetch(
-        '/api/v1' + path + '/attachments/' + encodeURIComponent(file.id),
-        { signal, cache: 'no-store' },
-      );
-      if (!response.ok || response.headers.get('content-type') !== 'application/octet-stream')
-        throw new Error();
-      const blob = await response.blob();
+      const blob = await fetchAttachment(file, path, signal);
       if (signal.aborted || !card.isConnected) return;
-      if (blob.size !== file.size) throw new Error();
       const a = document.createElement('a');
       a.download = file.name;
       a.href = URL.createObjectURL(blob);
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(a.href), 30000);
       action.textContent = download;
-    } catch {
+    } catch (error) {
+      if (error instanceof AttachmentDenied) denied?.();
       action.textContent = label('파일 또는 권한 확인', 'Check file or access');
     } finally {
       card.disabled = false;
@@ -167,9 +177,10 @@ export function bindAttachments(
   );
   signal.addEventListener('abort', clear, { once: true });
   return {
-    pick(p: Paragraph) {
+    pick(p: Paragraph, accept = '') {
       const input = document.createElement('input');
       input.type = 'file';
+      input.accept = accept;
       input.onchange = () => add(p, input.files);
       input.click();
     },

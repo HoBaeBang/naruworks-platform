@@ -37,11 +37,17 @@ impl AuthRepository for PgAuthRepository {
             .await
             .map_err(|e| DomainError::Internal(format!("트랜잭션 시작 실패: {e}")))?;
 
-        let existing = sqlx::query(
+        // 같은 계정이 동시에 재가입해도 새 회원은 한 번만 생성한다.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(&identity.subject)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("가입 처리 잠금 실패".into()))?;
+        let mut existing = sqlx::query(
             r#"
             SELECT id, google_subject, google_name, google_email, photo_url, suspended, withdrawn_at
             FROM members
-            WHERE google_subject = $1
+            WHERE google_subject = $1 AND purged_at IS NULL
             FOR UPDATE
             "#,
         )
@@ -49,6 +55,15 @@ impl AuthRepository for PgAuthRepository {
         .fetch_optional(&mut *tx)
         .await
         .map_err(|e| DomainError::Internal(format!("회원 조회 실패: {e}")))?;
+
+        if let Some(row) = &existing
+            && let Some(started) = row.get::<Option<DateTime<Utc>>, _>("withdrawn_at")
+            && is_retention_expired(started, now)
+        {
+            // 삭제 원장의 UUID는 재가입 회원에게 재사용하지 않는다.
+            super::expiry::purge_member(&mut tx, row.get("id"), now).await?;
+            existing = None;
+        }
 
         let (member, data_restored) = match existing {
             None => {
@@ -99,136 +114,32 @@ impl AuthRepository for PgAuthRepository {
                 let suspended: bool = row.get("suspended");
                 let withdrawn_at: Option<DateTime<Utc>> = row.get("withdrawn_at");
 
-                if let Some(w_at) = withdrawn_at {
-                    if !is_retention_expired(w_at, now) {
-                        // 30일 보관 중 재가입: 데이터 복구 확정 (정지 상태는 유지, DEC-114)
-                        sqlx::query(
-                            r#"
-                            UPDATE members
-                            SET google_name = $2, google_email = $3, photo_url = $4,
-                                withdrawn_at = NULL, updated_at = $5
-                            WHERE id = $1
-                            "#,
-                        )
-                        .bind(member_id)
-                        .bind(&identity.name)
-                        .bind(&identity.email)
-                        .bind(&identity.photo_url)
-                        .bind(now)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(|e| DomainError::Internal(format!("탈퇴 회원 복구 실패: {e}")))?;
+                let restored = withdrawn_at.is_some();
+                sqlx::query(
+                    "UPDATE members SET google_name=$2, google_email=$3, photo_url=$4,
+                        withdrawn_at=NULL, updated_at=$5 WHERE id=$1",
+                )
+                .bind(member_id)
+                .bind(&identity.name)
+                .bind(&identity.email)
+                .bind(&identity.photo_url)
+                .bind(now)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| DomainError::Internal("회원 정보 갱신 실패".into()))?;
 
-                        (
-                            Member {
-                                id: member_id,
-                                google_subject: identity.subject.clone(),
-                                google_name: identity.name.clone(),
-                                google_email: identity.email.clone(),
-                                photo_url: identity.photo_url.clone(),
-                                suspended,
-                                withdrawn_at: None,
-                            },
-                            true,
-                        )
-                    } else {
-                        // 30일 경과 후 재가입: 이전 데이터 정리 후 신규 가입과 동일 처리 (DEC-132)
-                        sqlx::query("DELETE FROM drive_items WHERE owner_id = $1")
-                            .bind(member_id)
-                            .execute(&mut *tx)
-                            .await
-                            .map_err(|e| {
-                                DomainError::Internal(format!("만료 데이터 정리 실패: {e}"))
-                            })?;
-
-                        sqlx::query(
-                            r#"
-                            INSERT INTO deletion_events (target_id, kind, occurred_at)
-                            VALUES ($1, 'member_purged', $2)
-                            "#,
-                        )
-                        .bind(member_id)
-                        .bind(now)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(|e| DomainError::Internal(format!("삭제 원장 기록 실패: {e}")))?;
-
-                        sqlx::query(
-                            r#"
-                            UPDATE members
-                            SET google_name = $2, google_email = $3, photo_url = $4,
-                                suspended = FALSE, withdrawn_at = NULL, updated_at = $5
-                            WHERE id = $1
-                            "#,
-                        )
-                        .bind(member_id)
-                        .bind(&identity.name)
-                        .bind(&identity.email)
-                        .bind(&identity.photo_url)
-                        .bind(now)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(|e| {
-                            DomainError::Internal(format!("만료 회원 초기화 실패: {e}"))
-                        })?;
-
-                        sqlx::query(
-                            r#"
-                            INSERT INTO member_settings (member_id, display_name, language, theme, updated_at)
-                            VALUES ($1, NULL, NULL, 'system', $2)
-                            ON CONFLICT (member_id) DO UPDATE
-                            SET display_name = NULL, language = NULL, theme = 'system', updated_at = $2
-                            "#,
-                        )
-                        .bind(member_id)
-                        .bind(now)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(|e| DomainError::Internal(format!("만료 설정 초기화 실패: {e}")))?;
-
-                        (
-                            Member {
-                                id: member_id,
-                                google_subject: identity.subject.clone(),
-                                google_name: identity.name.clone(),
-                                google_email: identity.email.clone(),
-                                photo_url: identity.photo_url.clone(),
-                                suspended: false,
-                                withdrawn_at: None,
-                            },
-                            false,
-                        )
-                    }
-                } else {
-                    sqlx::query(
-                        r#"
-                        UPDATE members
-                        SET google_name = $2, google_email = $3, photo_url = $4, updated_at = $5
-                        WHERE id = $1
-                        "#,
-                    )
-                    .bind(member_id)
-                    .bind(&identity.name)
-                    .bind(&identity.email)
-                    .bind(&identity.photo_url)
-                    .bind(now)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(|e| DomainError::Internal(format!("회원 정보 갱신 실패: {e}")))?;
-
-                    (
-                        Member {
-                            id: member_id,
-                            google_subject: identity.subject.clone(),
-                            google_name: identity.name.clone(),
-                            google_email: identity.email.clone(),
-                            photo_url: identity.photo_url.clone(),
-                            suspended,
-                            withdrawn_at: None,
-                        },
-                        false,
-                    )
-                }
+                (
+                    Member {
+                        id: member_id,
+                        google_subject: identity.subject.clone(),
+                        google_name: identity.name.clone(),
+                        google_email: identity.email.clone(),
+                        photo_url: identity.photo_url.clone(),
+                        suspended,
+                        withdrawn_at: None,
+                    },
+                    restored,
+                )
             }
         };
 

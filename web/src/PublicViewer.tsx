@@ -1,13 +1,22 @@
-import { useLayoutEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useLayoutEffect, useState, type MouseEvent } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight, Download, Link2Off, LayoutGrid, Eye } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Link2Off,
+  LayoutGrid,
+  ListTree,
+  Eye,
+} from 'lucide-react';
 import { Brand, Feedback, Footer, LanguageSwitch } from './Common';
 import { deviceLanguage } from './i18n';
 import { ApiError } from './api';
 import { PreviewBody, Icon, type View } from './drive/Details';
 import { size } from './drive/model';
+import { isPublicKey, sameTab } from './publicLogin';
 import './public.css';
 
 type Meta = { name: string; sizeBytes: number; mimeType: string; downloadAllowed: boolean };
@@ -22,10 +31,15 @@ async function read<T>(path: string, signal: AbortSignal): Promise<T> {
   return res.json();
 }
 
-export function PublicViewer({ linkKey }: { linkKey: string }) {
+export function PublicViewer({ linkKey, onLogin }: { linkKey: string; onLogin: () => void }) {
+  const { state } = useLocation();
+  const login = (event: MouseEvent) => {
+    if (sameTab(event) && isPublicKey(linkKey)) onLogin();
+  };
   const { t, i18n } = useTranslation();
   const [page, setPage] = useState(1);
   const [language, setLanguage] = useState(() => {
+    if (state?.language === 'ko' || state?.language === 'en') return state.language;
     const saved = sessionStorage.getItem('naru.language');
     return saved === 'ko' || saved === 'en' ? saved : deviceLanguage;
   });
@@ -41,7 +55,7 @@ export function PublicViewer({ linkKey }: { linkKey: string }) {
   }, [language, i18n]);
   // 주소의 조각 식별자는 최초 HTML 요청에 포함되지 않는다. 조회 캐시에도 원문을 넣지 않는다.
   const [id] = useState(() => crypto.randomUUID());
-  const valid = /^[A-Za-z0-9_-]{43}$/.test(linkKey);
+  const valid = isPublicKey(linkKey);
   const path = '/api/v1/public/links/' + encodeURIComponent(linkKey);
   const query = useQuery({
     queryKey: ['public', id, page],
@@ -67,18 +81,24 @@ export function PublicViewer({ linkKey }: { linkKey: string }) {
   return (
     <div className="shell plain public-shell">
       <header>
-        <Brand to="/login" />
-        <Link to="/login" className="public-apps" aria-label={t('switcher')}>
-          <LayoutGrid size={18} />
-          <span>{t('switcher')}</span>
-        </Link>
+        <Brand to="/login" onClick={login} />
+        <nav className="public-nav">
+          <Link to="/login" onClick={login} className="public-apps" aria-label={t('switcher')}>
+            <LayoutGrid size={18} />
+            <span>{t('switcher')}</span>
+          </Link>
+          <Link to="/login" onClick={login} className="public-apps" aria-label={t('category')}>
+            <ListTree size={18} />
+            <span>{t('category')}</span>
+          </Link>
+        </nav>
         <LanguageSwitch
           select={(lang) => {
             sessionStorage.setItem('naru.language', lang);
             setLanguage(lang);
           }}
         />
-        <Link className="drive-btn primary" to="/login">
+        <Link className="drive-btn primary" to="/login" onClick={login}>
           {t('public.signIn')}
         </Link>
       </header>

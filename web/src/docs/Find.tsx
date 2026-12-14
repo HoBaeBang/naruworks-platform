@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useMemo, useLayoutEffect } from 'react';
+import { useCallback, useEffect, useRef, useState, useMemo, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, ChevronDown, ChevronUp, X } from 'lucide-react';
 import { label } from './selection';
@@ -33,7 +33,7 @@ export function Find({
     ? label('찾기 및 바꾸기', 'Find and replace')
     : label('문서에서 찾기', 'Find in document');
 
-  function show() {
+  const show = useCallback(() => {
     const selection = window.getSelection();
     if (
       selection?.anchorNode &&
@@ -49,7 +49,7 @@ export function Find({
     setOpen(true);
     input.current?.focus();
     input.current?.select();
-  }
+  }, [slot]);
   function close() {
     setOpen(false);
     setSources(false);
@@ -79,7 +79,7 @@ export function Find({
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [open, slot]);
+  }, [open, show]);
   useLayoutEffect(() => {
     if (open) {
       input.current?.focus({ preventScroll: true });

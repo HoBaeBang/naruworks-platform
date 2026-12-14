@@ -6,6 +6,7 @@ import { ApiError, googleStart, type Language, type Theme } from './api';
 import { deviceLanguage } from './i18n';
 import { Brand, DocumentContent, Feedback, Footer, LanguageSwitch } from './Common';
 import { PublicViewer } from './PublicViewer';
+import { clearPublicLogin, readPublicLogin, startPublicLogin } from './publicLogin';
 import { Home } from './Home';
 import { useSession } from './useSession';
 
@@ -25,7 +26,7 @@ function useTheme(theme: Theme) {
   return dark;
 }
 
-function Login({ expired }: { expired: boolean }) {
+function Login({ expired, shareKey }: { expired: boolean; shareKey?: string }) {
   const { t } = useTranslation();
   const { pathname, search } = useLocation();
   const [withdrawn] = useState(() => sessionStorage.getItem('naru.withdrawn') === 'yes');
@@ -44,7 +45,11 @@ function Login({ expired }: { expired: boolean }) {
         <h1>{t('loginTitle')}</h1>
         {withdrawn && <p role="status">{t('prefs.complete')}</p>}
         {expired && <p role="alert">{t('expired')}</p>}
-        <a className="google" href={googleStart(path)}>
+        <a
+          className="google"
+          href={googleStart(path)}
+          onClick={shareKey ? (event) => startPublicLogin(event, shareKey) : undefined}
+        >
           <img width="18" height="18" src="/brand/google.svg" alt="" />
           {t('login')}
         </a>
@@ -54,14 +59,30 @@ function Login({ expired }: { expired: boolean }) {
 }
 
 export function App() {
-  const { pathname, hash } = useLocation();
-  if (pathname === '/share') return <PublicViewer key={hash} linkKey={hash.slice(1)} />;
-  return <AccountApp />;
+  const { pathname, hash, search } = useLocation();
+  const [shareKey, setShareKey] = useState<string>();
+  useLayoutEffect(clearPublicLogin, []);
+  useLayoutEffect(() => {
+    if (pathname !== '/login') setShareKey(undefined);
+  }, [pathname]);
+  if (pathname === '/share') {
+    const key = hash.slice(1);
+    return <PublicViewer key={hash} linkKey={key} onLogin={() => setShareKey(key)} />;
+  }
+  const returning = pathname === '/' && new URLSearchParams(search).has('shareLogin');
+  return (
+    <AccountApp
+      key={returning ? 'return' : 'account'}
+      returning={returning}
+      shareKey={pathname === '/login' && !search && !hash ? shareKey : undefined}
+    />
+  );
 }
 
-function AccountApp() {
+function AccountApp({ returning, shareKey }: { returning: boolean; shareKey?: string }) {
   const { i18n, t } = useTranslation();
   const { pathname, search } = useLocation();
+  const [resume, setResume] = useState(() => (returning ? readPublicLogin(search) : null));
   const { query, session, notice, dismiss, change, isPending, expire } = useSession();
   const doc =
     pathname === '/legal/terms' ? 'terms' : pathname === '/legal/privacy' ? 'privacy' : null;
@@ -92,9 +113,15 @@ function AccountApp() {
     document.title = doc ? t(doc) + ' · NaruWorks' : 'NaruWorks';
   }, [doc, t]);
   const failed = query.error;
+  useLayoutEffect(() => {
+    if (failed) setResume(null);
+  }, [failed]);
   const unauthorized = failed instanceof ApiError && failed.status === 401;
+  const blockedLogin = pathname === '/login/blocked';
   const blocked =
-    notice === 'blocked' || (failed instanceof ApiError && failed.code === 'MEMBER_SUSPENDED');
+    (blockedLogin && !session) ||
+    notice === 'blocked' ||
+    (failed instanceof ApiError && failed.code === 'MEMBER_SUSPENDED');
   const controls = (
     <div className="preferences">
       <button
@@ -144,6 +171,7 @@ function AccountApp() {
               <Link
                 className="action"
                 to="/login"
+                replace={blockedLogin}
                 onClick={() => {
                   dismiss();
                   void query.refetch();
@@ -167,14 +195,19 @@ function AccountApp() {
           </main>
         </>
       );
+    if (returning) {
+      if (session && resume && resume.expires > Date.now())
+        return <Navigate replace to={'/share#' + resume.key} state={{ language }} />;
+      return <Navigate replace to="/" />;
+    }
     if (!session || unauthorized)
       return (
         <>
           {controls}
-          <Login expired={unauthorized || notice === 'expired'} />
+          <Login expired={unauthorized || notice === 'expired'} shareKey={shareKey} />
         </>
       );
-    if (pathname === '/login') return <Navigate to="/" replace />;
+    if (pathname === '/login' || blockedLogin) return <Navigate to="/" replace />;
     return (
       <Home
         key={session.sessionId}

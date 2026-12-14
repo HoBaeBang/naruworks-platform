@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { setup } from './session';
+import { isolateClipboard } from './drive-browser.mjs';
 const file = {
   id: 'guide',
   kind: 'file',
@@ -90,8 +91,8 @@ async function visitor(page: Page, key: string) {
   return state;
 }
 
-test('소유자가 주소를 복사하고 기존 링크를 끄거나 삭제한다', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+test('소유자가 주소를 복사하고 기존 링크를 끄거나 삭제한다', async ({ page }) => {
+  await page.addInitScript(isolateClipboard);
   const current = await owner(page);
   await expect(page.getByRole('checkbox')).not.toBeChecked();
   await page.getByRole('button', { name: '링크 만들기' }).click();

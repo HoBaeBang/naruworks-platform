@@ -1,0 +1,291 @@
+use super::*;
+use naru_core::application::docs::{DatabaseChange, Page, Property, PropertyValue};
+use std::collections::HashMap;
+
+fn invalid() -> DomainError {
+    DomainError::Unprocessable {
+        code: "INVALID_PROPERTY",
+        message: "속성 이름, 유형과 입력값을 확인해 주세요.".into(),
+    }
+}
+
+fn name(raw: &str) -> Result<&str, DomainError> {
+    let name = raw.trim();
+    if !(1..=80).contains(&name.chars().count())
+        || raw.contains(char::is_control)
+        || name == "제목"
+        || name.eq_ignore_ascii_case("title")
+    {
+        return Err(invalid());
+    }
+    Ok(name)
+}
+
+fn valid(kind: &str, value: &PropertyValue) -> bool {
+    match (kind, value) {
+        ("checkbox", PropertyValue::Checked(_)) => true,
+        ("text", PropertyValue::Text(text)) => {
+            (1..=2048).contains(&text.chars().count()) && !text.contains(char::is_control)
+        }
+        ("number", PropertyValue::Text(text)) if text.len() <= 128 => {
+            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            let unsigned = text.strip_prefix('-').unwrap_or(text);
+            match unsigned.split_once('.') {
+                None => digits(unsigned),
+                Some((whole, fraction)) => digits(whole) && digits(fraction),
+            }
+        }
+        _ => false,
+    }
+}
+
+pub(crate) enum Scope {
+    Package,
+    Page(Uuid),
+}
+
+// HTTP는 활성·잠금 트리에서 현재 원본 또는 행만 선택한다. 복원 ZIP은 비활성 가지도 담는다.
+pub(crate) async fn load(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    pages: &mut [Page],
+    scope: Scope,
+) -> Result<(), DomainError> {
+    let (sources, rows): (Vec<Uuid>, Vec<Uuid>) = match scope {
+        Scope::Package => (
+            pages
+                .iter()
+                .filter(|p| p.title_property_id.is_some())
+                .filter_map(|p| p.source_id)
+                .collect(),
+            pages.iter().filter_map(|p| p.row_id).collect(),
+        ),
+        Scope::Page(id) => {
+            let Some(page) = pages.iter().find(|p| p.id == id) else {
+                return Ok(());
+            };
+            let Some(source) = page.source_id else {
+                return Ok(());
+            };
+            let rows = match page.row_id {
+                Some(row) => vec![row],
+                None => pages
+                    .iter()
+                    .filter(|p| p.parent_id == Some(id) && p.source_id == Some(source))
+                    .filter_map(|p| p.row_id)
+                    .collect(),
+            };
+            (vec![source], rows)
+        }
+    };
+    if sources.is_empty() {
+        return Ok(());
+    }
+    let mut index: HashMap<_, _> = pages.iter_mut().map(|p| (p.id, p)).collect();
+    let props = sqlx::query(
+        "SELECT d.page_id,p.id,p.kind,p.name FROM docs_properties p
+         JOIN docs_databases d ON d.document_id=p.document_id AND d.id=p.source_id
+         WHERE p.document_id=$1 AND p.source_id=ANY($2) AND p.kind<>'title' ORDER BY p.position",
+    )
+    .bind(doc)
+    .bind(&sources)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    for prop in props {
+        index
+            .get_mut(&prop.get::<Uuid, _>("page_id"))
+            .ok_or_else(invalid)?
+            .properties
+            .push(Property {
+                id: prop.get("id"),
+                kind: prop.get("kind"),
+                name: prop.get("name"),
+            });
+    }
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let values = sqlx::query(
+        "SELECT r.page_id,v.property_id,v.value FROM docs_property_values v
+         JOIN docs_rows r ON r.document_id=v.document_id AND r.id=v.row_id
+         WHERE v.document_id=$1 AND v.source_id=ANY($2) AND v.row_id=ANY($3)",
+    )
+    .bind(doc)
+    .bind(sources)
+    .bind(rows)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    for value in values {
+        index
+            .get_mut(&value.get::<Uuid, _>("page_id"))
+            .ok_or_else(invalid)?
+            .values
+            .insert(
+                value.get("property_id"),
+                value
+                    .try_get::<Json<PropertyValue>, _>("value")
+                    .map_err(db_error)?
+                    .0,
+            );
+    }
+    Ok(())
+}
+
+// 문서 잠금·권한·순번과 현재 페이지의 상위 상태는 호출자가 검사했다.
+pub(super) async fn apply(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    page: Uuid,
+    source: Uuid,
+    change: &DatabaseChange,
+) -> Result<(), DomainError> {
+    use DatabaseChange::*;
+    if let SetValue {
+        property_id,
+        row_id,
+        ..
+    }
+    | ClearValue {
+        property_id,
+        row_id,
+    } = change
+    {
+        // 원본 표와 해당 행의 상세 페이지에서만 값을 쓸 수 있다.
+        let (kind, state): (String, String) = sqlx::query_as(
+            "SELECT t.kind,p.state FROM docs_rows r
+             JOIN docs_properties t ON t.document_id=r.document_id AND t.source_id=r.source_id
+             JOIN docs_pages p ON p.document_id=r.document_id AND p.id=r.page_id
+             WHERE r.document_id=$1 AND r.source_id=$2 AND r.id=$3 AND t.id=$4 AND t.kind<>'title'
+               AND $5 IN (r.source_page_id,r.page_id)",
+        )
+        .bind(doc)
+        .bind(source)
+        .bind(row_id)
+        .bind(property_id)
+        .bind(page)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(invalid)?;
+        if state != "active" {
+            return Err(DomainError::Conflict {
+                code: "PAGE_NOT_EDITABLE",
+                message: "행의 페이지 상태를 확인해 주세요.".into(),
+            });
+        }
+        if let SetValue { value, .. } = change {
+            if !valid(&kind, value) {
+                return Err(invalid());
+            }
+            sqlx::query(
+                "INSERT INTO docs_property_values(document_id,source_id,row_id,property_id,kind,value)
+                 VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT(document_id,row_id,property_id)
+                 DO UPDATE SET value=excluded.value",
+            )
+            .bind(doc)
+            .bind(source)
+            .bind(row_id)
+            .bind(property_id)
+            .bind(kind)
+            .bind(Json(value))
+            .execute(&mut **tx)
+            .await
+            .map_err(db_error)?;
+        } else {
+            sqlx::query(
+                "DELETE FROM docs_property_values
+                 WHERE document_id=$1 AND source_id=$2 AND row_id=$3 AND property_id=$4",
+            )
+            .bind(doc)
+            .bind(source)
+            .bind(row_id)
+            .bind(property_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(db_error)?;
+        }
+        return Ok(());
+    }
+    sqlx::query("SELECT 1 FROM docs_databases WHERE document_id=$1 AND id=$2 AND page_id=$3")
+        .bind(doc)
+        .bind(source)
+        .bind(page)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(invalid)?;
+    let result = match change {
+        CreateProperty { kind, name: raw }
+            if matches!(kind.as_str(), "text" | "number" | "checkbox") =>
+        {
+            sqlx::query(
+                "INSERT INTO docs_properties(document_id,source_id,kind,name)
+                 VALUES ($1,$2,$3,$4)",
+            )
+            .bind(doc)
+            .bind(source)
+            .bind(kind)
+            .bind(name(raw)?)
+            .execute(&mut **tx)
+            .await
+        }
+        RenameProperty {
+            property_id,
+            name: raw,
+        } => {
+            sqlx::query(
+                "UPDATE docs_properties SET name=$4
+                 WHERE document_id=$1 AND source_id=$2 AND id=$3 AND kind<>'title'",
+            )
+            .bind(doc)
+            .bind(source)
+            .bind(property_id)
+            .bind(name(raw)?)
+            .execute(&mut **tx)
+            .await
+        }
+        DeleteProperty {
+            property_id,
+            confirm: true,
+        } => {
+            // 보관·휴지통·잠금 행의 값은 연쇄 삭제로도 바꿀 수 없다.
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM docs_property_values v
+                 JOIN docs_rows r ON r.document_id=v.document_id AND r.id=v.row_id
+                 JOIN docs_pages p ON p.document_id=r.document_id AND p.id=r.page_id
+                 WHERE v.document_id=$1 AND v.source_id=$2 AND v.property_id=$3
+                   AND p.state<>'active')",
+            )
+            .bind(doc)
+            .bind(source)
+            .bind(property_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(db_error)?;
+            if blocked {
+                return Err(DomainError::Conflict {
+                    code: "PROPERTY_PROTECTED",
+                    message: "잠금·보관·휴지통 상태의 행을 먼저 복원하거나 잠금 해제해 주세요."
+                        .into(),
+                });
+            }
+            sqlx::query(
+                "DELETE FROM docs_properties
+                 WHERE document_id=$1 AND source_id=$2 AND id=$3 AND kind<>'title'",
+            )
+            .bind(doc)
+            .bind(source)
+            .bind(property_id)
+            .execute(&mut **tx)
+            .await
+        }
+        _ => return Err(invalid()),
+    }
+    .map_err(entry_error)?;
+    if result.rows_affected() != 1 {
+        return Err(invalid());
+    }
+    Ok(())
+}

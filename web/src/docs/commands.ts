@@ -14,7 +14,15 @@ export type Replace = {
   sources: boolean;
 };
 export type PageState = 'active' | 'locked' | 'archived' | 'trashed';
+export type PropertyKind = 'text' | 'number' | 'checkbox';
+export type DatabaseChange =
+  | { action: 'createProperty'; kind: PropertyKind; name: string }
+  | { action: 'renameProperty'; propertyId: string; name: string }
+  | { action: 'deleteProperty'; propertyId: string; confirm: true }
+  | { action: 'setValue'; propertyId: string; rowId: string; value: string | boolean }
+  | { action: 'clearValue'; propertyId: string; rowId: string };
 export type PageOperation =
+  | { action: 'database'; sourceId: string; change: DatabaseChange }
   | { action: 'setPageState'; id: string; state: PageState }
   | { action: 'createRow'; id: string; sourceId: string; title: string }
   | { action: 'createPage' | 'createDatabase' | 'duplicatePage'; id: string; title: string }

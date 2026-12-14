@@ -147,7 +147,27 @@ pub struct Snapshot {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct PropertyInfo {
+    id: Uuid,
+    kind: String,
+    name: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(untagged)]
+pub enum PropertyInput {
+    Text(String),
+    Checked(bool),
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct PageInfo {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    properties: Vec<PropertyInfo>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[schema(value_type = std::collections::HashMap<String, PropertyInput>)]
+    values: std::collections::BTreeMap<Uuid, naru_core::application::docs::PropertyValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -280,6 +300,16 @@ pub async fn get_document(
         .await
         .map_err(|e| ApiError::from_domain(e, request_id))?;
     let page_info = |p: naru_core::application::docs::Page| PageInfo {
+        properties: p
+            .properties
+            .into_iter()
+            .map(|prop| PropertyInfo {
+                id: prop.id,
+                kind: prop.kind,
+                name: prop.name,
+            })
+            .collect(),
+        values: p.values,
         source_id: p.source_id,
         title_property_id: p.title_property_id,
         row_id: p.row_id,
@@ -582,7 +612,85 @@ pub struct FormatRange {
 
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub enum DatabaseCommand {
+    CreateProperty {
+        kind: String,
+        name: String,
+    },
+    RenameProperty {
+        #[serde(rename = "propertyId")]
+        property_id: Uuid,
+        name: String,
+    },
+    DeleteProperty {
+        #[serde(rename = "propertyId")]
+        property_id: Uuid,
+        confirm: bool,
+    },
+    SetValue {
+        #[serde(rename = "propertyId")]
+        property_id: Uuid,
+        #[serde(rename = "rowId")]
+        row_id: Uuid,
+        value: PropertyInput,
+    },
+    ClearValue {
+        #[serde(rename = "propertyId")]
+        property_id: Uuid,
+        #[serde(rename = "rowId")]
+        row_id: Uuid,
+    },
+}
+
+impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
+    fn from(command: DatabaseCommand) -> Self {
+        match command {
+            DatabaseCommand::CreateProperty { kind, name } => Self::CreateProperty { kind, name },
+            DatabaseCommand::RenameProperty { property_id, name } => {
+                Self::RenameProperty { property_id, name }
+            }
+            DatabaseCommand::DeleteProperty {
+                property_id,
+                confirm,
+            } => Self::DeleteProperty {
+                property_id,
+                confirm,
+            },
+            DatabaseCommand::SetValue {
+                property_id,
+                row_id,
+                value,
+            } => Self::SetValue {
+                property_id,
+                row_id,
+                value: match value {
+                    PropertyInput::Text(text) => {
+                        naru_core::application::docs::PropertyValue::Text(text)
+                    }
+                    PropertyInput::Checked(checked) => {
+                        naru_core::application::docs::PropertyValue::Checked(checked)
+                    }
+                },
+            },
+            DatabaseCommand::ClearValue {
+                property_id,
+                row_id,
+            } => Self::ClearValue {
+                property_id,
+                row_id,
+            },
+        }
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockCommand {
+    Database {
+        #[serde(rename = "sourceId")]
+        source_id: Uuid,
+        change: DatabaseCommand,
+    },
     CreateDatabase {
         id: Uuid,
         title: String,
@@ -744,6 +852,10 @@ pub async fn edit_block(
 ) -> Result<Json<EditedBlock>, ApiError> {
     use naru_core::application::docs::{BatchAction, BlockChange, BlockOperation};
     let operation = match req.operation {
+        BlockCommand::Database { source_id, change } => BlockOperation::Database {
+            source_id,
+            change: change.into(),
+        },
         BlockCommand::CreateDatabase { id, title } => BlockOperation::CreateDatabase { id, title },
         BlockCommand::CreateRow {
             id,

@@ -1,0 +1,71 @@
+.db-panel {
+  max-width: 720px;
+  margin: 0 auto 20px;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+.db-heading,
+.db-heading span,
+.db-form label span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.db-heading {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.db-scroll {
+  overflow-x: auto;
+}
+.db-panel dt,
+.db-heading,
+.db-empty {
+  color: var(--nw-text-muted);
+  font-size: 14px;
+}
+.db-panel dt svg {
+  display: inline;
+  margin-inline-end: 8px;
+  vertical-align: middle;
+}
+.db-panel dl > div {
+  display: grid;
+  grid-template-columns: minmax(100px, 30%) minmax(0, 1fr);
+  align-items: center;
+  border-bottom: 1px solid var(--nw-border-subtle);
+}
+.db-panel :is(td, dd) > :is(button, div),
+.db-panel th button {
+  padding: 10px 16px;
+  min-height: 46px;
+  width: 100%;
+  text-align: start;
+  white-space: pre-wrap;
+}
+.db-panel th:has(button) {
+  padding: 0;
+}
+.db-panel button:enabled:is(:hover, :focus-visible) {
+  background: var(--nw-bg-hover);
+  color: var(--nw-accent-text);
+}
+.db-panel button:focus-visible {
+  outline-offset: -2px;
+}
+.db-form {
+  overflow-wrap: anywhere;
+}
+.db-form input[type='checkbox'] {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--nw-accent-primary);
+}
+.db-form .drive-controls {
+  flex-wrap: wrap;
+}
+.db-form [role='alert'] {
+  color: var(--nw-status-danger);
+  max-height: 22vh;
+  overflow: auto;
+}

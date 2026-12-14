@@ -9,6 +9,7 @@ import {
   controls,
   type Operation,
   type PageOperation,
+  type PropertyKind,
   type PageState,
   type Replace,
 } from './commands';
@@ -37,7 +38,10 @@ export type FindControls = {
   replace: (p: Paragraph, op: Replace) => boolean;
   result?: 'stale' | 'invalid' | 'done';
 };
+export type Property = { id: string; name: string; kind: PropertyKind };
 export type Page = {
+  properties?: Property[];
+  values?: Record<string, string | boolean>;
   sourceId?: string;
   titlePropertyId?: string;
   rowId?: string;
@@ -54,7 +58,7 @@ export type PageControls = {
   pages: Page[];
   canEdit: boolean;
   headSeq: number;
-  run: (op: PageOperation) => boolean;
+  run: (op: PageOperation, done?: (error?: string) => void) => boolean;
 };
 export type Snapshot = {
   pageState?: PageState;
@@ -92,6 +96,7 @@ type Pending = {
 };
 
 type StructuralEdit = {
+  done?: (error?: string) => void;
   source: Paragraph;
   operation: Operation | { action: HistoryAction; targetSeq: number };
   history?: HistoryTarget;
@@ -328,7 +333,12 @@ export function mountEditor(
     }
     return p;
   }
-  function issue(source: Paragraph, operation: Operation, localEdit?: LocalEdit) {
+  function issue(
+    source: Paragraph,
+    operation: Operation,
+    localEdit?: LocalEdit,
+    done?: (error?: string) => void,
+  ) {
     // 연속 Enter는 아직 블록 ID를 받지 않은 바로 앞 초안을 기준으로 차례로 처리한다.
     const previous = queued.at(-1) ?? task;
     const follow =
@@ -358,6 +368,7 @@ export function mountEditor(
     superseded = undefined;
     localEdit?.apply();
     const edit: StructuralEdit = {
+      done,
       source,
       operation,
       sourceText: source.text,
@@ -840,6 +851,7 @@ export function mountEditor(
         if (edit) task = queued.shift();
         head = snapshot.headSeq;
         publishPages(snapshot);
+        edit?.done?.();
         history = { undo: snapshot.undo, redo: snapshot.redo };
         const replaced = edit?.operation.action === 'replace';
         if (edit?.history || refresh || (replaced && !undoAfterSave))
@@ -901,6 +913,7 @@ export function mountEditor(
         task &&
         [
           'createPage',
+          'database',
           'createDatabase',
           'createRow',
           'duplicatePage',
@@ -912,7 +925,8 @@ export function mountEditor(
         !task.receipt &&
         !pending
       ) {
-        pages?.warn('conflict');
+        if (task.done) task.done(error.code);
+        else pages?.warn('conflict');
         task = undefined;
         undoAfterSave = false;
         refresh = true;
@@ -1077,9 +1091,11 @@ export function mountEditor(
       pages: snapshot.pages ?? [],
       canEdit,
       headSeq: head,
-      run: (operation) => {
+      run: (operation, done) => {
         const first = ordered()[0];
-        return Boolean(first && viewReady(snapshot.headSeq) && issue(first, operation));
+        return Boolean(
+          first && viewReady(snapshot.headSeq) && issue(first, operation, undefined, done),
+        );
       },
     });
   }

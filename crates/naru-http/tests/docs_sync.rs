@@ -1005,3 +1005,11 @@ mod database;
 async fn docs_database_source_rows_and_package() {
     isolated(database::verify).await;
 }
+
+#[path = "docs/properties.rs"]
+mod properties;
+
+#[tokio::test]
+async fn docs_database_property_values_and_access() {
+    isolated(properties::verify).await;
+}

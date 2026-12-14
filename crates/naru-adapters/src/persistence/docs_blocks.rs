@@ -61,7 +61,8 @@ impl PgDocsRepository {
         let body: String;
         let page_command = matches!(
             change.operation,
-            BlockOperation::CreateDatabase { .. }
+            BlockOperation::Database { .. }
+                | BlockOperation::CreateDatabase { .. }
                 | BlockOperation::CreateRow { .. }
                 | BlockOperation::CreatePage { .. }
                 | BlockOperation::SetPageState { .. }

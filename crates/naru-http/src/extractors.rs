@@ -1,4 +1,5 @@
-use axum::extract::FromRequestParts;
+use axum::RequestExt;
+use axum::extract::{FromRequestParts, Request};
 use axum::http::HeaderMap;
 use axum::http::request::Parts;
 use axum_extra::extract::CookieJar;
@@ -198,5 +199,20 @@ impl FromRequestParts<AppState> for AdminCsrfVerifiedSession {
             context: session.context,
             request_id: session.request_id,
         })
+    }
+}
+
+/// 같은 조회 경로에서 최초 열기와 자동 갱신의 활동 기록을 구분한다.
+pub(crate) async fn read_session(
+    state: &AppState,
+    mut request: Request,
+    polling: bool,
+) -> Result<(ActiveSessionContext, String), ApiError> {
+    if polling {
+        let session: PollingSession = request.extract_parts_with_state(state).await?;
+        Ok((session.context, session.request_id))
+    } else {
+        let session: AuthenticatedSession = request.extract_parts_with_state(state).await?;
+        Ok((session.context, session.request_id))
     }
 }

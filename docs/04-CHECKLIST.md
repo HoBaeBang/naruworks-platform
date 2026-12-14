@@ -130,6 +130,7 @@
 ### API와 저장소 검증
 
 - [x] 활동 회원의 전체 이메일 완전 일치(대소문자 무시) 조회, 본인 공유 거부, 보기·편집 권한 변경 검증
+- [ ] 「공유받은 파일」 [목록·권한 시험](../crates/naru-http/tests/docs_sync.rs)과 [브라우저 시험](../web/tests/sharing.spec.ts)에서 자동 조회 시 유휴 기한 유지와 공유 회수 후 미리보기·자동 조회 종료를 확인했다. `develop` 반영 대기.
 - [x] 「공유받은 파일」 조회, 편집 충돌 시 원본 폴더에 `이름 (충돌 사본)` 생성, 원본 소유자 소유권·충돌 편집자 접근 및 최근 10개 버전 유지 검증
 - [ ] 30일 경과 버전의 조회 제외와 저장소 정리 시점 검증 *([PostgreSQL 통합 검사](../crates/naru-http/tests/drive_revision_retention.rs)에서 30일 경계, 추가 저장 없이 만료된 버전 정리, 현재 버전·공유·충돌 사본·복원 ZIP 보호, 저장 롤백, 배치 상한, 저장소 복구 후 재시도를 확인한다. `develop` 반영 후 완료 판정)*
 - [x] 공개 링크 생성·활성화·비활성화와 다운로드 허용 전환, 열 수 없는 링크의 동일 오류 응답 검증
@@ -169,13 +170,13 @@
 [저장 계약과 실험 결과](03-ARCHITECTURE.md#441-공동-편집-시험과-저장-계약)에 브라우저에서 확인한 동작과 미검증 범위를 구분했다. 다음 명령으로 결과를 재현한다.
 
 - **편집·병합**　`web/`에서 `npm ci`, `npx playwright install chromium --only-shell`, `npm run typecheck`, `npx playwright test tests/docs --repeat-each=10`을 차례로 실행한다. 세 시나리오를 각각 10회 확인한다. `npm test`에도 각 시나리오가 포함된다.
-- **두 브라우저와 실제 서버**　위 웹 의존성과 Chromium, 테스트용 PostgreSQL의 `DATABASE_URL`을 준비한다. 루트에서 `cargo test -p naru-http --test docs_sync browser_live -- --ignored --nocapture`를 실행한다. [통합 검사](../crates/naru-http/tests/docs/browser.rs)가 임시 스키마·회원·세션·문서를 만들고 Axum과 Vite를 띄운다. PR CI의 백엔드 작업에서도 별도로 실행한다.
+- **두 브라우저와 실제 서버**　위 웹 의존성과 Chromium, 테스트용 PostgreSQL의 `DATABASE_URL`을 준비한다. 루트에서 `cargo test -p naru-http --test docs_sync browser_live -- --ignored --nocapture --test-threads=1`을 실행한다. [통합 검사](../crates/naru-http/tests/docs/browser.rs)가 임시 스키마·회원·세션·문서를 만들고 Axum과 Vite를 띄운다. PR CI의 백엔드 작업에서도 별도로 실행한다.
 - **이관 자료**　Node.js 26 환경의 `services/litpage/`에서 `pnpm --filter '@nc/server...' install --frozen-lockfile --ignore-scripts`를 실행한다. 저장소 루트로 돌아와 `node --test web/tests/docs/litpage-export.mjs`로 [합성 문서 대조](03-ARCHITECTURE.md#442-litpage-내보내기-대조)를 확인한다. 이 검사는 별도 실행하며 임시 SQLite와 가상 첨부만 사용한다.
 - **문단 저장과 구독**　테스트용 PostgreSQL에 `DATABASE_URL`을 연결하고 저장소 루트에서 `cargo test -p naru-http --test docs_sync`를 실행한다. DB 연결 설정이 없으면 통합 검사를 건너뛴다.
 
 - [x] 문단 단위 PostgreSQL 저장, 중복 승인, 동시 변경 충돌, 일반 파일 편집 차단, WebSocket 재접속과 공유 회수·기기별 세션 삭제·정지 시 연결 종료를 [통합 시험](../crates/naru-http/tests/docs_sync.rs)으로 확인한다.
 - [x] [HTTP·WebSocket 재접속 시험](../crates/naru-http/tests/docs/recovery.rs)에서 일반 텍스트의 같은 위치 동시 삽입, 범위 보정, 겹치는 삭제 거부, 서버 재시작 뒤 중복 승인과 변경 문단 복구, 공유 회수 후 재시도 차단을 확인한다.
-- [ ] `FR-DOC-001`　기존 로그인으로 문서에 진입하고 새 인증 서버 없이 같은 기기의 로그아웃 시 해당 연결만 종료한다. 다른 기기 연결 유지, 정지 후 5분 내 차단, 직접 접근 시 제자리 안내를 확인한다.
+- [ ] `FR-DOC-001`　[기기별 브라우저 시험](../web/tests/docs/devices.mjs)에서 세션 갱신 후 재연결·저장, 로그아웃한 기기의 두 탭 본문 제거, 다른 기기 연결과 저장 유지, 서비스 숨김·재노출, 정지 후 5분 이내 차단과 직접 진입 시 제자리 안내를 확인했다. [HTTP·WebSocket 시험](../crates/naru-http/tests/docs_sync.rs)에서 로그아웃한 세션의 재접속·편집 거부와 자동 변경 조회·구독의 유휴 7일 기한 유지를 확인했다. `develop` 반영 대기.
 - [ ] 문서·문단 저장 구조에 블록 트리·행·첨부 ID, 참조, 하위 접근 규칙과 복원 버전을 추가한다. 서식·트리 변경의 병합과 권한별 변경 전송을 검증한다.
 - [ ] `DOC-C5`　두 브라우저에서 같은 위치 한글 조합, 이동 중 삭제, 분리된 입력의 역순·중복 전달과 재열기를 검증한다.
 - [x] [공동 편집 시험 화면](assets/docs/live.png)에서 ProseMirror를 실제 서버에 연결해 같은 위치의 한글 조합, 연결 복구, 승인 응답 유실 후 재시도, 최신 상태 재열기, 겹친 수정 보류와 공유 회수 후 본문 제거를 검증했다.

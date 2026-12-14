@@ -1,4 +1,4 @@
-use super::{Fixture, LocalObjectStore, Uuid, router_with_store};
+use super::{Client, Fixture, LocalObjectStore, Uuid, router_with_admin};
 use serde_json::json;
 use sqlx::PgPool;
 use std::{path::Path, process::Stdio, time::Duration};
@@ -10,6 +10,10 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
 
 pub(super) async fn verify_editor(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::Editor).await;
+}
+
+pub(super) async fn verify_sessions(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Sessions).await;
 }
 
 pub(super) async fn verify_media(pool: &PgPool, fixture: Fixture) {
@@ -33,6 +37,7 @@ enum Suite {
     Pages,
     Live,
     Editor,
+    Sessions,
     Media,
     KoreanIme,
 }
@@ -53,10 +58,11 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         doc,
         ..
     } = fixture;
-    sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs' ")
-        .execute(pool)
-        .await
-        .unwrap();
+    let service: Uuid =
+        sqlx::query_scalar("UPDATE services SET visible=true WHERE slug='naru-docs' RETURNING id")
+            .fetch_one(pool)
+            .await
+            .unwrap();
     sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role) VALUES ($1,$2,$3)")
         .bind(file)
         .bind(guest.member)
@@ -80,7 +86,8 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     }
     let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
     let store = LocalObjectStore::new(&root);
-    let app = router_with_store(pool, &key, store.clone());
+    let sessions = matches!(suite, Suite::Sessions);
+    let app = router_with_admin(pool, &key, store.clone(), sessions.then_some(guest.member));
     let worker_pool = pool.clone();
     let worker = tokio::spawn(async move {
         loop {
@@ -106,11 +113,16 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .kill_on_drop(true)
         .spawn()
         .expect("Node.js 실행 실패");
-    let config = json!({
+    let mut config = json!({
         "origin": format!("http://{addr}"),"doc":doc,"file":file,"member":guest.member,
         "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite,"tocSuite":toc_suite, "mediaSuite":media_suite,
         "pagesSuite":matches!(suite,Suite::Pages)
     });
+    if sessions {
+        let other = Client::new(pool, &key, owner.member).await;
+        config["devices"] =
+            json!({"other":other.cookie, "ownerId":owner.member, "service":service});
+    }
     child
         .stdin
         .take()
@@ -138,6 +150,16 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .await
         .unwrap();
         assert_eq!(bodies, ["한 줄의 글", "나루", "🌊"]);
+        return;
+    }
+    if sessions {
+        let text: String =
+            sqlx::query_scalar("SELECT body FROM docs_blocks WHERE document_id=$1 AND position=0")
+                .bind(doc)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert_eq!(text, "두 번째 기기에서 저장");
         return;
     }
     if toc_suite || media_suite || matches!(suite, Suite::Pages) {

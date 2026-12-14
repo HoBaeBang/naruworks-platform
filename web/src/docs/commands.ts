@@ -2,7 +2,7 @@ import { slashSearch } from './slash';
 import type { Paste } from './paste';
 import type { Markdown } from './markdown';
 import type { OpenSource } from './source';
-import { isSource, type SourceKind, type Paragraph } from './paragraph';
+import { isEmptyBlock, isSource, type SourceKind, type Paragraph } from './paragraph';
 import { blockSelection, button, label, type Batch } from './selection';
 export type Replace = {
   action: 'replace';
@@ -13,13 +13,19 @@ export type Replace = {
   cell?: [number, number];
   sources: boolean;
 };
+export type PageOperation =
+  | { action: 'createPage'; id: string; title: string }
+  | { action: 'renamePage'; title: string }
+  | { action: 'movePage'; parentId: string | null; position: number };
 export type Operation =
+  | PageOperation
   | { action: 'setBookmark'; title: string; url: string }
   | Replace
   | Batch
   | Markdown
   | Paste
   | import('./attachments').Attach
+  | { action: 'setMediaDescription'; description: string }
   | ({ action: 'setImage' } & import('./images').ImageDescription)
   | {
       action: 'formatRanges';
@@ -63,7 +69,7 @@ export function controls(
   table: (p: Paragraph) => void,
   source: OpenSource,
   format: (rows: Paragraph[]) => void,
-  pick: (p: Paragraph) => void,
+  pick: (p: Paragraph, accept?: string) => void,
   bookmark: (p: Paragraph) => void,
 ) {
   const visible = () => ordered().filter((p) => !p.row.hidden);
@@ -107,7 +113,16 @@ export function controls(
     function option(
       icon: string,
       name: string,
-      op: Operation | SourceKind | 'select' | 'mention' | 'table' | 'file' | 'bookmark',
+      op:
+        | Operation
+        | SourceKind
+        | 'select'
+        | 'mention'
+        | 'table'
+        | 'file'
+        | 'video'
+        | 'audio'
+        | 'bookmark',
       disabled = false,
     ) {
       const el = button('', name);
@@ -144,7 +159,7 @@ export function controls(
           '하위 블록이 없는 빈 본문에서만 표를 만들 수 있습니다.',
           'Use an empty paragraph without children.',
         );
-      if (disabled && typeof op !== 'string' && op.action === 'convert' && op.kind === 'divider') {
+      if (disabled && typeof op !== 'string' && op.action === 'convert' && isEmptyBlock(op.kind)) {
         el.title = label(
           '하위 블록이 없는 빈 문단에서만 사용할 수 있습니다.',
           'Use an empty block without children.',
@@ -155,6 +170,7 @@ export function controls(
       el.onclick = () => {
         close();
         if (op === 'bookmark') return bookmark(p);
+        if (op === 'video' || op === 'audio') return pick(p, op + '/*');
         if (op === 'file') return pick(p);
         if (op === 'table') return table(p);
         if (op === 'mention') return mention(p);
@@ -197,6 +213,12 @@ export function controls(
     const empty =
       p.row.dataset.kind === 'paragraph' && !p.text && list[index + 1]?.parentId !== p.id;
     option(
+      '☰',
+      command('목차', 'Table of contents', 'toc'),
+      { action: 'convert', kind: 'toc' },
+      !empty,
+    );
+    option(
       '</>',
       command('코드 블록', 'Code block'),
       'code',
@@ -225,6 +247,8 @@ export function controls(
     actions.textContent = label('블록 편집', 'Edit block');
     box.append(actions);
     option('@', command('날짜·페이지 멘션', 'Date or page mention'), 'mention', p.leaf);
+    option('▶', command('동영상', 'Video', '영상', '비디오', 'mp4', 'webm'), 'video');
+    option('♫', command('오디오', 'Audio', '음성', '음원', '음악', 'mp3', 'wav'), 'audio');
     option('＋', command('파일 첨부', 'Attach file', '이미지', 'image', 'pdf'), 'file');
     option('+', command('아래에 추가', 'Add below'), { action: 'add' });
     option('⧉', command('복제', 'Duplicate'), { action: 'duplicate' });
@@ -375,7 +399,8 @@ export function controls(
         if (
           (!p.view.dom.contains(e.target as Node) &&
             !(
-              e.target instanceof Element && e.target.matches('.doc-divider,.doc-table,.doc-source')
+              e.target instanceof Element &&
+              e.target.matches('.doc-toc,.doc-divider,.doc-table,.doc-source')
             )) ||
           !p.view.editable ||
           e.isComposing ||
@@ -390,6 +415,7 @@ export function controls(
           e.preventDefault();
           e.stopPropagation();
         }
+        if (e.key === 'Tab' && p.row.dataset.kind === 'toc') return;
         if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey && !locked()) {
           const list = ordered(),
             prev = neighbor(list, index, -1);
@@ -406,7 +432,7 @@ export function controls(
         } else if (e.key === 'Enter' && p.cells) {
           consume();
           table(p);
-        } else if (e.key === 'Enter' && p.row.dataset.kind === 'divider') {
+        } else if (e.key === 'Enter' && isEmptyBlock(p.row.dataset.kind)) {
           consume();
           issue(p, { action: 'add' });
         } else if (

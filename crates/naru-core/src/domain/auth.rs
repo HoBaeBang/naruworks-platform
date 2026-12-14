@@ -179,6 +179,11 @@ pub fn sanitize_return_to(raw: Option<&str>) -> String {
     }
 
     let path = parsed.path();
+    let docs_path = path.strip_suffix('/').unwrap_or(path);
+    let is_docs = docs_path == "/docs"
+        || docs_path
+            .strip_prefix("/docs/")
+            .is_some_and(|id| id.len() == 36 && Uuid::try_parse(id).is_ok());
     let allowed = path == "/"
         || path == "/home"
         || path == "/drive"
@@ -187,7 +192,9 @@ pub fn sanitize_return_to(raw: Option<&str>) -> String {
         || path == "/shared"
         || path.starts_with("/shared/")
         || path.starts_with("/l/")
+        || is_docs
         || path == "/profile"
+        || path == "/profile/settings"
         || path == "/settings"
         || path == "/withdraw"
         || path == "/litpage"
@@ -224,6 +231,33 @@ mod tests {
         let verifier = generate_random_token();
         let challenge = compute_pkce_s256(&verifier);
         assert_eq!(challenge.len(), 43);
+    }
+
+    #[test]
+    fn sanitize_return_to_accepts_only_known_docs_and_profile_routes() {
+        let id = Uuid::new_v4();
+        let doc = format!("/docs/{id}");
+        for path in [
+            "/docs",
+            "/docs/",
+            &doc,
+            &format!("{doc}/"),
+            "/profile/settings",
+        ] {
+            assert_eq!(sanitize_return_to(Some(path)), path);
+        }
+        for path in [
+            "/docs/unknown",
+            "/docs//",
+            "/docs/------------------------------------",
+            &format!("/docs/{}", id.simple()),
+            &format!("{doc}/edit"),
+            "/profile/settings/extra",
+            "/docs/../api/v1/auth/session",
+            "//example.invalid/docs",
+        ] {
+            assert_eq!(sanitize_return_to(Some(path)), "/");
+        }
     }
 
     #[test]

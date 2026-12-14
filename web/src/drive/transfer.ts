@@ -36,7 +36,17 @@ async function splitFile(
     await change(session, path + '/complete', { method: 'POST', signal });
   } catch (error) {
     // 정리 요청은 취소된 신호를 재사용하지 않는다.
-    await change(session, path, { method: 'DELETE' }).catch(() => undefined);
+    try {
+      await change(session, path, { method: 'DELETE' });
+    } catch (cleanup) {
+      // 취소보다 먼저 파일 확정이 끝난 경우에만 서버가 취소를 409로 거절한다.
+      if (
+        cleanup instanceof ApiError &&
+        cleanup.status === 409 &&
+        cleanup.code === 'UPLOAD_SESSION_CLOSED'
+      )
+        return;
+    }
     throw error;
   }
 }

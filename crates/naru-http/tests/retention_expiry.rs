@@ -643,7 +643,7 @@ async fn rejoining_keeps_granted_shares_but_never_restores_received_shares() {
                 .await,
             Err(DomainError::NotFound { .. })
         ));
-        let view = shares
+        let (view, _) = shares
             .get_member_view_descriptor(f.other, granted, now)
             .await
             .unwrap();

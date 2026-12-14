@@ -1,7 +1,7 @@
 use std::time::Duration;
 use tracing_subscriber::EnvFilter;
 
-use naru_adapters::persistence::{check_db_ready, create_pg_pool};
+use naru_adapters::persistence::{check_db_ready, create_pg_pool, drive_revisions, thumbnails};
 use naru_adapters::{
     config::AppConfig,
     persistence::{docs_packages, expiry},
@@ -38,9 +38,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
+    let (stop, mut shutdown) = tokio::sync::oneshot::channel();
+    let thumbnail_worker = tokio::spawn({
+        let pool = pool.clone();
+        let store = store.clone();
+        async move {
+            // 새 작업은 받지 않고 진행 중인 변환·저장 트랜잭션을 마친 뒤 종료한다.
+            loop {
+                if shutdown.try_recv().is_ok() {
+                    break;
+                }
+                match thumbnails::tick(&pool, &store).await {
+                    Ok(true) => continue,
+                    Ok(false) => (),
+                    Err(_) => tracing::warn!("썸네일 작업을 다음 주기에 재시도합니다."),
+                }
+                tokio::select! {
+                    _ = &mut shutdown => break,
+                    _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+                }
+            }
+        }
+    });
     let mut packages = tokio::time::interval(Duration::from_secs(10));
     packages.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut ticker = tokio::time::interval(Duration::from_secs(60));
+
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     loop {
         tokio::select! {
@@ -53,6 +77,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if expiry::cleanup(&pool,&store).await.is_err(){
                     tracing::warn!("만료 객체 회수를 다음 주기에 재시도합니다.");
                 }
+                if drive_revisions::tick(&pool, &store).await.is_err() {
+                    tracing::warn!("일반 파일 버전 정리를 다음 주기에 재시도합니다.");
+                }
                 let db_ok = check_db_ready(&pool).await;
                 tracing::info!(db_ready = db_ok, "naru-worker heartbeat");
             }
@@ -63,5 +90,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    let _ = stop.send(());
+    thumbnail_worker.await?;
     Ok(())
 }

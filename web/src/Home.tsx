@@ -212,7 +212,9 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
   const entries = visible.map((service) => <ServiceEntry key={service.id} service={service} />);
   const atHome = ['/', '/home'].includes(location.pathname);
   const atDrive = location.pathname === '/drive' || location.pathname === '/drive/';
-  const docs = location.pathname.match(/^\/docs(?:\/([0-9a-f-]{36}))?\/?$/i);
+  const docs = location.pathname.match(
+    /^\/docs(?:\/([0-9a-f-]{36})(?:\/pages\/([0-9a-f-]{36}))?)?\/?$/i,
+  );
   const showDrive = atDrive && services.some((s) => s.slug === 'drive');
   const denied = location.pathname.startsWith('/admin') && !session.isAdmin;
   useEffect(() => {
@@ -293,6 +295,7 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
               <Docs
                 key={location.pathname}
                 id={docs[1]}
+                pageId={docs[2]?.toLowerCase()}
                 sessionId={session.sessionId}
                 expire={expire}
               />

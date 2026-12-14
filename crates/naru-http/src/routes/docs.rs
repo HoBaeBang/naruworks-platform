@@ -40,6 +40,12 @@ pub struct AttachmentInfo {
 }
 
 #[derive(Serialize, ToSchema)]
+pub struct MediaInfo {
+    mime: String,
+    description: String,
+}
+
+#[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageInfo {
     alt: String,
@@ -49,6 +55,8 @@ pub struct ImageInfo {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Block {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    media: Option<MediaInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     image: Option<ImageInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -76,6 +84,7 @@ pub struct HistoryTarget {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pages: Vec<PageInfo>,
     undo: Option<HistoryTarget>,
     redo: Option<HistoryTarget>,
     full_snapshot: bool,
@@ -87,6 +96,15 @@ pub struct Snapshot {
     can_edit: bool,
     head_seq: i64,
     blocks: Vec<Block>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PageInfo {
+    id: Uuid,
+    parent_id: Option<Uuid>,
+    position: i32,
+    title: String,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -101,6 +119,7 @@ pub struct EditRange {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SnapshotQuery {
+    page_id: Option<Uuid>,
     after_seq: Option<i64>,
 }
 
@@ -112,6 +131,7 @@ fn parse_range<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<EditRang
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Change {
+    page_id: Option<Uuid>,
     change_id: Uuid,
     block_id: Uuid,
     base_seq: i64,
@@ -128,6 +148,7 @@ pub struct Approval {
 
 fn access(document_id: Uuid, ctx: &ActiveSessionContext) -> DocumentAccess {
     DocumentAccess {
+        page_id: None,
         document_id,
         member_id: ctx.member.id,
         session_id: ctx.session.id,
@@ -181,6 +202,7 @@ pub async fn mention_targets(
 
 #[utoipa::path(get, path="/api/v1/docs/documents/{id}", tag="docs",
     params(("id" = Uuid, Path, description = "문서 ID"),
+           ("pageId" = Option<Uuid>, Query, description = "생략 시 루트"),
            ("afterSeq" = Option<i64>, Query, description = "이 순번 이후의 문단 변경을 조회하며 구조 변경 시 전체 목록을 반환")),
     responses((status=409, description="잘못된 기준 순번"),(status=200, body=Snapshot, description="문단과 마지막 승인 순번"),
               (status=404, description="열 수 없는 문서")))]
@@ -191,10 +213,26 @@ pub async fn get_document(
     Query(query): Query<SnapshotQuery>,
 ) -> Result<Response, ApiError> {
     let doc = repository(state, &session.request_id)?
-        .snapshot(access(id, &session.context), query.after_seq)
+        .snapshot(
+            DocumentAccess {
+                page_id: query.page_id,
+                ..access(id, &session.context)
+            },
+            query.after_seq,
+        )
         .await
         .map_err(|e| ApiError::from_domain(e, session.request_id))?;
     let snapshot = Snapshot {
+        pages: doc
+            .pages
+            .into_iter()
+            .map(|p| PageInfo {
+                id: p.id,
+                parent_id: p.parent_id,
+                position: p.position,
+                title: p.title,
+            })
+            .collect(),
         undo: doc.undo.map(|t| HistoryTarget {
             seq: t.seq,
             block_id: t.block_id,
@@ -216,6 +254,10 @@ pub async fn get_document(
             .into_iter()
             .map(|b| Block {
                 block_id: b.id,
+                media: b.media.map(|m| MediaInfo {
+                    mime: m.mime,
+                    description: m.description,
+                }),
                 image: b.image.map(|i| ImageInfo {
                     alt: i.alt,
                     caption: i.caption,
@@ -266,7 +308,10 @@ pub async fn apply_change(
 ) -> Result<Json<Approval>, ApiError> {
     let seq = repository(state, &session.request_id)?
         .apply(
-            access(id, &session.context),
+            DocumentAccess {
+                page_id: change.page_id,
+                ..access(id, &session.context)
+            },
             ParagraphChange {
                 change_id: change.change_id,
                 block_id: change.block_id,
@@ -470,6 +515,18 @@ pub struct FormatRange {
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockCommand {
+    CreatePage {
+        id: Uuid,
+        title: String,
+    },
+    RenamePage {
+        title: String,
+    },
+    MovePage {
+        #[serde(rename = "parentId")]
+        parent_id: Option<Uuid>,
+        position: i32,
+    },
     Replace {
         query: String,
         replacement: String,
@@ -487,6 +544,9 @@ pub enum BlockCommand {
         kind: String,
         language: Option<String>,
         text: String,
+    },
+    SetMediaDescription {
+        description: String,
     },
     SetImage {
         alt: String,
@@ -570,6 +630,7 @@ pub enum BatchCommand {
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EditBlock {
+    page_id: Option<Uuid>,
     change_id: Uuid,
     block_id: Uuid,
     base_seq: i64,
@@ -596,6 +657,15 @@ pub async fn edit_block(
 ) -> Result<Json<EditedBlock>, ApiError> {
     use naru_core::application::docs::{BatchAction, BlockChange, BlockOperation};
     let operation = match req.operation {
+        BlockCommand::CreatePage { id, title } => BlockOperation::CreatePage { id, title },
+        BlockCommand::RenamePage { title } => BlockOperation::RenamePage { title },
+        BlockCommand::MovePage {
+            parent_id,
+            position,
+        } => BlockOperation::MovePage {
+            parent_id,
+            position,
+        },
         BlockCommand::Replace {
             query,
             replacement,
@@ -621,6 +691,9 @@ pub async fn edit_block(
             language,
             text,
         },
+        BlockCommand::SetMediaDescription { description } => {
+            BlockOperation::SetMediaDescription { description }
+        }
         BlockCommand::SetImage { alt, caption } => {
             BlockOperation::SetImage(naru_core::application::docs::ImageDescription {
                 alt,
@@ -719,7 +792,10 @@ pub async fn edit_block(
     };
     let approval = repository(state, &session.request_id)?
         .edit_block(
-            access(id, &session.context),
+            DocumentAccess {
+                page_id: req.page_id,
+                ..access(id, &session.context)
+            },
             BlockChange {
                 block_id: req.block_id,
                 change_id: req.change_id,
@@ -738,13 +814,14 @@ pub async fn edit_block(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UploadQuery {
+    page_id: Option<Uuid>,
     block_id: Uuid,
     change_id: Uuid,
     base_seq: i64,
 }
 
 #[utoipa::path(post,path="/api/v1/docs/documents/{id}/attachments",tag="docs",
- params(("id"=Uuid,Path,description="문서 ID"),("blockId"=Uuid,Query,description="기준 블록"),("changeId"=Uuid,Query,description="변경 ID"),("baseSeq"=i64,Query,description="기준 순번")),
+ params(("id"=Uuid,Path,description="문서 ID"),("pageId"=Option<Uuid>,Query,description="생략 시 루트"),("blockId"=Uuid,Query,description="기준 블록"),("changeId"=Uuid,Query,description="변경 ID"),("baseSeq"=i64,Query,description="기준 순번")),
  request_body(content=inline(UploadBody),content_type="multipart/form-data"),
  responses((status=200,body=EditedBlock,description="첨부 블록 생성 승인"),(status=403,description="편집 권한 없음"),(status=404,description="열 수 없는 문서"),(status=409,description="변경 충돌"),(status=422,description="잘못된 파일 또는 용량 초과")))]
 pub async fn upload_attachment(
@@ -782,7 +859,10 @@ pub async fn upload_attachment(
     }
     let approval = repository(state, &session.request_id)?
         .upload(
-            access(id, &session.context),
+            DocumentAccess {
+                page_id: query.page_id,
+                ..access(id, &session.context)
+            },
             naru_core::application::docs::FileUpload {
                 block_id: query.block_id,
                 change_id: query.change_id,

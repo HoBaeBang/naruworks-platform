@@ -6,7 +6,9 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
-use naru_core::application::docs::{DocsRepository, DocumentAccess, ParagraphChange, TextRange};
+use naru_core::application::docs::{
+    DocsRepository, DocumentAccess, PageState, ParagraphChange, TextRange,
+};
 use naru_core::domain::auth::ActiveSessionContext;
 use naru_core::domain::error::DomainError;
 use serde::{Deserialize, Serialize};
@@ -125,6 +127,10 @@ pub struct HistoryTarget {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    can_manage_pages: bool,
+    #[schema(value_type = String)]
+    page_state: PageState,
+    inactive_pages: Vec<PageInfo>,
     pages: Vec<PageInfo>,
     undo: Option<HistoryTarget>,
     redo: Option<HistoryTarget>,
@@ -142,6 +148,8 @@ pub struct Snapshot {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PageInfo {
+    #[schema(value_type = String)]
+    state: PageState,
     id: Uuid,
     parent_id: Option<Uuid>,
     position: i32,
@@ -265,17 +273,18 @@ pub async fn get_document(
         )
         .await
         .map_err(|e| ApiError::from_domain(e, request_id))?;
+    let page_info = |p: naru_core::application::docs::Page| PageInfo {
+        id: p.id,
+        parent_id: p.parent_id,
+        position: p.position,
+        title: p.title,
+        state: p.state,
+    };
     let snapshot = Snapshot {
-        pages: doc
-            .pages
-            .into_iter()
-            .map(|p| PageInfo {
-                id: p.id,
-                parent_id: p.parent_id,
-                position: p.position,
-                title: p.title,
-            })
-            .collect(),
+        can_manage_pages: doc.head.can_edit,
+        page_state: doc.page_state,
+        inactive_pages: doc.inactive_pages.into_iter().map(page_info).collect(),
+        pages: doc.pages.into_iter().map(page_info).collect(),
         undo: doc.undo.map(|t| HistoryTarget {
             seq: t.seq,
             block_id: t.block_id,
@@ -290,7 +299,7 @@ pub async fn get_document(
         title: doc.title,
         is_owner: doc.is_owner,
         schema_version: 1,
-        can_edit: doc.head.can_edit,
+        can_edit: doc.head.can_edit && doc.page_state == PageState::Active,
         head_seq: doc.head.head_seq,
         blocks: doc.blocks.into_iter().map(Block::from).collect(),
     };
@@ -569,6 +578,11 @@ pub enum BlockCommand {
         id: Uuid,
         title: String,
     },
+    SetPageState {
+        id: Uuid,
+        #[schema(value_type = String)]
+        state: PageState,
+    },
     DuplicatePage {
         id: Uuid,
         title: String,
@@ -712,6 +726,7 @@ pub async fn edit_block(
     use naru_core::application::docs::{BatchAction, BlockChange, BlockOperation};
     let operation = match req.operation {
         BlockCommand::CreatePage { id, title } => BlockOperation::CreatePage { id, title },
+        BlockCommand::SetPageState { id, state } => BlockOperation::SetPageState { id, state },
         BlockCommand::DuplicatePage { id, title } => BlockOperation::DuplicatePage { id, title },
         BlockCommand::RenamePage { title } => BlockOperation::RenamePage { title },
         BlockCommand::MovePage {

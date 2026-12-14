@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, Copy, FileText, FolderInput, PanelLeft, Pencil, Plus } from 'lucide-react';
 import { Modal } from '../Common';
+import { PageActions } from './PageActions';
 import type { Page, PageControls } from './editor';
 import './pages.css';
 
@@ -26,7 +27,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
   const [parent, setParent] = useState('');
   const [position, setPosition] = useState(0);
   const [failed, fail] = useState(false);
-  const root = { id: documentId, title, parentId: null, position: 0 };
+  const root: Page = { state: 'active', id: documentId, title, parentId: null, position: 0 };
   const index = new Map<string, Page>([[root.id, root]]);
   const children = new Map<string, Page[]>();
   for (const page of view.pages) {
@@ -35,8 +36,23 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
     if (!children.has(key)) children.set(key, []);
     children.get(key)!.push(page);
   }
+  const selected = index.get(pageId ?? root.id);
+  if (!selected) {
+    return (
+      <div className="doc-path page-inactive">
+        <span role="status">
+          {view.pageState === 'trashed'
+            ? label('휴지통에 있는 페이지입니다.', 'This page is in the trash.')
+            : label('보관된 페이지입니다.', 'This page is archived.')}
+        </span>
+        <a data-page-link="" href={'/docs/' + documentId}>
+          {label('문서 첫 페이지로 이동', 'Open document home')}
+        </a>
+      </div>
+    );
+  }
+  const current = selected;
   const copy = copyId ? index.get(copyId) : undefined;
-  const current = index.get(pageId ?? root.id)!;
   const path = [current];
   while (path[0] !== root) path.unshift(index.get(path[0].parentId ?? root.id)!);
   const href = (page: Page) => '/docs/' + documentId + (page === root ? '' : '/pages/' + page.id);
@@ -60,7 +76,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
       );
     } else setName(kind === 'rename' ? current.title : '');
     setParent(current.parentId ?? root.id);
-    setPosition(current.position);
+    setPosition(children.get(current.parentId ?? root.id)?.indexOf(current) ?? 0);
   }
   function row(page: Page, depth: number): React.ReactNode {
     const nested = children.get(page.id);
@@ -107,7 +123,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
   // 현재 페이지와 그 아래 가지는 이동할 부모로 선택할 수 없다.
   const destinations: { page: Page; depth: number }[] = [];
   function collect(page: Page, depth: number) {
-    if (page === current) return;
+    if (page === current || page.state === 'locked') return;
     destinations.push({ page, depth });
     children.get(page.id)?.forEach((child) => collect(child, depth + 1));
   }
@@ -139,6 +155,14 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
             </span>
           ))}
         </nav>
+        <PageActions
+          view={view}
+          current={current}
+          root={!pageId}
+          inherited={path.slice(0, -1).some((p) => p.state === 'locked')}
+          ready={ready}
+          clearWarning={clearWarning}
+        />
         {view.canEdit && (
           <div>
             {pageId && (

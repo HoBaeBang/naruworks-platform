@@ -434,6 +434,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
     },
   });
   useDriveError(rename.error, scope.expire);
+  const inactive = pages?.pageState === 'archived' || pages?.pageState === 'trashed';
   const paper = (
     <section className="doc-paper">
       <div className="doc-tools">
@@ -441,7 +442,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
           <HardDrive size={17} />
           {t('files.my')}
         </Link>
-        {doc && history && (
+        {doc && pages?.canEdit && history && (
           <div
             className="doc-history"
             role="group"
@@ -467,10 +468,10 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
             </button>
           </div>
         )}
-        {doc && find && slot && (
+        {doc && !inactive && find && slot && (
           <Find key={id} view={find} slot={slot} ready={state === '저장됨'} />
         )}
-        {doc && presentation && (
+        {doc && !inactive && presentation && (
           <Presentation
             key={'presentation-' + (pageId ?? id)}
             view={presentation}
@@ -512,7 +513,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         </p>
       )}
       <div className="doc-find-slot" ref={setSlot} />
-      {doc && history?.superseded && (
+      {doc && pages?.canEdit && history?.superseded && (
         <p className="history-notice" role="status">
           {history.superseded === 'block'
             ? label(
@@ -525,7 +526,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
               )}
         </p>
       )}
-      {pageId && pages && (
+      {pageId && pages && !inactive && (
         <h1 className="doc-page-title">{pages.pages.find((p) => p.id === pageId)?.title}</h1>
       )}
       {doc && !pageId && (
@@ -588,7 +589,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
           title={doc.title}
           pageId={pageId}
           view={pages}
-          ready={state === '저장됨' && draft.trim() === doc.title}
+          ready={(state === '저장됨' || state === '보기 전용') && draft.trim() === doc.title}
           clearWarning={() => warn(undefined)}
         />
       )}

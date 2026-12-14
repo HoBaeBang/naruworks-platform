@@ -5,7 +5,13 @@ import {
   type HistoryControls,
   type HistoryTarget,
 } from './history';
-import { controls, type Operation, type PageOperation, type Replace } from './commands';
+import {
+  controls,
+  type Operation,
+  type PageOperation,
+  type PageState,
+  type Replace,
+} from './commands';
 import { ApiError, change, get, getSession } from '../api';
 import { isEmptyBlock, isSource } from './paragraph';
 import { bindBookmarks } from './bookmarks';
@@ -31,14 +37,26 @@ export type FindControls = {
   replace: (p: Paragraph, op: Replace) => boolean;
   result?: 'stale' | 'invalid' | 'done';
 };
-export type Page = { id: string; parentId: string | null; title: string; position: number };
+export type Page = {
+  state: PageState;
+  id: string;
+  parentId: string | null;
+  title: string;
+  position: number;
+};
 export type PageControls = {
+  canManagePages: boolean;
+  pageState: PageState;
+  inactivePages: Page[];
   pages: Page[];
   canEdit: boolean;
   headSeq: number;
   run: (op: PageOperation) => boolean;
 };
 export type Snapshot = {
+  pageState?: PageState;
+  canManagePages?: boolean;
+  inactivePages?: Page[];
   pages?: Page[];
   driveFileId: string;
   title: string;
@@ -109,6 +127,7 @@ export function mountEditor(
 
   let head = -1,
     target = -1;
+  let canManagePages = false;
   let canEdit = false,
     busy = false,
     stopped = false,
@@ -317,7 +336,7 @@ export function mountEditor(
       conflict ||
       refresh ||
       undoAfterSave ||
-      !canEdit ||
+      (!canEdit && !(canManagePages && operation.action === 'setPageState')) ||
       (!follow && (task || !paragraphs.has(source.id))) ||
       ordered().some((p) => p.composing)
     )
@@ -555,7 +574,8 @@ export function mountEditor(
             : '?afterSeq=' + after),
       abort.signal,
     );
-    if (head >= 0 && snapshot.canEdit !== canEdit) throw new ApiError(403, 'ACCESS_CHANGED');
+    if (head >= 0 && (snapshot.canManagePages ?? snapshot.canEdit) !== canManagePages)
+      throw new ApiError(403, 'ACCESS_CHANGED');
     return snapshot;
   }
 
@@ -795,6 +815,17 @@ export function mountEditor(
           }
           if (!snapshot.fullSnapshot && incoming && !p.dirty) p.applyMarks(incoming.marks ?? []);
         }
+        if (snapshot.canEdit !== canEdit) {
+          // 문서 권한은 유지된다. 새 편집 모드에서만 필요한 이벤트와 도구를 다시 연결한다.
+          if (!snapshot.fullSnapshot || drafts().length || blocks.some((p) => p.dirty)) {
+            hold();
+            return;
+          }
+          canEdit = snapshot.canEdit;
+          lastControls = undefined;
+          for (const p of paragraphs.values()) p.destroy();
+          paragraphs.clear();
+        }
         if (snapshot.fullSnapshot) rebuild(snapshot, edit);
         else content.refreshToc();
         if (conflict) return;
@@ -860,7 +891,7 @@ export function mountEditor(
         error instanceof ApiError &&
         (error.status === 409 || error.status === 422) &&
         task &&
-        ['createPage', 'duplicatePage', 'renamePage', 'movePage'].includes(task.operation.action) &&
+        ['createPage', 'duplicatePage', 'renamePage', 'movePage', 'setPageState'].includes(task.operation.action) &&
         task.payload &&
         !task.receipt &&
         !pending
@@ -1009,6 +1040,7 @@ export function mountEditor(
       if (stopped) return;
       onOpen(doc);
       head = target = doc.headSeq;
+      canManagePages = doc.canManagePages ?? doc.canEdit;
       canEdit = doc.canEdit;
       rebuild(doc);
       publishPages(doc);
@@ -1022,6 +1054,9 @@ export function mountEditor(
   }
   function publishPages(snapshot: Snapshot) {
     pages?.update({
+      canManagePages,
+      pageState: snapshot.pageState ?? 'active',
+      inactivePages: snapshot.inactivePages ?? [],
       pages: snapshot.pages ?? [],
       canEdit,
       headSeq: head,

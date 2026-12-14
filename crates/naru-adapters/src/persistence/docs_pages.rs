@@ -1,5 +1,5 @@
 use super::*;
-use naru_core::application::docs::Page;
+use naru_core::application::docs::{Page, PageState};
 
 fn invalid() -> DomainError {
     DomainError::Unprocessable {
@@ -21,7 +21,7 @@ pub(crate) async fn list(
     document: Uuid,
 ) -> Result<Vec<Page>, DomainError> {
     let rows = sqlx::query(
-        "SELECT id,parent_id,position,title FROM docs_pages
+        "SELECT id,parent_id,position,title,to_jsonb(state) AS state FROM docs_pages
         WHERE document_id=$1 ORDER BY parent_id NULLS FIRST,position",
     )
     .bind(document)
@@ -34,6 +34,8 @@ pub(crate) async fn list(
     for row in rows.into_iter().rev() {
         let parent_id = row.get("parent_id");
         children.entry(parent_id).or_default().push(Page {
+            state: row.get::<Json<PageState>, _>("state").0,
+            effective: PageState::Active,
             id: row.get("id"),
             parent_id,
             position: row.get("position"),
@@ -41,8 +43,14 @@ pub(crate) async fn list(
         });
     }
     let mut stack = children.remove(&None).unwrap_or_default();
-    while let Some(page) = stack.pop() {
-        if let Some(nested) = children.remove(&Some(page.id)) {
+    while let Some(mut page) = stack.pop() {
+        if !page.effective.inactive() && page.state != PageState::Active {
+            page.effective = page.state;
+        }
+        if let Some(mut nested) = children.remove(&Some(page.id)) {
+            for child in &mut nested {
+                child.effective = page.effective;
+            }
             stack.extend(nested);
         }
         pages.push(page);
@@ -92,6 +100,29 @@ pub(super) async fn apply(
             .await
             .map_err(db_error)?;
         }
+        BlockOperation::SetPageState { id, state } => {
+            let pages = list(tx, doc).await?;
+            let target = pages.iter().find(|p| p.id == *id).ok_or_else(invalid)?;
+            // 비활성 페이지는 본문을 열지 않고 루트의 관리 목록에서만 복구한다.
+            let origin = if target.state.inactive() {
+                None
+            } else {
+                Some(*id)
+            };
+            if current != origin
+                || (target.state == PageState::Active) == (*state == PageState::Active)
+            {
+                return Err(invalid());
+            }
+            ensure_active(tx, doc, target.parent_id).await?;
+            sqlx::query("UPDATE docs_pages SET state=$3 WHERE document_id=$1 AND id=$2")
+                .bind(doc)
+                .bind(id)
+                .bind(state.as_str())
+                .execute(&mut **tx)
+                .await
+                .map_err(db_error)?;
+        }
         BlockOperation::DuplicatePage { id, title: name } => {
             if *id == doc || id.is_nil() {
                 return Err(invalid());
@@ -120,6 +151,7 @@ pub(super) async fn apply(
             position,
         } => {
             let id = current.ok_or_else(invalid)?;
+            ensure_active(tx, doc, *parent_id).await?;
             let pages = list(tx, doc).await?;
             let index: std::collections::HashMap<_, _> = pages.iter().map(|p| (p.id, p)).collect();
             let mut cursor = *parent_id;
@@ -129,48 +161,83 @@ pub(super) async fn apply(
                 }
                 cursor = index.get(&parent).ok_or_else(invalid)?.parent_id;
             }
-            let count = pages
+            // 이동 위치는 화면에 보이는 형제 기준이다. 같은 부모의 보관·휴지통 자리는 비워 둔다.
+            let siblings: Vec<_> = pages.iter().filter(|p| p.parent_id == *parent_id).collect();
+            let mut visible: Vec<_> = siblings
                 .iter()
-                .filter(|p| p.parent_id == *parent_id && p.id != id)
-                .count();
-            if *position < 0 || *position as usize > count {
+                .filter(|p| !p.effective.inactive() && p.id != id)
+                .map(|p| p.id)
+                .collect();
+            let position = usize::try_from(*position).map_err(|_| invalid())?;
+            if position > visible.len() {
                 return Err(invalid());
             }
-            // 먼저 기존 형제 사이의 빈칸을 닫고, 이동 후의 0 기준 순번을 비운다.
+            visible.insert(position, id);
+            let mut visible = visible.into_iter();
+            let mut order = Vec::with_capacity(siblings.len() + 1);
+            for sibling in siblings {
+                order.push(if sibling.effective.inactive() {
+                    sibling.id
+                } else {
+                    visible.next().ok_or_else(invalid)?
+                });
+            }
+            order.extend(visible);
             let old = index.get(&id).ok_or_else(invalid)?;
+            if old.parent_id != *parent_id {
+                sqlx::query(
+                    "UPDATE docs_pages SET position=position-1 WHERE document_id=$1
+                    AND parent_id IS NOT DISTINCT FROM $2 AND position>$3",
+                )
+                .bind(doc)
+                .bind(old.parent_id)
+                .bind(old.position)
+                .execute(&mut **tx)
+                .await
+                .map_err(db_error)?;
+            }
             sqlx::query(
-                "UPDATE docs_pages SET position=position-1 WHERE document_id=$1
-                AND parent_id IS NOT DISTINCT FROM $2 AND position>$3",
-            )
-            .bind(doc)
-            .bind(old.parent_id)
-            .bind(old.position)
-            .execute(&mut **tx)
-            .await
-            .map_err(db_error)?;
-            sqlx::query(
-                "UPDATE docs_pages SET position=position+1 WHERE document_id=$1
-                AND parent_id IS NOT DISTINCT FROM $2 AND position>=$3 AND id<>$4",
+                "UPDATE docs_pages p SET parent_id=$2,position=ord.n::int-1
+                 FROM unnest($3::uuid[]) WITH ORDINALITY ord(id,n)
+                 WHERE p.document_id=$1 AND p.id=ord.id",
             )
             .bind(doc)
             .bind(parent_id)
-            .bind(position)
-            .bind(id)
-            .execute(&mut **tx)
-            .await
-            .map_err(db_error)?;
-            sqlx::query(
-                "UPDATE docs_pages SET parent_id=$3,position=$4 WHERE document_id=$1 AND id=$2",
-            )
-            .bind(doc)
-            .bind(id)
-            .bind(parent_id)
-            .bind(position)
+            .bind(order)
             .execute(&mut **tx)
             .await
             .map_err(db_error)?;
         }
         _ => return Err(invalid()),
+    }
+    Ok(())
+}
+
+// 잠금·보관·휴지통은 문서 접근 회수와 다르다. 409로 원문 보류를 요청한다.
+pub(super) async fn ensure_active(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    page: Option<Uuid>,
+) -> Result<(), DomainError> {
+    let Some(id) = page else { return Ok(()) };
+    let blocked: bool = sqlx::query_scalar(
+        "WITH RECURSIVE path(id,parent_id,state) AS (
+           SELECT id,parent_id,state FROM docs_pages WHERE document_id=$1 AND id=$2
+           UNION
+           SELECT p.id,p.parent_id,p.state FROM docs_pages p JOIN path c ON p.id=c.parent_id
+           WHERE p.document_id=$1
+         ) SELECT EXISTS(SELECT 1 FROM path WHERE state<>'active')",
+    )
+    .bind(doc)
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    if blocked {
+        return Err(DomainError::Conflict {
+            code: "PAGE_NOT_EDITABLE",
+            message: "페이지 상태를 확인해 주세요.".into(),
+        });
     }
     Ok(())
 }
@@ -184,6 +251,28 @@ async fn duplicate(
     name: &str,
     seq: i64,
 ) -> Result<(), DomainError> {
+    // 원본의 상위 경로는 ensure_active에서 검사했다. 자손의 잠금이나 보관을
+    // 활성 사본으로 우회하지 못하도록 같은 문서 잠금 안에서 전체 가지를 확인한다.
+    let blocked: bool = sqlx::query_scalar(
+        "WITH RECURSIVE branch(id,state) AS (
+            SELECT id,state FROM docs_pages WHERE document_id=$1 AND id=$2
+            UNION ALL
+            SELECT p.id,p.state FROM docs_pages p JOIN branch b ON p.parent_id=b.id
+            WHERE p.document_id=$1
+         ) SELECT EXISTS(SELECT 1 FROM branch WHERE state<>'active')",
+    )
+    .bind(doc)
+    .bind(source)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    if blocked {
+        return Err(DomainError::Conflict {
+            code: "PAGE_NOT_EDITABLE",
+            message: "잠금·보관·휴지통 상태의 하위 페이지가 있어 복제할 수 없습니다.".into(),
+        });
+    }
+
     sqlx::query(
         "UPDATE docs_pages sibling SET position=sibling.position+1
          FROM docs_pages src

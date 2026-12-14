@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
+import { ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
 import { displayField } from './propertyFields';
-import { stageNames } from './commands';
+import { stageNames, rowRecords } from './commands';
 import type { Page, PageControls, Property } from './editor';
 import { PropertyDialog, type Target } from './PropertyDialog';
 import { DatabaseAccess } from './ColumnAccess';
@@ -11,8 +11,16 @@ import { StructureLock } from './StructureLock';
 import './database.css';
 
 type Props = { documentId: string; current?: Page; view: PageControls; ready: boolean };
+const timeFormat = (locale: string) => ({
+  date: new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit' }),
+  clock: new Intl.DateTimeFormat(locale, {
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
+  }),
+});
+const times = { ko: timeFormat('ko-KR'), en: timeFormat('en-US') };
 const icons = {
   text: Type, number: Hash, checkbox: SquareCheck, select: Tag, multiSelect: ListChecks, status: CircleDot,
+  autoNumber: ListOrdered, createdBy: UserRound, createdAt: Clock, editedBy: UserRoundPen, editedAt: History,
   date: CalendarDays, dateRange: CalendarRange, url: Link2, email: Mail, phone: Phone,
 };
 
@@ -35,7 +43,7 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
     if (target) {
       const visible =
         target.mode === 'create' ||
-        properties.some((prop) => prop.id === target.propertyId && !prop.readOnly);
+        properties.some((prop) => prop.id === target.propertyId && (target.mode === 'manage' || !prop.readOnly));
       const writable = target.mode === 'cell'
         ? view.pages.some((p) => p.rowId === target.rowId && !p.rowReadOnly)
         : !restricted;
@@ -59,6 +67,23 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
   };
   function cell(row: Page, prop: Property) {
     const value = row.values?.[prop.id];
+    if (prop.kind in rowRecords) {
+      if (value === '미확인' || typeof value !== 'string')
+        return <div className="db-empty">{label('미확인', 'Unknown')}</div>;
+      if (prop.kind === 'createdAt' || prop.kind === 'editedAt') {
+        const format = times[i18n.language === 'en' ? 'en' : 'ko'];
+        const instant = new Date(value);
+        return (
+          <div>
+            <time dateTime={value}>
+              {format.date.format(instant)}{' '}
+              <span>{format.clock.format(instant)}</span>
+            </time>
+          </div>
+        );
+      }
+      return <div>{value === '탈퇴 회원' ? label('탈퇴 회원', 'Former member') : value}</div>;
+    }
     const selected = Array.isArray(value) ? prop.options?.filter((o) => value.includes(o.id)) : undefined;
     const text = Array.isArray(value)
       ? selected?.map((o) => o.stage ? o.name + ' (' + stages[o.stage] + ')' : o.name).join(', ')

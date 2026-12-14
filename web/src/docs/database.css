@@ -129,6 +129,21 @@
   color: var(--nw-text-muted);
 }
 
+.db-panel dt small {
+  display: block;
+  margin-inline-start: 23px;
+  word-break: keep-all;
+}
+.db-panel time {
+  word-break: keep-all;
+}
+.db-panel time span {
+  display: block;
+  font-size: 13px;
+  color: var(--nw-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 /* 권한 재조회 중에는 포털로 열린 입력 창과 본문도 함께 가린다. */
 body.doc-checking-row .doc-layout,
 body.doc-checking-row [role='dialog'],

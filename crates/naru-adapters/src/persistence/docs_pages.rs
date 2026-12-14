@@ -212,13 +212,14 @@ pub(super) async fn apply(
             .map_err(db_error)?;
             if let Some(source) = expected {
                 sqlx::query(
-                    "INSERT INTO docs_rows(document_id,source_id,source_page_id,page_id)
-                     VALUES ($1,$2,$3,$4)",
+                    "INSERT INTO docs_rows(document_id,source_id,source_page_id,page_id,created_seq,edited_seq)
+                     VALUES ($1,$2,$3,$4,$5,$5)",
                 )
                 .bind(doc)
                 .bind(source)
                 .bind(current)
                 .bind(id)
+                .bind(head.head_seq + 1)
                 .execute(&mut **tx)
                 .await
                 .map_err(db_error)?;
@@ -282,13 +283,18 @@ pub(super) async fn apply(
             ).bind(doc).bind(current).bind(&head.limited_sources).bind(&head.rows.sources).fetch_one(&mut **tx).await.map_err(db_error)? {
                 return Err(structure_forbidden());
             }
-            sqlx::query("UPDATE docs_pages SET title=$3 WHERE document_id=$1 AND id=$2")
-                .bind(doc)
-                .bind(current.ok_or_else(invalid)?)
-                .bind(title(name)?)
-                .execute(&mut **tx)
-                .await
-                .map_err(db_error)?;
+            let changed = sqlx::query(
+                "UPDATE docs_pages SET title=$3 WHERE document_id=$1 AND id=$2 AND title<>$3",
+            )
+            .bind(doc)
+            .bind(current.ok_or_else(invalid)?)
+            .bind(title(name)?)
+            .execute(&mut **tx)
+            .await
+            .map_err(db_error)?;
+            if changed.rows_affected() > 0 {
+                properties::records::edit_page(tx, access, head.head_seq + 1).await?;
+            }
         }
         BlockOperation::MovePage {
             parent_id,

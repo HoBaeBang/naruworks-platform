@@ -5,6 +5,8 @@ use std::collections::HashMap;
 mod fields;
 #[path = "docs_options.rs"]
 mod options;
+#[path = "docs_records.rs"]
+pub(super) mod records;
 
 fn invalid() -> DomainError {
     DomainError::Unprocessable {
@@ -46,7 +48,8 @@ fn valid(kind: &str, value: &PropertyValue) -> bool {
 
 pub(crate) enum Scope {
     Package,
-    Page(Uuid, Uuid),
+    // 소유자와 복원 ZIP은 공유 회원의 제한을 적용하지 않는다.
+    Page(Uuid, Option<Uuid>),
 }
 
 // HTTP는 활성·잠금 트리에서 현재 원본 또는 행만 선택한다. 복원 ZIP은 비활성 가지도 담는다.
@@ -58,7 +61,7 @@ pub(crate) async fn load(
 ) -> Result<(), DomainError> {
     let reader = match scope {
         Scope::Package => None,
-        Scope::Page(_, actor) => Some(actor),
+        Scope::Page(_, actor) => actor,
     };
     let (sources, rows): (Vec<Uuid>, Vec<Uuid>) = match scope {
         Scope::Package => (
@@ -107,7 +110,14 @@ pub(crate) async fn load(
     .fetch_all(&mut **tx)
     .await
     .map_err(db_error)?;
+    let mut computed = Vec::new();
+    let mut visible = Vec::new();
     for prop in props {
+        visible.push(prop.get("id"));
+        let automatic = records::computed(prop.get("kind"));
+        if automatic {
+            computed.push(prop.get("id"));
+        }
         index
             .get_mut(&prop.get::<Uuid, _>("page_id"))
             .ok_or_else(invalid)?
@@ -118,7 +128,7 @@ pub(crate) async fn load(
                     .map_err(db_error)?
                     .map(|j| j.0)
                     .unwrap_or_default(),
-                read_only: prop.get("read_only"),
+                read_only: automatic || prop.get::<bool, _>("read_only"),
                 id: prop.get("id"),
                 kind: prop.get("kind"),
                 name: prop.get("name"),
@@ -127,6 +137,15 @@ pub(crate) async fn load(
     if rows.is_empty() {
         return Ok(());
     }
+    records::load(
+        tx,
+        doc,
+        &rows,
+        reader.map(|_| visible.as_slice()),
+        &computed,
+        &mut index,
+    )
+    .await?;
     let values = sqlx::query(
         "SELECT r.page_id,v.property_id,v.value FROM (
             SELECT document_id,source_id,row_id,property_id,value FROM docs_property_values
@@ -210,17 +229,19 @@ pub(super) async fn apply(
                 message: "행의 페이지 상태를 확인해 주세요.".into(),
             });
         }
-        if options::selectable(&kind) {
-            return options::set(tx, doc, source, *property_id, *row_id, &kind, change).await;
+        if records::computed(&kind) {
+            return Err(invalid());
         }
-        if let SetValue { value, .. } = change {
+        let changed = if options::selectable(&kind) {
+            options::set(tx, doc, source, *property_id, *row_id, &kind, change).await?
+        } else if let SetValue { value, .. } = change {
             if !valid(&kind, value) {
                 return Err(invalid());
             }
             sqlx::query(
                 "INSERT INTO docs_property_values(document_id,source_id,row_id,property_id,kind,value)
                  VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT(document_id,row_id,property_id)
-                 DO UPDATE SET value=excluded.value",
+                 DO UPDATE SET value=excluded.value WHERE docs_property_values.value IS DISTINCT FROM excluded.value",
             )
             .bind(doc)
             .bind(source)
@@ -230,7 +251,7 @@ pub(super) async fn apply(
             .bind(Json(value))
             .execute(&mut **tx)
             .await
-            .map_err(db_error)?;
+            .map_err(db_error)?.rows_affected() > 0
         } else {
             sqlx::query(
                 "DELETE FROM docs_property_values
@@ -242,7 +263,14 @@ pub(super) async fn apply(
             .bind(property_id)
             .execute(&mut **tx)
             .await
-            .map_err(db_error)?;
+            .map_err(db_error)?
+            .rows_affected()
+                > 0
+        };
+        if changed {
+            sqlx::query("UPDATE docs_rows SET edited_seq=$3,edited_property_id=$4 WHERE document_id=$1 AND id=$2")
+                .bind(doc).bind(row_id).bind(head.head_seq+1).bind(property_id)
+                .execute(&mut **tx).await.map_err(db_error)?;
         }
         return Ok(());
     }
@@ -342,6 +370,7 @@ pub(super) async fn apply(
             options,
         } => {
             if !(matches!(kind.as_str(), "text" | "number" | "checkbox")
+                || records::computed(kind)
                 || fields::supported(kind)
                 || options::selectable(kind))
                 || options::selectable(kind) != options.is_some()

@@ -438,6 +438,15 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 2. 기존 `POST /api/v1/docs/documents/{id}/blocks`의 `database` 명령을 쓴다. 구조 변경은 원본의 `createProperty`·`renameProperty`·`deleteProperty`로 처리한다. 원본 또는 해당 행에서 `setValue`로 한 값을 저장하고 `clearValue`로 지운다. 값이 잘못되면 422를 반환하며 오류 본문에 입력을 싣지 않는다. [승인 처리](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 새 문자열 셀 변경에 대해 `docs_changes.block_operation`에 동작 구분과 변경 ID·직렬화한 명령의 SHA-256만 남긴다. 이전 명령 형식도 대조해 같은 변경을 재전송할 수 있다.
 3. 구조 잠금과 내용 편집 권한은 값 편집을 허용한다. 행·열별 읽기 전용과 숨김 제한은 조회와 재전송에도 적용한다. 복제 시 두 방식 모두 속성을 새 ID로 만들고 데이터 포함 사본에만 행 값을 연결한다. 복원 ZIP의 `document.json`은 승인된 문자열을 원래 ID에 연결한다.
 
+**4.4 자동 번호 및 생성·수정 기록**
+
+1. [행 기록 마이그레이션](../crates/naru-adapters/migrations/20261215000008_docs_row_records.sql)은 `docs_databases.last_number`와 `docs_rows.row_number`를 추가한다. 기존 행은 보관함과 휴지통을 포함해 원본별 페이지 순서로 1부터 번호를 매긴다. 신규 행은 같은 트랜잭션에서 원본 카운터를 증가시키고 원본 안에서 번호 중복을 금지한다. 실패하면 번호도 되돌린다. 동일 요청 재전송과 복원은 새 번호를 발급하지 않는다.
+2. 생성과 마지막 수정의 승인 순번 `created_seq`·`edited_seq`는 문서 ID와 함께 `docs_changes`를 참조한다. 승인 시각은 잠금 획득 뒤 변경 이력을 삽입하는 SQL의 시작 시각이다. [행 생성](../crates/naru-adapters/src/persistence/docs_pages.rs) 시 두 순번을 같은 값으로 시작한다. 이후 제목, [본문·실행 취소·다시 실행](../crates/naru-adapters/src/persistence/docs_history.rs), [셀 값](../crates/naru-adapters/src/persistence/docs_properties.rs)의 변경은 수정 순번만 갱신한다. 같은 제목·값 재저장, 빈 셀 지우기, 선택 순서만 다른 재저장, 속성 관리·권한·페이지 상태 변경은 수정으로 세지 않는다.
+3. 기존 생성 정보는 행과 원본이 일치하는 `createRow` 승인에서만 가져온다. 행 페이지의 본문·제목 또는 행과 속성이 식별되는 셀 승인에서 마지막 수정 정보를 찾는다. 원본에서 이보다 뒤에 지문만 있는 변경이 있으면 어느 행의 값이 바뀌었는지 알 수 없으므로 수정 정보를 미확인으로 둔다. 이후 행이 확정된 승인으로 다시 표시한다. 생성 근거가 없는 과거 사본은 생성자와 생성 시각을 추정하지 않는다.
+4. 기존 `POST /api/v1/docs/documents/{id}/blocks`의 `database` 명령에서 `createProperty`로 `autoNumber`, `createdBy`, `createdAt`, `editedBy`, `editedAt`을 추가한다. 구조 편집자가 `renameProperty`와 `deleteProperty`를 사용해도 행 기록은 유지한다. 이 열의 `setValue`와 `clearValue`는 소유자도 422로 거부한다. 구조 잠금, 드라이브 권한과 행·열 제한을 먼저 검사한다.
+5. 전체·증분 조회의 `properties`에 `readOnly=true`를 제공한다. [서버](../crates/naru-adapters/src/persistence/docs_records.rs)는 허용된 행·열에 한해 `values`에 십진 정수 문자열, UTC 시각 문자열 또는 회원 표시 이름을 담는다. 회원 ID·이메일은 보내지 않는다. 탈퇴자는 ‘탈퇴 회원’, 근거가 없거나 안전하게 표시할 수 없는 이름은 ‘미확인’으로 표시한다. 마지막으로 바뀐 열인 `edited_property_id`가 숨김이거나 이미 삭제됐으면 공유 회원에게 수정자와 수정 시각도 미확인으로 표시한다. 소유자와 복원 ZIP은 이 제한을 적용하지 않는다.
+6. [복제](../crates/naru-adapters/src/persistence/docs_duplicate.sql)는 원본별 독립 카운터를 만든다. 구조만 복제하면 첫 번호는 1이다. 데이터 포함 사본은 원본 행 번호 순으로 1부터 다시 발급하고 복제 승인 순번을 생성·수정 순번으로 쓴다. 소유자 복원 ZIP의 `document.json`에는 추가된 속성의 값만 담는다. 내부 승인 순번과 회원 ID를 별도 필드로 내보내지 않는다.
+
 **4.4 원본별 구조 잠금**
 
 1. [구조 잠금 마이그레이션](../crates/naru-adapters/migrations/20261215000002_docs_database_structure.sql)은 `docs_databases.structure_locked`를 추가한다. 기존 원본과 새 원본 모두 기본값은 `false`다. 문서 조회의 `pages`와 복원 ZIP의 `document.json`은 원본 페이지에만 `structureLocked`를 담는다. 행은 부모 원본의 상태를 사용한다. 이 필드가 없는 이전 자료는 잠금 해제로 해석한다.

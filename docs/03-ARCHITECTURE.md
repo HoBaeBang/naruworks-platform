@@ -148,7 +148,11 @@ export PATH="$PWD/target/ff-tools/bin:$PATH"
 
 ### 4.3 날짜 경계 & 보존 규칙 (`DEC-096·126·129`)
 - **달력 30일 경계**: 휴지통과 탈퇴 보관 모두 **`Asia/Seoul` 자정 경계, 시작일을 1일째로 산입**해 30일째가 끝나는 자정(`(start_date_kst + 30 days) 00:00:00+09:00`)에 만료 판정.
-- 요청 시점에 실시간 만료 판정을 우선 적용하고, `naru-worker`가 매시간 만료 항목을 영구 삭제 + `deletion_events` 삭제 원장에 기록.
+- 요청 시각을 기준으로 먼저 만료를 판정한다. [만료 처리기](../crates/naru-adapters/src/persistence/expiry.rs)는 워커 시작 시와 매시간 휴지통 항목과 탈퇴 회원을 각각 최대 32건 선택하고, 대상마다 행을 잠근 뒤 만료를 다시 확인한다. 탈퇴 보관 중에도 휴지통 시계는 계속 흐른다.
+- 폴더 삭제 전 하위 항목을 잠근다. 별도로 휴지통에 넣어 보관 기간이 남은 하위 항목은 하위 트리와 함께 분리하고 휴지통 상태를 유지한다. 다른 회원 소유의 자식이나 삭제 범위 밖의 현재 파일 버전이 연결돼 있으면 처리를 보류한다.
+- 삭제하는 항목마다 `drive_item_purged`, 만료 회원에게 `member_purged`를 기록한다. 원장, 데이터 삭제와 객체 회수 예약은 같은 트랜잭션에서 확정한다. 원장에는 UUID와 종류·시각만 기록한다.
+- 보관 중 재가입은 같은 UUID와 정지 상태를 유지한다. 만료 후 가입은 [로그인 처리기](../crates/naru-adapters/src/persistence/auth_repo.rs)가 워커와 같은 정리를 거친 뒤 새 UUID를 발급한다. 표시 이름은 워커가 아직 처리하지 않은 경우에도 만료 시각부터 다시 쓸 수 있다.
+- 관리자 감사 기록의 `actor_id`가 참조하는 회원은 외래 키 제약 때문에 UUID를 남긴다. 이때 Google 식별자와 개인정보를 비식별 값으로 교체하고 설정과 세션을 지운 뒤 `purged_at`을 기록해 로그인과 만료 대상에서 제외한다. 감사 기록이 없는 회원은 행을 삭제한다.
 - 휴지통 복원 시 원래 부모 폴더가 삭제/휴지통 상태이면 **내 드라이브 최상위(`parent_id = NULL`)**로 자동 복원.
 
 ### 4.4 나루닥스 문서와 드라이브
@@ -402,6 +406,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 | | `member_file_shares` | 회원 공유(`file_id`, `grantee_member_id`, `role`(`view`/`edit`), `download_allowed`) |
 | | `public_file_links` | 비회원 공개 링크(`file_id` UNIQUE, `link_key_digest` 128비트+, `enabled`, `download_allowed`) |
 | **운영·감사·잡** | `admin_audit_logs` | 관리자 정지/해제·서비스 숨김/노출 감사 기록(`actor_id`, `action`, `target_type`, `target_id`, `request_id`, `occurred_at`) |
+| | `expiry_object_cleanup` · `docs_package_cleanup` | [회수 예약](../crates/naru-adapters/migrations/20261214000005_retention_expiry.sql)과 재시도 시각 |
 | | `deletion_events` | 백업 복원 후 탈퇴·휴지통 영구 삭제를 재적용하기 위한 삭제 원장(FK 없이 보존) |
 | | `background_jobs` | 썸네일·만료 삭제·임시 파일 정리·백업·경보 등 멱등 잡 상태 테이블 |
 
@@ -439,6 +444,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 
 1. **`naru-worker` 주기/비동기 작업**:
    - **만료 스위프 (매시간)**: 휴지통 30일 만료 삭제 + 탈퇴 30일 보관 만료 삭제(`Asia/Seoul` 자정 경계) + `deletion_events` 기록
+   - **만료 객체 회수**　[회수 처리기](../crates/naru-adapters/src/persistence/expiry_objects.rs)는 일반 파일·썸네일·분할 업로드 조각은 매분, 복원 ZIP·첨부는 기존 문서 주기인 10초마다 대기열별 최대 64건을 처리한다. 저장소와 DB를 공유하는 Unix 워커에서만 삭제한다. 대기열 행을 잠그고 파일·썸네일·첨부·업로드 참조와 키 형식을 확인한다. 심볼릭 링크를 따라가지 않고 상위 경로를 확인한다. 이미 삭제한 대상 파일과 완료·취소로 없어진 업로드 세션 폴더는 성공으로 처리한다. 접근 실패나 참조가 남은 경우 1분 뒤 재시도한다.
    - **일반 파일 버전 정리(매분)**　[저장소 처리기](../crates/naru-adapters/src/persistence/drive_revisions.rs)는 저장 시 현재 버전을 포함해 최신 10개를 남기고 생성 후 30일이 지난 이전 버전을 정리한다. 정확히 30일이면 조회·보관한다. 워커는 새 저장이 없어도 만료된 과거 버전을 한 번에 최대 64개 고른다. 파일 잠금으로 저장과 직렬화하며 잠긴 파일은 다음 주기에 다시 확인한다. 나루닥스 문서와 복원 ZIP은 전용 처리기가 관리한다.
      - [일반 파일 정리 대기열](../crates/naru-adapters/migrations/20261214000001_drive_revision_cleanup.sql)에 과거 버전의 소유자·객체 UUID를 버전 행 삭제와 함께 커밋한다. 새 버전 저장 전에는 한 시간 뒤 회수하도록 등록하고 원본 또는 충돌 사본을 확정할 때 같은 트랜잭션에서 등록을 취소한다.
      - 워커는 주기마다 최대 64건을 한 건씩 잠근다. 버전·첨부·썸네일 참조가 남아 있거나 삭제에 실패한 경우 1분 후 재시도한다. Unix에서는 저장소 아래 디렉터리를 링크를 따라가지 않고 연 뒤 파일을 지운다. 대상 파일만 이미 없는 경우에도 큐에서 제거한다. 상위 경로 장애와 비 Unix 환경에서는 큐를 유지한다.

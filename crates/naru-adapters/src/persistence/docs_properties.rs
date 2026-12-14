@@ -234,6 +234,23 @@ pub(super) async fn apply(
     .await
     .map_err(db_error)?
     .ok_or_else(invalid)?;
+    if let SetRowAccess {
+        row_id,
+        member_id,
+        mode,
+    } = change
+    {
+        return rows::set(
+            tx,
+            doc,
+            source,
+            *row_id,
+            *member_id,
+            mode,
+            head.head_seq + 1,
+        )
+        .await;
+    }
     if let SetColumnAccess {
         member_id,
         property_id,

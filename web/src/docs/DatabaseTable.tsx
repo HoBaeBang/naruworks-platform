@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Database, FileText, Hash, LockKeyhole, Plus, SquareCheck, Type } from 'lucide-react';
 import type { Page, PageControls, Property } from './editor';
 import { PropertyDialog, type Target } from './PropertyDialog';
-import { ColumnAccess } from './ColumnAccess';
+import { DatabaseAccess } from './ColumnAccess';
 import { StructureAccess } from './StructureAccess';
 import { StructureLock } from './StructureLock';
 import './database.css';
@@ -15,21 +15,25 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
   const { i18n } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
   const [target, open] = useState<Target>();
-  const [checkedSeq, checked] = useState(view.columnSeq);
+  const accessSeq = Math.max(view.rowSeq, view.columnSeq);
+  const [checkedSeq, checked] = useState(accessSeq);
   const source = current?.rowId ? view.pages.find((p) => p.id === current.parentId) : current;
   if (!current?.sourceId && !target) return null;
   const structureLocked = source?.structureLocked ?? false;
   const sharedEditable = source?.sharedStructureEditable ?? true;
-  const restricted = !view.isOwner && (!sharedEditable || Boolean(source?.columnsLimited));
+  const restricted = !view.isOwner && (!sharedEditable || Boolean(source?.columnsLimited || source?.rowsLimited));
   const canManage = view.canEdit && !restricted && !structureLocked;
   const properties = source?.properties ?? [];
-  if (!view.checkingColumns && checkedSeq !== view.columnSeq) {
-    checked(view.columnSeq);
+  if (!view.checkingColumns && checkedSeq !== accessSeq) {
+    checked(accessSeq);
     if (target) {
       const visible =
         target.mode === 'create' ||
         properties.some((prop) => prop.id === target.propertyId && !prop.readOnly);
-      if (!source?.sourceId || !visible || (target.mode !== 'cell' && restricted)) open(undefined);
+      const writable = target.mode === 'cell'
+        ? view.pages.some((p) => p.rowId === target.rowId && !p.rowReadOnly)
+        : !restricted;
+      if (!source?.sourceId || !visible || !writable) open(undefined);
     }
   }
   const rows = source
@@ -56,7 +60,7 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
           : label('해제됨', 'Unchecked')
         : value ?? label('비어 있음', 'Empty');
     const content = <span className={value === undefined ? 'db-empty' : undefined}>{text}</span>;
-    return view.canEdit && !prop.readOnly && row.state === 'active' && row.rowId ? (
+    return view.canEdit && !row.rowReadOnly && !prop.readOnly && row.state === 'active' && row.rowId ? (
       <button
         disabled={!ready}
         aria-label={row.title + ' · ' + prop.name + ' · ' + text}
@@ -79,6 +83,14 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
               'Only the document owner can change properties and structure locks.',
             )}
           </span>
+        </div>
+      )}
+      {source?.rowsLimited && view.canEdit && (
+        <div className="db-structure-status" role="status">
+          {label(
+            '행 권한이 적용되어 있습니다. 허용된 행만 편집할 수 있습니다.',
+            'Row permissions apply. Only permitted rows can be edited.',
+          )}
         </div>
       )}
       {source?.columnsLimited && view.canEdit && (
@@ -122,12 +134,23 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
               <Database aria-hidden size={16} />
               {label('데이터베이스', 'Database')}
             </span>
-            {view.canEdit && view.isOwner && source?.sourceId && properties.length > 0 && (
-              <ColumnAccess
+            {view.canEdit && view.isOwner && source?.sourceId && rows.length > 0 && (
+              <DatabaseAccess
+                rows
                 documentId={documentId}
                 pageId={source.id}
                 sourceId={source.sourceId}
-                properties={properties}
+                targets={rows.map((row, i) => ({ id: row.rowId!, name: (i + 1) + ' · ' + row.title }))}
+                view={view}
+                ready={ready}
+              />
+            )}
+            {view.canEdit && view.isOwner && source?.sourceId && properties.length > 0 && (
+              <DatabaseAccess
+                documentId={documentId}
+                pageId={source.id}
+                sourceId={source.sourceId}
+                targets={properties}
                 view={view}
                 ready={ready}
               />
@@ -208,6 +231,7 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
                       <a data-page-link="" href={'/docs/' + documentId + '/pages/' + row.id}>
                         <FileText size={17} aria-hidden />
                         {row.title}
+                        {row.rowReadOnly && <small>{label('읽기 전용', 'Read only')}</small>}
                         {row.state === 'locked' && (
                           <LockKeyhole size={15} aria-label={label('잠김', 'Locked')} />
                         )}

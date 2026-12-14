@@ -139,7 +139,7 @@ impl PgDocsRepository {
         preview: Option<Preview>,
     ) -> Result<sqlx::postgres::PgRow, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
-        self.authorize(&mut tx, access, false).await?;
+        let (_, head) = self.authorize(&mut tx, access, false).await?;
         // 이력에서만 참조하는 파일은 다운로드 대상에서 제외한다.
         let row = sqlx::query(
             "WITH RECURSIVE visible(id) AS (
@@ -151,12 +151,13 @@ impl PgDocsRepository {
              SELECT a.name,a.size_bytes,a.sha256,a.object_key FROM docs_attachments a
           WHERE a.document_id=$1 AND a.id=$2 AND EXISTS(
             SELECT 1 FROM docs_blocks WHERE document_id=$1 AND attachment_id=$2
-                AND (page_id IS NULL OR page_id IN (SELECT id FROM visible)) AND ($3::text IS NULL
+                AND (page_id IS NULL OR (page_id IN (SELECT id FROM visible) AND page_id<>ALL($4))) AND ($3::text IS NULL
                 OR ($3='image' AND image IS NOT NULL) OR ($3='pdf' AND a.pdf)))",
         )
         .bind(access.document_id)
         .bind(id)
         .bind(preview.map(|kind| match kind { Preview::Image => "image", Preview::Pdf => "pdf" }))
+        .bind(&head.rows.hidden)
         .fetch_optional(&mut *tx)
         .await
         .map_err(db_error)?

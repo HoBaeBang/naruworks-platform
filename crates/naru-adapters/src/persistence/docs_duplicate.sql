@@ -38,6 +38,10 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
 ), new_rows AS (
     INSERT INTO docs_rows(document_id,id,source_id,source_page_id,page_id)
     SELECT $1,dst,source_id,source_page_id,page_id FROM row_ids
+), new_row_limits AS (
+    INSERT INTO docs_row_limits(document_id,source_id,row_id,member_id,mode,changed_seq)
+    SELECT $1,r.source_id,r.dst,c.member_id,c.mode,$5
+    FROM row_ids r JOIN docs_row_limits c ON c.document_id=$1 AND c.row_id=r.src
 ), new_values AS (
     INSERT INTO docs_property_values(document_id,source_id,row_id,property_id,kind,value)
     SELECT $1,r.source_id,r.dst,p.dst,v.kind,v.value

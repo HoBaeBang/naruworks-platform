@@ -20,6 +20,7 @@ pub(crate) async fn list(
     tx: &mut Transaction<'_, Postgres>,
     document: Uuid,
     limited_sources: &[Uuid],
+    limits: &naru_core::application::docs::RowLimits,
 ) -> Result<Vec<Page>, DomainError> {
     let rows = sqlx::query(
         "SELECT p.id,p.parent_id,p.position,p.title,to_jsonb(p.state) AS state,
@@ -28,9 +29,10 @@ pub(crate) async fn list(
          LEFT JOIN docs_databases d ON d.document_id=p.document_id AND d.page_id=p.id
          LEFT JOIN docs_properties t ON t.document_id=d.document_id AND t.source_id=d.id AND t.kind='title'
          LEFT JOIN docs_rows r ON r.document_id=p.document_id AND r.page_id=p.id
-         WHERE p.document_id=$1 ORDER BY p.parent_id NULLS FIRST,p.position",
+         WHERE p.document_id=$1 AND p.id<>ALL($2) ORDER BY p.parent_id NULLS FIRST,p.position",
     )
     .bind(document)
+    .bind(&limits.hidden)
     .fetch_all(&mut **tx)
     .await
     .map_err(db_error)?;
@@ -49,6 +51,11 @@ pub(crate) async fn list(
                 && row
                     .get::<Option<Uuid>, _>("source_id")
                     .is_some_and(|source| limited_sources.contains(&source)),
+            row_read_only: limits.read_only.contains(&row.get("id")),
+            rows_limited: row.get::<Option<Uuid>, _>("title_property_id").is_some()
+                && row
+                    .get::<Option<Uuid>, _>("source_id")
+                    .is_some_and(|s| limits.sources.contains(&s)),
             protected_branch: false,
             structure_locked: row.get("structure_locked"),
             source_id: row.get("source_id"),
@@ -82,10 +89,12 @@ pub(crate) async fn list(
         .filter(|page| page.shared_structure_editable == Some(false) || page.columns_limited)
         .map(|page| page.id)
         .collect();
-    if !restricted.is_empty() {
+    if !restricted.is_empty() || limits.seq > 0 {
         let mut ancestors = std::collections::HashSet::new();
         for page in pages.iter_mut().rev() {
-            page.protected_branch = restricted.contains(&page.id)
+            page.protected_branch = page.rows_limited
+                || page.row_read_only
+                || restricted.contains(&page.id)
                 || ancestors.contains(&page.id)
                 || (page.row_id.is_some()
                     && page.parent_id.is_some_and(|id| restricted.contains(&id)));
@@ -223,7 +232,7 @@ pub(super) async fn apply(
             }
         }
         BlockOperation::SetPageState { id, state } => {
-            let pages = list(tx, doc, &head.limited_sources).await?;
+            let pages = list(tx, doc, &head.limited_sources, &head.rows).await?;
             let target = pages.iter().find(|p| p.id == *id).ok_or_else(invalid)?;
             // 비활성 페이지는 본문을 열지 않고 루트의 관리 목록에서만 복구한다.
             let origin = if target.state.inactive() {
@@ -269,8 +278,8 @@ pub(super) async fn apply(
         }
         BlockOperation::RenamePage { title: name } => {
             if !head.is_owner && sqlx::query_scalar::<_,bool>(
-                "SELECT EXISTS(SELECT 1 FROM docs_databases WHERE document_id=$1 AND page_id=$2 AND (NOT shared_structure_editable OR id=ANY($3)))",
-            ).bind(doc).bind(current).bind(&head.limited_sources).fetch_one(&mut **tx).await.map_err(db_error)? {
+                "SELECT EXISTS(SELECT 1 FROM docs_databases WHERE document_id=$1 AND page_id=$2 AND (NOT shared_structure_editable OR id=ANY($3) OR id=ANY($4)))",
+            ).bind(doc).bind(current).bind(&head.limited_sources).bind(&head.rows.sources).fetch_one(&mut **tx).await.map_err(db_error)? {
                 return Err(structure_forbidden());
             }
             sqlx::query("UPDATE docs_pages SET title=$3 WHERE document_id=$1 AND id=$2")
@@ -286,8 +295,13 @@ pub(super) async fn apply(
             position,
         } => {
             let id = current.ok_or_else(invalid)?;
+            if parent_id.is_some_and(|id| {
+                head.rows.read_only.contains(&id) || head.rows.hidden.contains(&id)
+            }) {
+                return Err(rows::forbidden());
+            }
             ensure_active(tx, doc, *parent_id).await?;
-            let pages = list(tx, doc, &head.limited_sources).await?;
+            let pages = list(tx, doc, &head.limited_sources, &head.rows).await?;
             let index: std::collections::HashMap<_, _> = pages.iter().map(|p| (p.id, p)).collect();
             if !head.is_owner && index.get(&id).is_some_and(|p| p.protected_branch) {
                 return Err(structure_forbidden());
@@ -352,6 +366,17 @@ pub(super) async fn apply(
             .execute(&mut **tx)
             .await
             .map_err(db_error)?;
+            // 이동으로 기존 행의 제한을 새로 상속하는 열린 페이지도 즉시 재검사한다.
+            if old.parent_id != *parent_id {
+                sqlx::query(
+                    "WITH RECURSIVE path(id,parent_id) AS (
+                        SELECT id,parent_id FROM docs_pages WHERE document_id=$1 AND id=$2
+                        UNION ALL SELECT p.id,p.parent_id FROM docs_pages p JOIN path a ON p.id=a.parent_id
+                        WHERE p.document_id=$1
+                     ) UPDATE docs_row_limits c SET changed_seq=$3 FROM docs_rows r
+                     WHERE c.document_id=$1 AND r.document_id=$1 AND c.row_id=r.id AND r.page_id IN (SELECT id FROM path)"
+                ).bind(doc).bind(parent_id).bind(head.head_seq+1).execute(&mut **tx).await.map_err(db_error)?;
+            }
         }
         _ => return Err(invalid()),
     }
@@ -409,14 +434,18 @@ async fn duplicate(
                   EXISTS(SELECT 1 FROM branch b JOIN docs_databases d ON d.page_id=b.id AND d.document_id=$1),
                   EXISTS(SELECT 1 FROM docs_rows WHERE document_id=$1 AND page_id=$2),
                   EXISTS(SELECT 1 FROM branch b JOIN docs_databases d ON d.page_id=b.id
-                         WHERE d.document_id=$1 AND (NOT d.shared_structure_editable OR d.id=ANY($3)))",
+                         WHERE d.document_id=$1 AND (NOT d.shared_structure_editable OR d.id=ANY($3) OR d.id=ANY($4)))",
     )
     .bind(doc)
     .bind(source)
     .bind(&head.limited_sources)
+    .bind(&head.rows.sources)
     .fetch_one(&mut **tx)
     .await
     .map_err(db_error)?;
+    if !head.is_owner && restricted {
+        return Err(structure_forbidden());
+    }
     if blocked {
         return Err(DomainError::Conflict {
             code: "PAGE_NOT_EDITABLE",
@@ -424,9 +453,6 @@ async fn duplicate(
         });
     }
 
-    if !head.is_owner && restricted {
-        return Err(structure_forbidden());
-    }
     // 구형 요청이 DB 데이터를 암묵적으로 복사하지 않게 한다. 행 단독 복제는 지원하지 않는다.
     if is_row || has_database != include_data.is_some() {
         return Err(database_guard());

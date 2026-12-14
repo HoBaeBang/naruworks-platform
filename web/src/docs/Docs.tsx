@@ -363,6 +363,7 @@ function PackageDownload({
   );
 }
 function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: string }) {
+  const [generation, restart] = useState(0);
   const [pages, setPages] = useState<PageControls>();
   const [remoteSeq, setRemoteSeq] = useState<number>();
   const [warning, warn] = useState<'pending' | 'conflict'>();
@@ -420,13 +421,18 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         pageId,
         update: setPages,
         warn,
-        redact: (columnSeq, verified) => {
+        reopen: () => { if (active) restart((n) => n + 1); },
+        redact: (columnSeq, rowSeq, verified) => {
           if (!active) return;
           setPages((old) => old && {
             ...old,
             columnSeq,
+            rowSeq,
             checkingColumns: !verified,
-            pages: verified ?? old.pages.map((p) => ({ ...p, properties: [], values: {} })),
+            inactivePages: verified?.inactivePages ?? [],
+            pages: verified?.pages ?? (rowSeq > old.headSeq
+              ? []
+              : old.pages.map((p) => ({ ...p, properties: [], values: {} }))),
             run: () => false,
           });
         },
@@ -436,7 +442,10 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
       active = false;
       stop();
     };
-  }, [id, scope.sessionId, pageId]);
+  }, [id, scope.sessionId, pageId, generation]);
+  useEffect(() => {
+    if (!pages?.checkingColumns) document.body.classList.remove('doc-checking-row');
+  }, [pages]);
   const rename = useMutation({
     mutationFn: () =>
       save<{ title: string }>(scope, documents + '/' + id, 'PATCH', {
@@ -548,7 +557,10 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         </p>
       )}
       {pageId && pages && !inactive && (
-        <h1 className="doc-page-title">{current?.title}</h1>
+        <h1 className="doc-page-title">
+          {current?.title}
+          {current?.rowReadOnly && <small>{label('읽기 전용', 'Read only')}</small>}
+        </h1>
       )}
       {doc && !pageId && (
         <form

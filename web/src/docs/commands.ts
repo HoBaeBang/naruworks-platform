@@ -15,9 +15,10 @@ export type Replace = {
 };
 export type PageState = 'active' | 'locked' | 'archived' | 'trashed';
 export type PropertyKind = 'text' | 'number' | 'checkbox';
-export type ColumnMode = 'inherit' | 'readOnly' | 'hidden';
+export type AccessMode = 'inherit' | 'readOnly' | 'hidden';
 export type DatabaseChange =
-  | { action: 'setColumnAccess'; propertyId: string; memberId: string; mode: ColumnMode }
+  | { action: 'setRowAccess'; rowId: string; memberId: string; mode: AccessMode }
+  | { action: 'setColumnAccess'; propertyId: string; memberId: string; mode: AccessMode }
   | { action: 'setSharedStructure'; editable: boolean }
   | { action: 'setStructureLock'; locked: boolean }
   | { action: 'createProperty'; kind: PropertyKind; name: string }

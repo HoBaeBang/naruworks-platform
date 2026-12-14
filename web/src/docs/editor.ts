@@ -62,7 +62,13 @@ export type Snapshot = {
     text: string;
   }[];
 };
-type Pending = { paragraph: Paragraph; after: string; payload: string; approved?: number };
+type Pending = {
+  paragraph: Paragraph;
+  after: string;
+  payload: string;
+  approved?: number;
+  rejected?: boolean;
+};
 
 type StructuralEdit = {
   source: Paragraph;
@@ -113,8 +119,7 @@ export function mountEditor(
   let history: Pick<Snapshot, 'undo' | 'redo'> = { undo: null, redo: null };
   let undoAfterSave = false;
   let refresh = false;
-  let pageRejected = false;
-  let superseded = false;
+  let superseded: HistoryControls['superseded'];
   const drafts = () => [task, ...queued].flatMap((op) => (op?.draft ? [op.draft] : []));
   const ordered = () => [...paragraphs.values()];
   const locked = () => stopped || conflict || refresh || undoAfterSave || Boolean(task) || !canEdit;
@@ -248,7 +253,7 @@ export function mountEditor(
     beginHistory(action, item);
   }
   function beginHistory(action: HistoryAction, item: HistoryTarget) {
-    superseded = false;
+    superseded = undefined;
     const list = ordered();
     const source = paragraphs.get(item.blockId) ?? list[0];
     task = {
@@ -280,7 +285,7 @@ export function mountEditor(
       canEdit,
       () => {
         if (!stopped && !conflict) {
-          superseded = false;
+          superseded = undefined;
           if (p.row.dataset.kind?.startsWith('heading')) content.refreshToc();
           report('저장 중');
           publishHistory();
@@ -323,7 +328,7 @@ export function mountEditor(
     if (operation.action === 'add' || operation.action === 'split' || operation.action === 'attach')
       content.expand(source);
     tools.close();
-    superseded = false;
+    superseded = undefined;
     localEdit?.apply();
     const edit: StructuralEdit = {
       source,
@@ -583,6 +588,24 @@ export function mountEditor(
     for (const p of paragraphs.values()) p.view.setProps({ editable: () => false });
   }
 
+  function movingOrDeleting() {
+    const op = task?.operation;
+    return (
+      op?.action === 'move' ||
+      op?.action === 'delete' ||
+      (op?.action === 'batch' && op.command !== 'duplicate')
+    );
+  }
+
+  function cancelBlockEdit() {
+    // 화면에서 선택한 위치를 새 구조에 그대로 적용하거나 이동된 블록을 지우지 않는다.
+    task = undefined;
+    undoAfterSave = false;
+    superseded = 'block';
+    refresh = true;
+    pauseHistory();
+  }
+
   // 한 번에 한 요청만 보낸다. 응답을 받지 못한 경우 같은 ID와 본문을 재전송한다.
   async function sync() {
     if (stopped || conflict || busy) return;
@@ -597,7 +620,7 @@ export function mountEditor(
       // 붙여넣기와 마크다운 변환 직전의 원문을 먼저 승인받고 이후 입력은 다음 저장으로 분리한다.
       const staged = task?.beforeText !== undefined ? task : undefined;
       const local = staged?.source ?? blocks.find((p) => p.dirty);
-      if (!pending && local && !task?.payload && local.base !== staged?.beforeText) {
+      if (!refresh && !pending && local && !task?.payload && local.base !== staged?.beforeText) {
         const after = staged?.beforeText ?? local.text;
         pending = {
           paragraph: local,
@@ -612,7 +635,7 @@ export function mountEditor(
         };
       }
       const op = pending;
-      if (op && !op.approved) {
+      if (op && !op.approved && !op.rejected) {
         report('저장 중');
         const response = await change(sessionId, path + '/changes', {
           method: 'POST',
@@ -682,11 +705,33 @@ export function mountEditor(
           (!snapshot.fullSnapshot || !edit.receipt || snapshot.headSeq < edit.receipt.seq)
         )
           return;
-        if (!edit && task && snapshot.fullSnapshot) {
+        if (op?.rejected) {
+          // 삭제·종류 변경으로 원문을 숨길 수 있는 구조 변경은 보류 화면에 적용하지 않는다.
+          if (!snapshot.fullSnapshot && !task) {
+            for (const block of snapshot.blocks) {
+              const p = paragraphs.get(block.blockId);
+              if (p && p !== op.paragraph && !p.dirty) {
+                p.replace(block.text, snapshot.headSeq);
+                p.applyMarks(block.marks ?? []);
+              }
+            }
+            content.refreshToc();
+          }
           hold();
           return;
         }
         if (op && (!op.approved || snapshot.headSeq < op.approved)) return;
+        // 대기하던 명령은 자신의 본문 저장만 추가된 경우에만 새 순번을 사용한다.
+        if (
+          op &&
+          movingOrDeleting() &&
+          (op.approved !== head + 1 || snapshot.headSeq !== op.approved || snapshot.fullSnapshot)
+        )
+          cancelBlockEdit();
+        if (!edit && task && snapshot.fullSnapshot) {
+          hold();
+          return;
+        }
         const updates = new Map(snapshot.blocks.map((b) => [b.blockId, b]));
         if (snapshot.fullSnapshot && blocks.some((p) => p.dirty && !updates.has(p.id))) {
           hold();
@@ -757,8 +802,6 @@ export function mountEditor(
         head = snapshot.headSeq;
         publishPages(snapshot);
         history = { undo: snapshot.undo, redo: snapshot.redo };
-        if (refresh && !rejected && !pageRejected) superseded = true;
-        pageRejected = false;
         const replaced = edit?.operation.action === 'replace';
         if (edit?.history || refresh || (replaced && !undoAfterSave))
           resumeHistory(edit?.history?.blockId);
@@ -771,7 +814,7 @@ export function mountEditor(
           if (approved && approved === head && history.undo?.seq === approved) {
             beginHistory('undo', history.undo);
           } else {
-            superseded = approved !== head;
+            superseded = approved !== head ? 'history' : undefined;
             resumeHistory();
           }
         }
@@ -791,6 +834,30 @@ export function mountEditor(
       if (fatal(error)) deny();
       else if (
         error instanceof ApiError &&
+        error.status === 409 &&
+        error.code === 'DOC_RESYNC_REQUIRED' &&
+        pending &&
+        !pending.approved &&
+        !pending.rejected
+      ) {
+        // 원문과 최초 범위를 유지한 채 조회만 재시도한다.
+        pending.rejected = true;
+        pauseHistory();
+        refresh = true;
+        delay = 0;
+      } else if (
+        error instanceof ApiError &&
+        error.status === 409 &&
+        error.code === 'DOC_RESYNC_REQUIRED' &&
+        movingOrDeleting() &&
+        task?.payload &&
+        !task.receipt &&
+        !pending
+      ) {
+        cancelBlockEdit();
+        delay = 0;
+      } else if (
+        error instanceof ApiError &&
         (error.status === 409 || error.status === 422) &&
         task &&
         ['createPage', 'renamePage', 'movePage'].includes(task.operation.action) &&
@@ -799,7 +866,6 @@ export function mountEditor(
         !pending
       ) {
         pages?.warn('conflict');
-        pageRejected = true;
         task = undefined;
         undoAfterSave = false;
         refresh = true;
@@ -882,6 +948,7 @@ export function mountEditor(
         !task.receipt
       ) {
         // 다른 탭의 후속 변경을 대상으로 실행 취소를 자동 재시도하지 않는다.
+        superseded = 'history';
         task = undefined;
         refresh = true;
         report('재연결 중');

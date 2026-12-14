@@ -62,7 +62,22 @@ pub(super) async fn verify_toc(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::Toc).await;
 }
 
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_concurrency() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_concurrency).await;
+}
+
+async fn verify_concurrency(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Concurrency).await;
+}
+
 enum Suite {
+    Concurrency,
     Toc,
     Pages,
     PublicLinks,
@@ -199,7 +214,8 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             "templates": matches!(suite, Suite::Templates),
             "origin": format!("http://{addr}"),"doc":doc,"file":file,"member":guest.member,
             "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite,"tocSuite":toc_suite, "mediaSuite":media_suite,
-            "pagesSuite":matches!(suite,Suite::Pages)
+            "pagesSuite":matches!(suite,Suite::Pages),
+            "concurrency":matches!(suite,Suite::Concurrency)
         })
     };
     if sessions {
@@ -282,7 +298,11 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         assert_eq!(text, "두 번째 기기에서 저장");
         return;
     }
-    if presentation || toc_suite || media_suite || matches!(suite, Suite::Pages) {
+    if presentation
+        || toc_suite
+        || media_suite
+        || matches!(suite, Suite::Pages | Suite::Concurrency)
+    {
         return;
     }
     if editor_suite {

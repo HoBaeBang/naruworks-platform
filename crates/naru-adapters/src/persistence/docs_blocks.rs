@@ -24,7 +24,7 @@ impl PgDocsRepository {
         let id = access.document_id;
         let operation = serde_json::to_string(&change.operation).map_err(|_| invalid())?;
         if let Some(row) = sqlx::query(
-            "SELECT seq,block_id,base_seq,block_operation,created_block_id FROM docs_changes
+            "SELECT seq,page_id,block_id,base_seq,block_operation,created_block_id FROM docs_changes
              WHERE document_id=$1 AND actor_id=$2 AND change_id=$3",
         )
         .bind(id)
@@ -34,7 +34,8 @@ impl PgDocsRepository {
         .await
         .map_err(db_error)?
         {
-            if row.get::<Uuid, _>("block_id") != change.block_id
+            if row.get::<Option<Uuid>, _>("page_id") != access.page_id
+                || row.get::<Uuid, _>("block_id") != change.block_id
                 || row.get::<i64, _>("base_seq") != change.base_seq
                 || row.get::<Option<String>, _>("block_operation").as_deref()
                     != Some(operation.as_str())
@@ -57,7 +58,16 @@ impl PgDocsRepository {
         let created_block_id;
         let mut previous = None;
         let body: String;
-        if let BlockOperation::Undo { target_seq } | BlockOperation::Redo { target_seq } =
+        if matches!(
+            change.operation,
+            BlockOperation::CreatePage { .. }
+                | BlockOperation::RenamePage { .. }
+                | BlockOperation::MovePage { .. }
+        ) {
+            pages::apply(&mut tx, access, seq, &change).await?;
+            created_block_id = None;
+            body = String::new();
+        } else if let BlockOperation::Undo { target_seq } | BlockOperation::Redo { target_seq } =
             &change.operation
         {
             created_block_id = None;
@@ -83,7 +93,8 @@ impl PgDocsRepository {
                     .unwrap_or_default();
         } else if let BlockOperation::Replace(request) = &change.operation {
             created_block_id = None;
-            let (text, before) = replace::apply(&mut tx, id, seq, change.block_id, request).await?;
+            let (text, before) =
+                replace::apply(&mut tx, access, seq, change.block_id, request).await?;
             previous = Some(before);
             body = text;
         } else {
@@ -130,9 +141,9 @@ impl PgDocsRepository {
             };
             let converting = matches!(change.operation, BlockOperation::Convert { .. })
                 .then_some(change.block_id);
-            previous = Some(history::capture(&mut tx, id, copy_text, seq, converting).await?);
+            previous = Some(history::capture(&mut tx, access, copy_text, seq, converting).await?);
             (body, created_block_id) =
-                apply_command(&mut tx, id, seq, change.block_id, change.operation).await?;
+                apply_command(&mut tx, access, seq, change.block_id, change.operation).await?;
         }
         sqlx::query("UPDATE docs_documents SET head_seq=$2,structure_seq=$2 WHERE id=$1")
             .bind(id)
@@ -140,13 +151,13 @@ impl PgDocsRepository {
             .execute(&mut *tx)
             .await
             .map_err(db_error)?;
-        sqlx::query("INSERT INTO docs_changes(document_id,seq,actor_id,change_id,block_id,base_seq,body,body_sha256,block_operation,created_block_id)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
+        sqlx::query("INSERT INTO docs_changes(document_id,seq,actor_id,change_id,block_id,base_seq,body,body_sha256,block_operation,created_block_id,page_id)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
             .bind(id).bind(seq).bind(access.member_id).bind(change.change_id).bind(change.block_id)
             .bind(change.base_seq).bind(&body).bind(Sha256::digest(body.as_bytes()).to_vec())
-            .bind(operation).bind(created_block_id).execute(&mut *tx).await.map_err(db_error)?;
+            .bind(operation).bind(created_block_id).bind(access.page_id).execute(&mut *tx).await.map_err(db_error)?;
         if let Some(before) = previous {
-            let after = history::capture(&mut tx, id, &[], seq, None).await?;
+            let after = history::capture(&mut tx, access, &[], seq, None).await?;
             history::record(&mut tx, access, seq, before, after).await?;
         }
         sqlx::query("UPDATE drive_items SET updated_at=now() WHERE id=$1")
@@ -164,19 +175,20 @@ impl PgDocsRepository {
 
 async fn apply_command(
     tx: &mut Transaction<'_, Postgres>,
-    id: Uuid,
+    access: DocumentAccess,
     seq: i64,
     block_id: Uuid,
     operation: BlockOperation,
 ) -> Result<(String, Option<Uuid>), DomainError> {
+    let id = access.document_id;
     let mut created_block_id = None;
     let row = sqlx::query(
             "SELECT position,body,kind,checked,marks,cells,parent_id,
                     EXISTS(SELECT 1 FROM docs_blocks WHERE document_id=$1 AND parent_id=$2) AS has_children
-             FROM docs_blocks WHERE document_id=$1 AND id=$2",
+             FROM docs_blocks WHERE document_id=$1 AND id=$2 AND page_id IS NOT DISTINCT FROM $3",
         )
         .bind(id)
-        .bind(block_id)
+        .bind(block_id).bind(access.page_id)
         .fetch_optional(&mut **tx)
         .await
         .map_err(db_error)?
@@ -345,8 +357,8 @@ async fn apply_command(
         } => {
             // 같은 문서의 서로 다른 블록을 문서 순서대로 한 번씩만 허용한다.
             let ids: Vec<_> = ranges.iter().map(|r| r.block_id).collect();
-            let rows=sqlx::query("SELECT id,kind,body,marks FROM docs_blocks WHERE document_id=$1 AND id=ANY($2) ORDER BY position")
-                .bind(id).bind(&ids).fetch_all(&mut **tx).await.map_err(db_error)?;
+            let rows=sqlx::query("SELECT id,kind,body,marks FROM docs_blocks WHERE document_id=$1 AND id=ANY($2) AND page_id IS NOT DISTINCT FROM $3 ORDER BY position")
+                .bind(id).bind(&ids).bind(access.page_id).fetch_all(&mut **tx).await.map_err(db_error)?;
             if rows.len() != ranges.len() || matches!(kind.as_str(), "date" | "page") {
                 return Err(invalid());
             }
@@ -479,15 +491,15 @@ async fn apply_command(
             };
             let new_id = Uuid::new_v4();
             sqlx::query(
-                "UPDATE docs_blocks SET position=position+1 WHERE document_id=$1 AND position>$2",
+                "UPDATE docs_blocks SET position=position+1 WHERE document_id=$1 AND position>$2 AND page_id IS NOT DISTINCT FROM $3",
             )
             .bind(id)
-            .bind(position)
+            .bind(position).bind(access.page_id)
             .execute(&mut **tx)
             .await
             .map_err(db_error)?;
-            sqlx::query("INSERT INTO docs_blocks(document_id,id,position,body,kind,last_seq,parent_id,marks,attachment_id,image,media) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
-                    .bind(id).bind(new_id).bind(position+1).bind(text).bind(new_kind).bind(seq).bind(parent).bind(Json(next_marks)).bind(attachment_id).bind(description).bind(media_info)
+            sqlx::query("INSERT INTO docs_blocks(document_id,id,position,body,kind,last_seq,parent_id,marks,attachment_id,image,media,page_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
+                    .bind(id).bind(new_id).bind(position+1).bind(text).bind(new_kind).bind(seq).bind(parent).bind(Json(next_marks)).bind(attachment_id).bind(description).bind(media_info).bind(access.page_id)
                     .execute(&mut **tx).await.map_err(db_error)?;
             created_block_id = Some(new_id);
         }
@@ -552,7 +564,7 @@ async fn apply_command(
                 .map_err(db_error)?;
         }
         op => {
-            created_block_id = selection::apply(tx, id, seq, block_id, op).await?;
+            created_block_id = selection::apply(tx, access, seq, block_id, op).await?;
         }
     }
 

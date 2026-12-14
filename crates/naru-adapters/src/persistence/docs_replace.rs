@@ -11,21 +11,22 @@ struct Update {
 // 승인 순번이 일치하는 문서에서 다시 검색한다. 클라이언트가 보낸 본문이나 변경 목록을 신뢰하지 않는다.
 pub(super) async fn apply(
     tx: &mut Transaction<'_, Postgres>,
-    doc: Uuid,
+    access: DocumentAccess,
     seq: i64,
     first: Uuid,
     request: &inline::Replacement,
 ) -> Result<(String, Vec<history::State>), DomainError> {
+    let doc = access.document_id;
     request.validate()?;
     let rows = sqlx::query(
         "SELECT id,kind,body,marks,cells FROM docs_blocks
-        WHERE document_id=$1 AND ($2 OR id=$3) AND (kind='table' OR strpos(body,$4)>0)
+        WHERE document_id=$1 AND page_id IS NOT DISTINCT FROM $5 AND ($2 OR id=$3) AND (kind='table' OR strpos(body,$4)>0)
         ORDER BY position",
     )
     .bind(doc)
     .bind(request.all)
     .bind(first)
-    .bind(&request.query)
+    .bind(&request.query).bind(access.page_id)
     .fetch_all(&mut **tx)
     .await
     .map_err(db_error)?;
@@ -66,7 +67,7 @@ pub(super) async fn apply(
         .filter(|u| u.id == first)
         .ok_or_else(invalid)?;
     let ids: Vec<_> = updates.iter().map(|u| u.id).collect();
-    let before = history::capture(tx, doc, &ids, seq, None).await?;
+    let before = history::capture(tx, access, &ids, seq, None).await?;
     sqlx::query(
         "UPDATE docs_blocks b SET body=u.body,marks=u.marks,cells=u.cells,last_seq=$3
         FROM jsonb_to_recordset($2::jsonb) AS u(id uuid,body text,marks jsonb,cells jsonb)

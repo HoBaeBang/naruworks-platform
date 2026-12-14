@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 #[derive(Clone, Copy)]
 pub struct DocumentAccess {
+    pub page_id: Option<Uuid>,
     pub document_id: Uuid,
     pub member_id: Uuid,
     pub session_id: Uuid,
@@ -27,7 +28,17 @@ pub struct HistoryTarget {
     pub block_id: Uuid,
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    pub id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub position: i32,
+    pub title: String,
+}
+
 pub struct DocumentSnapshot {
+    pub pages: Vec<Page>,
     pub undo: Option<HistoryTarget>,
     pub redo: Option<HistoryTarget>,
     pub full_snapshot: bool,
@@ -159,6 +170,18 @@ pub struct FormatRange {
 #[derive(serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
+    CreatePage {
+        id: Uuid,
+        title: String,
+    },
+    RenamePage {
+        title: String,
+    },
+    MovePage {
+        #[serde(rename = "parentId")]
+        parent_id: Option<Uuid>,
+        position: i32,
+    },
     Replace(inline::Replacement),
     SetMediaDescription {
         description: String,

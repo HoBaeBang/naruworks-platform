@@ -101,10 +101,10 @@ impl PgDocsRepository {
         }
         let doc = access.document_id;
         let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM docs_blocks WHERE document_id=$1 AND id=$2)",
+            "SELECT EXISTS(SELECT 1 FROM docs_blocks WHERE document_id=$1 AND id=$2 AND page_id IS NOT DISTINCT FROM $3)",
         )
         .bind(doc)
-        .bind(upload.block_id)
+        .bind(upload.block_id).bind(access.page_id)
         .fetch_one(&mut *tx)
         .await
         .map_err(db_error)?;

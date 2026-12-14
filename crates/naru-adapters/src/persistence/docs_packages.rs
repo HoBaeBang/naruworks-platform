@@ -24,6 +24,8 @@ fn hash(bytes: &[u8]) -> String {
 #[serde(rename_all = "camelCase")]
 struct Block {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    page_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     attachment_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     image: Option<naru_core::application::docs::ImageDescription>,
@@ -52,6 +54,8 @@ struct Document {
     drive_file_id: Uuid,
     title: String,
     snapshot_seq: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pages: Vec<naru_core::application::docs::Page>,
     blocks: Vec<Block>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<naru_core::application::docs::Attachment>,
@@ -101,10 +105,48 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
             })
             .collect::<String>()
     );
-    let mut csv = String::from("position,blockId,lastSeq,kind,parentId,checked,text\r\n");
+    let mut csv = String::new();
+    let mut current = None;
+    let pages: std::collections::HashMap<_, _> = doc.pages.iter().map(|p| (p.id, p)).collect();
+    if !pages.is_empty() {
+        csv.push_str("pageId,pageParentId,pagePosition,pageTitle,");
+    }
+    csv.push_str("position,blockId,lastSeq,kind,parentId,checked,text\r\n");
     let mut levels = std::collections::HashMap::<Uuid, usize>::new();
     let mut counters = std::collections::HashMap::<Option<Uuid>, usize>::new();
     for b in &doc.blocks {
+        if let Some(id) = b.page_id {
+            let page = pages.get(&id).ok_or_else(|| failed(()))?;
+            let parent = page.parent_id.unwrap_or(doc.document_id);
+            if current != Some(id) {
+                current = Some(id);
+                levels.clear();
+                counters.clear();
+                markdown.push_str("# ");
+                for ch in page.title.chars() {
+                    if ch.is_ascii_punctuation() {
+                        markdown.push('\\');
+                    }
+                    markdown.push(ch);
+                }
+                markdown.push_str(&format!(
+                    "\n\n<!-- page {id} parent {parent} position {} -->\n\n",
+                    page.position
+                ));
+            }
+            let guard = if page.title.starts_with(['=', '+', '-', '@']) {
+                "'"
+            } else {
+                ""
+            };
+            csv.push_str(&format!(
+                "{id},{parent},{},\"{guard}{}\",",
+                page.position,
+                page.title.replace('"', "\"\"")
+            ));
+        } else if !pages.is_empty() {
+            csv.push_str(&format!("{},,,,", doc.document_id));
+        }
         let level = match b.parent_id {
             Some(parent) => levels.get(&parent).copied().ok_or_else(|| failed(()))? + 1,
             None => 0,
@@ -334,15 +376,20 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     if !PgSharingRepository::is_item_active_chain_tx(&mut tx, file).await? {
         return Ok(None);
     }
+    let pages = super::docs_repo::pages::list(&mut tx, id).await?;
     let blocks = sqlx::query(
-        "SELECT id,attachment_id,image,media,parent_id,kind,language,checked,marks,cells,position,last_seq,body FROM docs_blocks WHERE document_id=$1 ORDER BY position",
+        "SELECT page_id,id,attachment_id,image,media,parent_id,kind,language,checked,marks,cells,position,last_seq,body FROM docs_blocks
+         LEFT JOIN unnest($2::uuid[]) WITH ORDINALITY AS tree(page,rank) ON page_id=tree.page
+         WHERE document_id=$1 ORDER BY tree.rank NULLS FIRST,position",
     )
     .bind(id)
+    .bind(pages.iter().map(|p|p.id).collect::<Vec<_>>())
     .fetch_all(&mut *tx)
     .await
     .map_err(failed)?
     .into_iter()
     .map(|r| Block {
+        page_id:r.get("page_id"),
         attachment_id:r.get("attachment_id"),
         media:r.get::<Option<sqlx::types::Json<naru_core::application::docs::Media>>,_>("media").map(|j|j.0),
         image:r.get::<Option<sqlx::types::Json<naru_core::application::docs::ImageDescription>>,_>("image").map(|j|j.0),
@@ -366,6 +413,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
             drive_file_id: file,
             title: row.get("name"),
             snapshot_seq: row.get("head_seq"),
+            pages,
             blocks,
             attachments,
         },

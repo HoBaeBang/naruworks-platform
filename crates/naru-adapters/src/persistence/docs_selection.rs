@@ -157,15 +157,16 @@ fn relocate(
 // 단일·다중 명령 모두 같은 문서 잠금 안에서 부모와 순서를 함께 갱신한다.
 pub(super) async fn apply(
     tx: &mut Transaction<'_, Postgres>,
-    document: Uuid,
+    access: DocumentAccess,
     seq: i64,
     first: Uuid,
     operation: BlockOperation,
 ) -> Result<Option<Uuid>, DomainError> {
+    let document = access.document_id;
     let rows = sqlx::query_as::<_, RowId>(
-        "SELECT id,parent_id FROM docs_blocks WHERE document_id=$1 ORDER BY position",
+        "SELECT id,parent_id FROM docs_blocks WHERE document_id=$1 AND page_id IS NOT DISTINCT FROM $2 ORDER BY position",
     )
-    .bind(document)
+    .bind(document).bind(access.page_id)
     .fetch_all(&mut **tx)
     .await
     .map_err(db_error)?;
@@ -225,8 +226,8 @@ pub(super) async fn apply(
                 }
                 let (sources, targets): (Vec<_>, Vec<_>) = copies.into_iter().unzip();
                 sqlx::query(
-                    "INSERT INTO docs_blocks(document_id,id,position,body,kind,language,checked,marks,cells,attachment_id,image,media,last_seq)
-                     SELECT b.document_id,c.target,b.position+$4,b.body,b.kind,b.language,b.checked,b.marks,b.cells,b.attachment_id,b.image,b.media,$5
+                    "INSERT INTO docs_blocks(document_id,id,position,body,kind,language,checked,marks,cells,attachment_id,image,media,last_seq,page_id)
+                     SELECT b.document_id,c.target,b.position+$4,b.body,b.kind,b.language,b.checked,b.marks,b.cells,b.attachment_id,b.image,b.media,$5,b.page_id
                      FROM docs_blocks b JOIN unnest($2::uuid[],$3::uuid[]) c(source,target) ON b.id=c.source
                      WHERE b.document_id=$1"
                 ).bind(document).bind(sources).bind(targets).bind(rows.len() as i32).bind(seq)

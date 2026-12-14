@@ -716,6 +716,24 @@ async fn docs_bookmark_access_history_and_export() {
     isolated(bookmarks::verify).await;
 }
 
+#[path = "docs/pages.rs"]
+mod pages;
+
+#[tokio::test]
+async fn docs_page_tree_isolation_and_package() {
+    isolated(pages::verify).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_pages() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    isolated(browser::verify_pages).await;
+}
+
 #[tokio::test]
 async fn docs_media_permissions_history_and_export() {
     isolated(attachments::media).await;

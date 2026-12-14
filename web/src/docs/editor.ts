@@ -5,7 +5,7 @@ import {
   type HistoryControls,
   type HistoryTarget,
 } from './history';
-import { controls, type Operation, type Replace } from './commands';
+import { controls, type Operation, type PageOperation, type Replace } from './commands';
 import { ApiError, change, get, getSession } from '../api';
 import { isEmptyBlock, isSource } from './paragraph';
 import { bindBookmarks } from './bookmarks';
@@ -26,7 +26,15 @@ export type FindControls = {
   replace: (p: Paragraph, op: Replace) => boolean;
   result?: 'stale' | 'invalid' | 'done';
 };
+export type Page = { id: string; parentId: string | null; title: string; position: number };
+export type PageControls = {
+  pages: Page[];
+  canEdit: boolean;
+  headSeq: number;
+  run: (op: PageOperation) => boolean;
+};
 export type Snapshot = {
+  pages?: Page[];
   driveFileId: string;
   title: string;
   isOwner: boolean;
@@ -75,7 +83,13 @@ export function mountEditor(
   dirtyTitle?: () => boolean,
   showHistory?: (state: HistoryControls) => void,
   showFind?: (state: FindControls) => void,
+  pages?: {
+    pageId?: string;
+    update: (controls: PageControls) => void;
+    warn: (reason: 'conflict' | 'pending') => void;
+  },
 ) {
+  const pageId = pages?.pageId;
   const path = '/docs/documents/' + encodeURIComponent(id);
   const abort = new AbortController();
   const paragraphs = new Map<string, Paragraph>();
@@ -93,6 +107,7 @@ export function mountEditor(
   let history: Pick<Snapshot, 'undo' | 'redo'> = { undo: null, redo: null };
   let undoAfterSave = false;
   let refresh = false;
+  let pageRejected = false;
   let superseded = false;
   const drafts = () => [task, ...queued].flatMap((op) => (op?.draft ? [op.draft] : []));
   const ordered = () => [...paragraphs.values()];
@@ -507,7 +522,12 @@ export function mountEditor(
       throw new ApiError(401, 'SESSION_CHANGED');
     sessionId = session.sessionId;
     const snapshot = await get<Snapshot>(
-      path + (after < 0 ? '' : '?afterSeq=' + after),
+      path +
+        (pageId
+          ? '?pageId=' + encodeURIComponent(pageId) + (after < 0 ? '' : '&afterSeq=' + after)
+          : after < 0
+            ? ''
+            : '?afterSeq=' + after),
       abort.signal,
     );
     if (head >= 0 && snapshot.canEdit !== canEdit) throw new ApiError(403, 'ACCESS_CHANGED');
@@ -564,6 +584,7 @@ export function mountEditor(
           after,
           payload: JSON.stringify({
             changeId: crypto.randomUUID(),
+            ...(pageId ? { pageId } : {}),
             blockId: local.id,
             baseSeq: local.seq,
             ...difference(local.base, after),
@@ -609,11 +630,13 @@ export function mountEditor(
             edit.operation.action === 'attach'
               ? new URLSearchParams({
                   changeId: crypto.randomUUID(),
+                  ...(pageId ? { pageId } : {}),
                   blockId: edit.source.id,
                   baseSeq: String(head),
                 }).toString()
               : JSON.stringify({
                   changeId: crypto.randomUUID(),
+                  ...(pageId ? { pageId } : {}),
                   blockId: edit.history?.blockId ?? edit.source.id,
                   baseSeq: head,
                   operation: edit.operation,
@@ -712,8 +735,10 @@ export function mountEditor(
         if (conflict) return;
         if (edit) task = queued.shift();
         head = snapshot.headSeq;
+        publishPages(snapshot);
         history = { undo: snapshot.undo, redo: snapshot.redo };
-        if (refresh && !rejected) superseded = true;
+        if (refresh && !rejected && !pageRejected) superseded = true;
+        pageRejected = false;
         const replaced = edit?.operation.action === 'replace';
         if (edit?.history || refresh || (replaced && !undoAfterSave))
           resumeHistory(edit?.history?.blockId);
@@ -745,6 +770,21 @@ export function mountEditor(
       if (stopped) return;
       if (fatal(error)) deny();
       else if (
+        error instanceof ApiError &&
+        (error.status === 409 || error.status === 422) &&
+        task &&
+        ['createPage', 'renamePage', 'movePage'].includes(task.operation.action) &&
+        task.payload &&
+        !task.receipt &&
+        !pending
+      ) {
+        pages?.warn('conflict');
+        pageRejected = true;
+        task = undefined;
+        undoAfterSave = false;
+        refresh = true;
+        delay = 0;
+      } else if (
         error instanceof ApiError &&
         (error.status === 409 || error.status === 422) &&
         task?.operation.action === 'replace' &&
@@ -884,6 +924,7 @@ export function mountEditor(
       head = target = doc.headSeq;
       canEdit = doc.canEdit;
       rebuild(doc);
+      publishPages(doc);
       publishFind();
       history = { undo: doc.undo, redo: doc.redo };
       publishHistory();
@@ -891,6 +932,17 @@ export function mountEditor(
     } catch {
       deny();
     }
+  }
+  function publishPages(snapshot: Snapshot) {
+    pages?.update({
+      pages: snapshot.pages ?? [],
+      canEdit,
+      headSeq: head,
+      run: (operation) => {
+        const first = ordered()[0];
+        return Boolean(first && snapshot.headSeq === head && !unsaved() && issue(first, operation));
+      },
+    });
   }
   function unsaved() {
     return (
@@ -916,6 +968,12 @@ export function mountEditor(
       e.target.closest('a[href]') &&
       unsaved()
     ) {
+      if (e.target.closest('[data-page-link]')) {
+        e.preventDefault();
+        e.stopPropagation();
+        pages?.warn('pending');
+        return;
+      }
       if (
         !window.confirm(
           document.documentElement.lang === 'en'

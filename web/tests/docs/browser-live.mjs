@@ -1,3 +1,4 @@
+import { pages } from './pages.mjs';
 import { toc } from './toc.mjs';
 import { media } from './media.mjs';
 import { bookmarks } from './bookmarks.mjs';
@@ -310,7 +311,9 @@ try {
   };
   const address = url + '/docs/' + input.doc;
   const reader = (track) => open(input.guest, true, track);
-  if (input.mediaSuite) {
+  if (input.pagesSuite) {
+    await pages(await open(input.owner), address, step, () => open(input.guest, true), input.file, input.member, () => open(input.owner));
+  } else if (input.mediaSuite) {
     // 첨부 검사를 편집기 검사와 분리한다. 공유 권한 변경은 마지막에 한다.
     const owner = await open(input.owner);
     await attachments(owner, url, step);
@@ -359,7 +362,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
+      /(?:pages|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

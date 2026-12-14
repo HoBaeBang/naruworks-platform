@@ -54,6 +54,9 @@ impl PgDocsRepository {
         if change.base_seq != head.head_seq {
             return Err(resync());
         }
+        if !matches!(change.operation, BlockOperation::SetPageState { .. }) {
+            pages::ensure_active(&mut tx, id, access.page_id).await?;
+        }
         let seq = head.head_seq + 1;
         let created_block_id;
         let mut previous = None;
@@ -61,6 +64,7 @@ impl PgDocsRepository {
         if matches!(
             change.operation,
             BlockOperation::CreatePage { .. }
+                | BlockOperation::SetPageState { .. }
                 | BlockOperation::RenamePage { .. }
                 | BlockOperation::MovePage { .. }
         ) {

@@ -100,6 +100,7 @@ impl PgDocsRepository {
             return self.apply_structure(access, change).await;
         }
         let doc = access.document_id;
+        pages::ensure_active(&mut tx, doc, access.page_id).await?;
         let exists: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM docs_blocks WHERE document_id=$1 AND id=$2 AND page_id IS NOT DISTINCT FROM $3)",
         )
@@ -141,9 +142,16 @@ impl PgDocsRepository {
         self.authorize(&mut tx, access, false).await?;
         // 이력에서만 참조하는 파일은 다운로드 대상에서 제외한다.
         let row = sqlx::query(
-            "SELECT a.name,a.size_bytes,a.sha256,a.object_key FROM docs_attachments a
+            "WITH RECURSIVE visible(id) AS (
+                SELECT id FROM docs_pages WHERE document_id=$1 AND parent_id IS NULL AND state IN ('active','locked')
+                UNION ALL
+                SELECT p.id FROM docs_pages p JOIN visible v ON p.parent_id=v.id
+                WHERE p.document_id=$1 AND p.state IN ('active','locked')
+             )
+             SELECT a.name,a.size_bytes,a.sha256,a.object_key FROM docs_attachments a
           WHERE a.document_id=$1 AND a.id=$2 AND EXISTS(
-            SELECT 1 FROM docs_blocks WHERE document_id=$1 AND attachment_id=$2 AND ($3::text IS NULL
+            SELECT 1 FROM docs_blocks WHERE document_id=$1 AND attachment_id=$2
+                AND (page_id IS NULL OR page_id IN (SELECT id FROM visible)) AND ($3::text IS NULL
                 OR ($3='image' AND image IS NOT NULL) OR ($3='pdf' AND a.pdf)))",
         )
         .bind(access.document_id)

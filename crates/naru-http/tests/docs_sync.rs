@@ -916,3 +916,11 @@ async fn browser_live_pages() {
 async fn docs_media_permissions_history_and_export() {
     isolated(attachments::media).await;
 }
+
+#[path = "docs/page_state.rs"]
+mod page_state;
+
+#[tokio::test]
+async fn docs_page_lifecycle_preserves_subtrees() {
+    isolated(page_state::verify).await;
+}

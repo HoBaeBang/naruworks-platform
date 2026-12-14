@@ -166,7 +166,7 @@ impl PgDocsRepository {
         let rows = sqlx::query(
             "SELECT seq, previous_block_seq, applied_start, input_end - input_start AS removed, inserted_units
              FROM docs_changes WHERE document_id=$1 AND block_id=$2 AND seq>$3
-               AND (block_operation IS NULL OR block_operation::jsonb->>'action' NOT IN ('createPage','renamePage','movePage'))
+               AND (block_operation IS NULL OR block_operation::jsonb->>'action' NOT IN ('createPage','renamePage','movePage','setPageState'))
              ORDER BY seq LIMIT $4"
         )
         .bind(id)
@@ -494,16 +494,40 @@ impl DocsRepository for PgDocsRepository {
         .fetch_one(&mut *tx)
         .await
         .map_err(db_error)?;
-        let pages = pages::list(&mut tx, access.document_id).await?;
+        let all = pages::list(&mut tx, access.document_id).await?;
+        let page_state = all
+            .iter()
+            .find(|p| Some(p.id) == access.page_id)
+            .map(|p| p.effective)
+            .unwrap_or_default();
+        let mut pages = Vec::new();
+        let mut inactive_pages = Vec::new();
+        // 복원 목록은 편집자가 루트를 열 때만 제공한다. 숨겨진 자손을 따로 노출하지 않는다.
+        let mut active = std::collections::HashSet::new();
+        for page in all {
+            if page.effective.inactive() {
+                if head.can_edit
+                    && access.page_id.is_none()
+                    && page.parent_id.is_none_or(|id| active.contains(&id))
+                {
+                    inactive_pages.push(page);
+                }
+            } else {
+                if page.effective == naru_core::application::docs::PageState::Active {
+                    active.insert(page.id);
+                }
+                pages.push(page);
+            }
+        }
         let full_snapshot = after.is_none_or(|seq| seq < structure_seq);
         let blocks = sqlx::query(
             "SELECT b.id, parent_id, kind, language, checked, marks, cells, body, last_seq, b.image, b.media,
               CASE WHEN a.id IS NOT NULL THEN jsonb_build_object('pdf',a.pdf,'id',a.id,'name',a.name,'size',a.size_bytes,'mime',a.mime,'sha256',a.sha256) END AS attachment
             FROM docs_blocks b LEFT JOIN docs_attachments a ON a.document_id=b.document_id AND a.id=b.attachment_id
-            WHERE b.document_id = $1 AND last_seq > $2 AND b.page_id IS NOT DISTINCT FROM $3 ORDER BY position",
+            WHERE b.document_id = $1 AND last_seq > $2 AND b.page_id IS NOT DISTINCT FROM $3 AND NOT $4 ORDER BY position",
         )
         .bind(access.document_id)
-        .bind(if full_snapshot{-1}else{after.unwrap_or(-1)}).bind(access.page_id)
+        .bind(if full_snapshot{-1}else{after.unwrap_or(-1)}).bind(access.page_id).bind(page_state.inactive())
         .fetch_all(&mut *tx)
         .await
         .map_err(db_error)?
@@ -519,13 +543,16 @@ impl DocsRepository for PgDocsRepository {
             last_seq: r.get("last_seq"),
         })
         .collect();
-        let (undo, redo) = if head.can_edit {
-            history::targets(&mut tx, access).await?
-        } else {
-            (None, None)
-        };
+        let (undo, redo) =
+            if head.can_edit && page_state == naru_core::application::docs::PageState::Active {
+                history::targets(&mut tx, access).await?
+            } else {
+                (None, None)
+            };
         tx.commit().await.map_err(db_error)?;
         Ok(DocumentSnapshot {
+            page_state,
+            inactive_pages,
             pages,
             undo,
             redo,
@@ -584,6 +611,7 @@ impl DocsRepository for PgDocsRepository {
             tx.commit().await.map_err(db_error)?;
             return Ok(row.get("seq"));
         }
+        pages::ensure_active(&mut tx, id, access.page_id).await?;
         if change.base_seq > head.head_seq {
             return Err(resync());
         }

@@ -160,3 +160,45 @@
     min-width: 40px;
   }
 }
+.page-actions,
+.page-actions section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.page-actions {
+  max-height: 62vh;
+  overflow: auto;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.page-actions h3,
+.page-actions strong {
+  font-weight: 600;
+}
+.page-actions p,
+.page-lock {
+  color: var(--nw-text-muted);
+}
+.page-actions .drive-controls {
+  justify-content: flex-end;
+}
+.page-actions > .drive-btn {
+  justify-content: flex-start;
+}
+.restore-page {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: center;
+}
+.restore-page .drive-btn {
+  flex-shrink: 0;
+}
+.page-lock {
+  gap: 4px;
+}
+.page-inactive a {
+  color: var(--nw-accent-text);
+}

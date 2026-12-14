@@ -1,3 +1,4 @@
+import { pageState, pendingState } from './page-state.mjs';
 import { expect } from '@playwright/test';
 
 export async function pages(page, address, step, reader, file, member, editor) {
@@ -95,11 +96,13 @@ export async function pages(page, address, step, reader, file, member, editor) {
   await expect(body).toHaveText('미승인 관람 안내');
   await expect(guest.locator('.ProseMirror')).toHaveText('미승인 관람 안내');
   await page.unroute('**/changes');
+  await pageState(page, guest, other, address, step, shot);
   await title('방문 안내', '제목 변경');
   await expect(link('방문 안내', other)).toBeVisible();
   await expect(other.locator('.ProseMirror').first()).toContainText('전시 안내');
   await expect(guest.locator('.doc-page-title')).toHaveText('방문 안내');
   step('권한 회수 즉시 본문과 경로 제거');
+  await pendingState(page, guest, address, file, member);
   const session = await page.request.get(new URL(address).origin + '/api/v1/auth/session');
   const res = await page.request.delete(
     new URL(address).origin + '/api/v1/drive/files/' + file + '/shares/' + member,
@@ -108,6 +111,7 @@ export async function pages(page, address, step, reader, file, member, editor) {
   expect(res.status()).toBe(204);
   await expect(guest.locator('output')).toHaveText('연결 종료', { timeout: 10000 });
   await expect(guest.locator('.doc-tree,.doc-page-title,.doc-path,.ProseMirror')).toHaveCount(0);
+  await expect(guest.locator('body')).not.toContainText('회수 전 미승인 본문');
   step('영어와 다크 모드에서 모바일 직접 진입과 재열기');
   await body.fill('안내 데스크는 오전 10시에 문을 엽니다.');
   await saved();
@@ -124,4 +128,10 @@ export async function pages(page, address, step, reader, file, member, editor) {
   await expect(link('방문 안내')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await shot('mobile');
+  await button('Manage page').click();
+  await expect(button('Lock page', dialog)).toBeVisible();
+  await expect(button('Archive page', dialog)).toBeVisible();
+  await expect(button('Move to trash', dialog)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
 }

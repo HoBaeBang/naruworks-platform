@@ -117,6 +117,10 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
     for b in &doc.blocks {
         if let Some(id) = b.page_id {
             let page = pages.get(&id).ok_or_else(|| failed(()))?;
+            // 복원용 JSON·첨부는 모두 유지하고 읽기용 Markdown·CSV에서만 비활성 가지를 뺀다.
+            if page.effective.inactive() {
+                continue;
+            }
             let parent = page.parent_id.unwrap_or(doc.document_id);
             if current != Some(id) {
                 current = Some(id);

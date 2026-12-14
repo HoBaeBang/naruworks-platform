@@ -13,7 +13,9 @@ export type Replace = {
   cell?: [number, number];
   sources: boolean;
 };
+export type PageState = 'active' | 'locked' | 'archived' | 'trashed';
 export type PageOperation =
+  | { action: 'setPageState'; id: string; state: PageState }
   | { action: 'createPage'; id: string; title: string }
   | { action: 'renamePage'; title: string }
   | { action: 'movePage'; parentId: string | null; position: number };

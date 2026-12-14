@@ -28,9 +28,38 @@ pub struct HistoryTarget {
     pub block_id: Uuid,
 }
 
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PageState {
+    #[default]
+    Active,
+    Locked,
+    Archived,
+    Trashed,
+}
+
+impl PageState {
+    pub fn inactive(self) -> bool {
+        matches!(self, Self::Archived | Self::Trashed)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Locked => "locked",
+            Self::Archived => "archived",
+            Self::Trashed => "trashed",
+        }
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
+    #[serde(default)]
+    pub state: PageState,
+    #[serde(skip)]
+    pub effective: PageState,
     pub id: Uuid,
     pub parent_id: Option<Uuid>,
     pub position: i32,
@@ -38,6 +67,8 @@ pub struct Page {
 }
 
 pub struct DocumentSnapshot {
+    pub page_state: PageState,
+    pub inactive_pages: Vec<Page>,
     pub pages: Vec<Page>,
     pub undo: Option<HistoryTarget>,
     pub redo: Option<HistoryTarget>,
@@ -175,6 +206,10 @@ pub enum BlockOperation {
     CreatePage {
         id: Uuid,
         title: String,
+    },
+    SetPageState {
+        id: Uuid,
+        state: PageState,
     },
     RenamePage {
         title: String,

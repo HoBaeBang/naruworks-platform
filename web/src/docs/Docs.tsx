@@ -585,8 +585,14 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
           )}
         </p>
       )}
-      {database && pages && current && (
-        <DatabaseTable documentId={id} source={current} view={pages} />
+      {pages && pageId && (
+        <DatabaseTable
+          key={pageId}
+          documentId={id}
+          current={current}
+          view={pages}
+          ready={synced && state === '저장됨'}
+        />
       )}
       <div className="doc-body" hidden={Boolean(database)} ref={root} />
     </section>

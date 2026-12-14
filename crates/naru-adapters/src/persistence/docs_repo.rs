@@ -30,6 +30,8 @@ mod blocks;
 mod history;
 #[path = "docs_pages.rs"]
 pub(crate) mod pages;
+#[path = "docs_properties.rs"]
+pub(crate) mod properties;
 use super::drive_repo::PgDriveRepository;
 use super::sharing_repo::PgSharingRepository;
 use naru_core::application::docs::{StorageFolder, templates};
@@ -166,7 +168,7 @@ impl PgDocsRepository {
         let rows = sqlx::query(
             "SELECT seq, previous_block_seq, applied_start, input_end - input_start AS removed, inserted_units
              FROM docs_changes WHERE document_id=$1 AND block_id=$2 AND seq>$3
-               AND (block_operation IS NULL OR block_operation::jsonb->>'action' NOT IN ('createPage','createDatabase','createRow','duplicatePage','renamePage','movePage','setPageState'))
+               AND (block_operation IS NULL OR block_operation::jsonb->>'action' NOT IN ('database','createPage','createDatabase','createRow','duplicatePage','renamePage','movePage','setPageState'))
              ORDER BY seq LIMIT $4"
         )
         .bind(id)
@@ -518,6 +520,15 @@ impl DocsRepository for PgDocsRepository {
                 }
                 pages.push(page);
             }
+        }
+        if let Some(page) = access.page_id {
+            properties::load(
+                &mut tx,
+                access.document_id,
+                &mut pages,
+                properties::Scope::Page(page),
+            )
+            .await?;
         }
         let full_snapshot = after.is_none_or(|seq| seq < structure_seq);
         let blocks = sqlx::query(

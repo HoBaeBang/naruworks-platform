@@ -380,7 +380,14 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     if !PgSharingRepository::is_item_active_chain_tx(&mut tx, file).await? {
         return Ok(None);
     }
-    let pages = super::docs_repo::pages::list(&mut tx, id).await?;
+    let mut pages = super::docs_repo::pages::list(&mut tx, id).await?;
+    super::docs_repo::properties::load(
+        &mut tx,
+        id,
+        &mut pages,
+        super::docs_repo::properties::Scope::Package,
+    )
+    .await?;
     let blocks = sqlx::query(
         "SELECT page_id,id,attachment_id,image,media,parent_id,kind,language,checked,marks,cells,position,last_seq,body FROM docs_blocks
          LEFT JOIN unnest($2::uuid[]) WITH ORDINALITY AS tree(page,rank) ON page_id=tree.page

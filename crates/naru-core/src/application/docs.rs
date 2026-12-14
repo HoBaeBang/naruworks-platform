@@ -55,7 +55,56 @@ impl PageState {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct Property {
+    pub id: Uuid,
+    pub kind: String,
+    pub name: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum PropertyValue {
+    Text(String),
+    Checked(bool),
+}
+
+#[derive(serde::Serialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum DatabaseChange {
+    CreateProperty {
+        kind: String,
+        name: String,
+    },
+    RenameProperty {
+        property_id: Uuid,
+        name: String,
+    },
+    DeleteProperty {
+        property_id: Uuid,
+        confirm: bool,
+    },
+    SetValue {
+        property_id: Uuid,
+        row_id: Uuid,
+        value: PropertyValue,
+    },
+    ClearValue {
+        property_id: Uuid,
+        row_id: Uuid,
+    },
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct Page {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub properties: Vec<Property>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub values: std::collections::BTreeMap<Uuid, PropertyValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -209,6 +258,11 @@ pub struct FormatRange {
 #[derive(serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
+    Database {
+        #[serde(rename = "sourceId")]
+        source_id: Uuid,
+        change: DatabaseChange,
+    },
     CreateDatabase {
         id: Uuid,
         title: String,

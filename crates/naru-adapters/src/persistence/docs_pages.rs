@@ -41,6 +41,8 @@ pub(crate) async fn list(
         children.entry(parent_id).or_default().push(Page {
             state: row.get::<Json<PageState>, _>("state").0,
             effective: PageState::Active,
+            properties: Vec::new(),
+            values: Default::default(),
             source_id: row.get("source_id"),
             title_property_id: row.get("title_property_id"),
             row_id: row.get("row_id"),
@@ -115,6 +117,9 @@ pub(super) async fn apply(
     sqlx::query("SELECT 1 FROM docs_blocks WHERE document_id=$1 AND id=$2 AND page_id IS NOT DISTINCT FROM $3")
         .bind(doc).bind(change.block_id).bind(current).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(resync)?;
     match &change.operation {
+        BlockOperation::Database { source_id, change } => {
+            properties::apply(tx, doc, current.ok_or_else(invalid)?, *source_id, change).await?;
+        }
         BlockOperation::CreatePage { id, title: name }
         | BlockOperation::CreateDatabase { id, title: name }
         | BlockOperation::CreateRow {

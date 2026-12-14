@@ -1,58 +1,159 @@
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Database, FileText, LockKeyhole, Type } from 'lucide-react';
-import type { Page, PageControls } from './editor';
+import { Database, FileText, Hash, LockKeyhole, Plus, SquareCheck, Type } from 'lucide-react';
+import type { Page, PageControls, Property } from './editor';
+import { PropertyDialog, type Target } from './PropertyDialog';
+import './database.css';
 
-type Props = { documentId: string; source: Page; view: PageControls };
+type Props = { documentId: string; current?: Page; view: PageControls; ready: boolean };
+const icons = { text: Type, number: Hash, checkbox: SquareCheck };
 
-export function DatabaseTable({ documentId, source, view }: Props) {
+export function DatabaseTable({ documentId, current, view, ready }: Props) {
   const { i18n } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
-  const rows = view.pages.filter(
-    (page) => page.rowId && page.sourceId === source.sourceId && page.parentId === source.id,
-  );
+  const [target, open] = useState<Target>();
+  const source = current?.rowId ? view.pages.find((p) => p.id === current.parentId) : current;
+  if (!current?.sourceId && !target) return null;
+  const properties = source?.properties ?? [];
+  const rows = source
+    ? view.pages.filter(
+        (page) => page.rowId && page.sourceId === source.sourceId && page.parentId === source.id,
+      )
+    : [];
+  const header = (prop: Property) => {
+    const Icon = icons[prop.kind];
+    return (
+      <>
+        <Icon aria-hidden size={15} />
+        {prop.name}
+      </>
+    );
+  };
+  function cell(row: Page, prop: Property) {
+    const value = row.values?.[prop.id];
+    const text =
+      typeof value === 'boolean'
+        ? value
+          ? label('선택됨', 'Checked')
+          : label('해제됨', 'Unchecked')
+        : value ?? label('비어 있음', 'Empty');
+    const content = <span className={value === undefined ? 'db-empty' : undefined}>{text}</span>;
+    return view.canEdit && row.state === 'active' && row.rowId ? (
+      <button
+        disabled={!ready}
+        aria-label={row.title + ' · ' + prop.name + ' · ' + text}
+        onClick={() => open({ mode: 'cell', propertyId: prop.id, rowId: row.rowId! })}
+      >
+        {content}
+      </button>
+    ) : (
+      <div>{content}</div>
+    );
+  }
   return (
-    <table className="doc-database">
-      <caption>
-        <Database aria-hidden size={16} />
-        {label('데이터베이스', 'Database')}
-      </caption>
-      <thead>
-        <tr>
-          <th scope="col">
-            <Type aria-hidden size={16} />
-            {label('제목', 'Title')}
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        {!rows.length && (
-          <tr>
-            <td>
-              <p>
-                {view.canEdit
-                  ? label(
-                      '위의 행 추가를 눌러 첫 페이지를 만드세요.',
-                      'Select Add row above to create the first page.',
-                    )
-                  : label('아직 행이 없습니다.', 'No rows yet.')}
-              </p>
-            </td>
-          </tr>
-        )}
-        {rows.map((row) => (
-          <tr key={row.rowId}>
-            <td>
-              <a data-page-link="" href={'/docs/' + documentId + '/pages/' + row.id}>
-                <FileText size={17} aria-hidden />
-                {row.title}
-                {row.state === 'locked' && (
-                  <LockKeyhole size={15} aria-label={label('잠김', 'Locked')} />
+    <div className="db-panel">
+      {!current ? null : current.rowId ? (
+        <dl>
+          {properties.map((prop) => (
+            <div key={prop.id}>
+              <dt>{header(prop)}</dt>
+              <dd>{cell(current, prop)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <>
+          <div className="db-heading">
+            <span>
+              <Database aria-hidden size={16} />
+              {label('데이터베이스', 'Database')}
+            </span>
+            {view.canEdit && (
+              <button
+                className="drive-btn"
+                disabled={!ready}
+                onClick={() => open({ mode: 'create' })}
+              >
+                <Plus size={16} aria-hidden />
+                {label('속성 추가', 'Add property')}
+              </button>
+            )}
+          </div>
+          <div className="db-scroll">
+            <table
+              className="doc-database"
+              aria-label={label('데이터베이스', 'Database')}
+              style={{ minWidth: 184 + 160 * properties.length }}
+            >
+              <thead>
+                <tr>
+                  <th scope="col">
+                    <Type aria-hidden size={16} />
+                    {label('제목', 'Title')}
+                  </th>
+                  {properties.map((prop) => (
+                    <th key={prop.id} scope="col">
+                      {view.canEdit ? (
+                        <button
+                          disabled={!ready}
+                          onClick={() => open({ mode: 'manage', propertyId: prop.id })}
+                        >
+                          {header(prop)}
+                        </button>
+                      ) : (
+                        header(prop)
+                      )}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {!rows.length && (
+                  <tr>
+                    <td colSpan={1 + properties.length}>
+                      <p>
+                        {view.canEdit
+                          ? label(
+                              '위의 행 추가를 눌러 첫 페이지를 만드세요.',
+                              'Select Add row above to create the first page.',
+                            )
+                          : label('아직 행이 없습니다.', 'No rows yet.')}
+                      </p>
+                    </td>
+                  </tr>
                 )}
-              </a>
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+                {rows.map((row) => (
+                  <tr key={row.rowId}>
+                    <td>
+                      <a data-page-link="" href={'/docs/' + documentId + '/pages/' + row.id}>
+                        <FileText size={17} aria-hidden />
+                        {row.title}
+                        {row.state === 'locked' && (
+                          <LockKeyhole size={15} aria-label={label('잠김', 'Locked')} />
+                        )}
+                      </a>
+                    </td>
+                    {properties.map((prop) => (
+                      <td key={prop.id}>{cell(row, prop)}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      {target && (
+        <PropertyDialog
+          target={target}
+          view={view}
+          sourceId={source?.sourceId}
+          properties={properties}
+          rows={rows}
+          ready={ready}
+          close={() => open(undefined)}
+        />
+      )}
+    </div>
   );
 }

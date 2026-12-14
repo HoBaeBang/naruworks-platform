@@ -7,12 +7,14 @@ use axum::http::{Request, StatusCode, header};
 use futures_util::StreamExt;
 use naru_adapters::identity::google::{HttpGoogleOidcClient, InMemoryOAuthTxStore};
 use naru_adapters::persistence::account_repo::PgAccountRepository;
+use naru_adapters::persistence::admin_repo::PgAdminRepository;
 use naru_adapters::persistence::{
     auth_repo::PgAuthRepository, catalog_repo::PgCatalogRepository, docs_repo::PgDocsRepository,
     drive_repo::PgDriveRepository, run_migrations, sharing_repo::PgSharingRepository,
 };
 use naru_adapters::storage::local::LocalObjectStore;
 use naru_core::application::account_service::AccountService;
+use naru_core::application::admin_service::AdminService;
 use naru_core::application::{
     auth_service::AuthService, catalog_service::CatalogService, drive_service::DriveService,
     ports::SystemClock, sharing_service::SharingService,
@@ -126,6 +128,14 @@ fn router(pool: &PgPool, key: &str) -> Router {
     )
 }
 fn router_with_store(pool: &PgPool, key: &str, store: LocalObjectStore) -> Router {
+    router_with_admin(pool, key, store, None)
+}
+fn router_with_admin(
+    pool: &PgPool,
+    key: &str,
+    store: LocalObjectStore,
+    admin: Option<Uuid>,
+) -> Router {
     let clock = Arc::new(SystemClock);
     build_router(AppState {
         auth_service: Some(Arc::new(AuthService::new(
@@ -138,7 +148,11 @@ fn router_with_store(pool: &PgPool, key: &str, store: LocalObjectStore) -> Route
             Arc::new(InMemoryOAuthTxStore::new()),
             clock.clone(),
             key.to_owned(),
-            vec![],
+            admin.map(|id| id.to_string()).into_iter().collect(),
+        ))),
+        admin_service: Some(Arc::new(AdminService::new(
+            Arc::new(PgAdminRepository::new(pool.clone())),
+            clock.clone(),
         ))),
         sharing_service: Some(Arc::new(SharingService::new(
             Arc::new(PgSharingRepository::new(pool.clone())),
@@ -165,6 +179,85 @@ fn router_with_store(pool: &PgPool, key: &str, store: LocalObjectStore) -> Route
         ))),
         ..Default::default()
     })
+}
+
+#[tokio::test]
+async fn document_polling_preserves_idle_deadline() {
+    isolated(verify_document_activity).await;
+}
+
+async fn verify_document_activity(pool: &PgPool, fixture: Fixture) {
+    let Fixture {
+        key,
+        owner,
+        guest,
+        doc,
+        ..
+    } = fixture;
+    let app = router(pool, &key);
+    let path = format!("/api/v1/docs/documents/{doc}");
+    sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs'")
+        .execute(pool)
+        .await
+        .unwrap();
+
+    // 최초 열기만 활동으로 기록한다. 변경 조회와 재연결은 다른 사용자의 동작으로도 발생한다.
+    let activity = |member: Uuid| {
+        sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(
+            "SELECT last_activity_at FROM sessions WHERE member_id=$1",
+        )
+        .bind(member)
+        .fetch_one(pool)
+    };
+    sqlx::query(
+        "UPDATE sessions SET login_started_at=now()-interval '8 days',
+                 last_activity_at=now()-interval '6 days'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let previous = activity(guest.member).await.unwrap();
+    assert_eq!(
+        guest
+            .request(&app, "/api/v1/drive/shared-with-me", None)
+            .await
+            .0,
+        200
+    );
+    assert!(activity(guest.member).await.unwrap() > previous);
+    let idle = activity(owner.member).await.unwrap();
+    let poll = "/api/v1/drive/shared-with-me?poll=true";
+    assert_eq!(owner.request(&app, poll, None).await.0, 200);
+    assert_eq!(activity(owner.member).await.unwrap(), idle);
+    let changes = format!("{path}?afterSeq=0");
+    assert_eq!(owner.request(&app, &changes, None).await.0, 200);
+    assert_eq!(activity(owner.member).await.unwrap(), idle);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let server = app.clone();
+    let handle = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let mut ws = owner
+        .socket(&addr, &path, &format!("http://{addr}"))
+        .await
+        .unwrap();
+    assert_eq!(event(&mut ws).await, Some(json!({"headSeq":0})));
+    assert_eq!(activity(owner.member).await.unwrap(), idle);
+
+    assert_eq!(owner.request(&app, &path, None).await.0, 200);
+    assert!(activity(owner.member).await.unwrap() > idle);
+
+    sqlx::query("UPDATE sessions SET last_activity_at=now()-interval '7 days' WHERE member_id=$1")
+        .bind(owner.member)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(event(&mut ws).await, None);
+    let (status, body) = owner.request(&app, &changes, None).await;
+    assert_eq!(owner.request(&app, poll, None).await.0, 401);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["code"], "SESSION_EXPIRED");
+    handle.abort();
 }
 
 #[tokio::test]
@@ -329,6 +422,13 @@ async fn verify(pool: &PgPool, fixture: Fixture) {
         .execute(pool)
         .await
         .unwrap();
+    let shared = "/api/v1/drive/shared-with-me";
+    let poll = format!("{shared}?poll=true");
+    let listed = guest.request(&app, shared, None).await;
+    assert_eq!(listed.0, 200);
+    assert_eq!(listed.1["items"][0]["fileId"], file.to_string());
+    assert_eq!(listed.1["items"][0]["effectiveRole"], "view");
+    assert_eq!(guest.request(&app, &poll, None).await, listed);
     assert_eq!(guest.request(&app, &path, None).await.1["canEdit"], false);
     let change = |block: Uuid, base: i64, text: &str| json!({"blockId":block,"changeId":Uuid::new_v4(),"baseSeq":base,"text":text});
     let first = change(a, 0, "첫 문단");
@@ -436,17 +536,32 @@ async fn verify(pool: &PgPool, fixture: Fixture) {
         .unwrap();
     assert_eq!(event(&mut ws).await, None);
     assert_eq!(guest.request(&app, &changes, Some(&first)).await.0, 404);
+    assert_eq!(guest.request(&app, &poll, None).await.1["items"], json!([]));
 
     let other = Client::new(pool, &key, owner.member).await;
     let mut ws = owner.socket(&addr, &path, &origin).await.unwrap();
     assert_eq!(event(&mut ws).await, Some(json!({"headSeq":3})));
     let mut ws2 = other.socket(&addr, &path, &origin).await.unwrap();
     assert_eq!(event(&mut ws2).await, Some(json!({"headSeq":3})));
-    sqlx::query("DELETE FROM sessions WHERE credential_digest=$1")
-        .bind(sha256_bytes(owner.cookie.strip_prefix("naru_session=").unwrap()).as_slice())
-        .execute(pool)
-        .await
+    let mut tab = owner.socket(&addr, &path, &origin).await.unwrap();
+    assert_eq!(event(&mut tab).await, Some(json!({"headSeq":3})));
+    let logout = Request::post("/api/v1/auth/logout")
+        .header(header::COOKIE, &owner.cookie)
+        .header("x-csrf-token", &owner.csrf)
+        .body(Body::empty())
         .unwrap();
+    assert_eq!(
+        app.clone().oneshot(logout).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(event(&mut tab).await, None);
+    assert_eq!(
+        owner.request(&app, "/api/v1/auth/session", None).await.0,
+        401
+    );
+    assert_eq!(owner.request(&app, &changes, Some(&first)).await.0, 401);
+    assert!(matches!(owner.socket(&addr, &path, &origin).await,
+        Err(Error::Http(res)) if res.status() == StatusCode::UNAUTHORIZED));
     assert_eq!(event(&mut ws).await, None);
     assert_eq!(
         other
@@ -463,6 +578,10 @@ async fn verify(pool: &PgPool, fixture: Fixture) {
         .unwrap();
     assert_eq!(event(&mut ws2).await, None);
     assert_eq!(other.request(&app, &path, None).await.0, 404);
+    let denied = change(a, 4, "승인되지 않은 본문");
+    assert_eq!(other.request(&app, &changes, Some(&denied)).await.0, 404);
+    assert!(matches!(other.socket(&addr, &path, &origin).await,
+        Err(Error::Http(res)) if res.status() == StatusCode::NOT_FOUND));
     sqlx::query("UPDATE members SET suspended=false WHERE id=$1")
         .bind(owner.member)
         .execute(pool)
@@ -476,6 +595,7 @@ async fn verify(pool: &PgPool, fixture: Fixture) {
         .unwrap();
     assert_eq!(event(&mut ws).await, None);
     assert_eq!(other.request(&app, &path, None).await.0, 404);
+    assert_eq!(other.request(&app, &changes, Some(&denied)).await.0, 404);
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM docs_changes")
             .fetch_one(pool)
@@ -484,6 +604,16 @@ async fn verify(pool: &PgPool, fixture: Fixture) {
         4
     );
     handle.abort();
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_sessions() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    isolated(browser::verify_sessions).await;
 }
 
 #[tokio::test]
@@ -527,6 +657,16 @@ async fn browser_live_public_links() {
 }
 
 #[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_media() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    isolated(browser::verify_media).await;
+}
+
+#[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Linux 한글 입력기 이미지가 필요합니다."]
 async fn native_ime() {
     assert!(
@@ -534,6 +674,16 @@ async fn native_ime() {
         "테스트용 PostgreSQL이 필요합니다."
     );
     isolated(browser::verify_ime).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_presentation() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    isolated(browser::verify_presentation).await;
 }
 
 #[path = "docs/browser.rs"]
@@ -580,6 +730,24 @@ async fn docs_creation_storage_and_ownership() {
     assert_eq!(guest.request(&app,&path,None).await.0,404);
     assert_eq!(owner.request(&app,docs,Some(&json!({"folderId":folder,"title":"보류"}))).await.0,404);
  }).await
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_templates() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    isolated(browser::verify_templates).await;
+}
+
+#[path = "docs/templates.rs"]
+mod templates;
+
+#[tokio::test]
+async fn docs_templates_permissions_copy_and_export() {
+    isolated(templates::verify).await;
 }
 
 #[path = "docs/packages.rs"]
@@ -702,9 +870,49 @@ async fn docs_pdf_pages_permissions_and_export() {
     isolated(attachments::pdf).await;
 }
 
+#[path = "docs/toc.rs"]
+mod toc;
+#[tokio::test]
+async fn docs_toc_access_history_and_export() {
+    isolated(toc::verify).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_toc() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    isolated(browser::verify_toc).await;
+}
+
 #[path = "docs/bookmarks.rs"]
 mod bookmarks;
 #[tokio::test]
 async fn docs_bookmark_access_history_and_export() {
     isolated(bookmarks::verify).await;
+}
+
+#[path = "docs/pages.rs"]
+mod pages;
+
+#[tokio::test]
+async fn docs_page_tree_isolation_and_package() {
+    isolated(pages::verify).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_pages() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    isolated(browser::verify_pages).await;
+}
+
+#[tokio::test]
+async fn docs_media_permissions_history_and_export() {
+    isolated(attachments::media).await;
 }

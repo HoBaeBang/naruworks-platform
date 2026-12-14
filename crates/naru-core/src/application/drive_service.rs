@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::application::ports::{
     Clock, DriveRepository, InputByteStream, NewFileRecord, ObjectStore, OutputByteStream,
-    UpdateFolderCommand,
+    UpdateFolderCommand, UploadCompletion,
 };
 use crate::domain::drive::{
     DriveItemPage, DriveItemSummary, FileDownloadDescriptor, FolderUploadResult, SkippedUploadFile,
@@ -127,6 +127,7 @@ impl<'s> StreamingFolderUpload<'s> {
             .drive_repo
             .create_file_with_auto_rename(
                 NewFileRecord {
+                    upload: None,
                     owner_id: self.owner_id,
                     parent_id: Some(current_parent),
                     desired_name: file_name.clone(),
@@ -297,6 +298,7 @@ impl DriveService {
             .drive_repo
             .create_file_with_auto_rename(
                 NewFileRecord {
+                    upload: None,
                     owner_id,
                     parent_id,
                     desired_name: name,
@@ -408,7 +410,8 @@ impl DriveService {
             .await?;
 
         let now = self.clock.now();
-        self.drive_repo
+        let result = self
+            .drive_repo
             .upsert_upload_part(
                 upload_id,
                 part_number,
@@ -416,7 +419,13 @@ impl DriveService {
                 &stored.sha256,
                 now,
             )
-            .await?;
+            .await;
+        if let Err(error) = result {
+            if matches!(error, DomainError::Conflict { .. }) {
+                self.object_store.cleanup_upload_parts(upload_id).await?;
+            }
+            return Err(error);
+        }
 
         Ok((part_number, stored.size_bytes, stored.sha256))
     }
@@ -437,45 +446,65 @@ impl DriveService {
             });
         }
 
-        let parts = self.drive_repo.list_upload_part_numbers(upload_id).await?;
-        if parts.is_empty() {
-            return Err(DomainError::Unprocessable {
+        let parts = self.drive_repo.list_upload_parts(upload_id).await?;
+        let total_size: u64 = parts.iter().map(|part| part.size_bytes as u64).sum();
+        let invalid = if total_size == 0 {
+            Some(DomainError::Unprocessable {
                 code: "EMPTY_FILE",
                 message: "업로드된 파트가 없습니다.".to_string(),
-            });
-        }
-
-        let total_size: u64 = parts.iter().map(|(_, s)| *s as u64).sum();
-        if total_size == 0 {
-            return Err(DomainError::Unprocessable {
-                code: "EMPTY_FILE",
-                message: "0바이트 파일은 올릴 수 없습니다.".to_string(),
-            });
-        }
-        if total_size > self.max_upload_bytes {
-            let _ = self.object_store.cleanup_upload_parts(upload_id).await;
-            let _ = self
-                .drive_repo
-                .abort_upload_session(owner_id, upload_id, self.clock.now())
-                .await;
-            return Err(DomainError::PayloadTooLarge {
+            })
+        } else if total_size > self.max_upload_bytes {
+            Some(DomainError::PayloadTooLarge {
                 code: "FILE_TOO_LARGE",
                 message: "파일 크기가 최대 한도(1 GiB)를 초과했습니다.".to_string(),
-            });
+            })
+        } else if parts
+            .iter()
+            .zip(1..)
+            .any(|(part, expected)| part.number != expected)
+        {
+            Some(DomainError::Unprocessable {
+                code: "MISSING_UPLOAD_PART",
+                message: "누락된 업로드 파트가 있습니다.".to_string(),
+            })
+        } else if session
+            .expected_size_bytes
+            .is_some_and(|size| size as u64 != total_size)
+        {
+            Some(DomainError::Unprocessable {
+                code: "UPLOAD_SIZE_MISMATCH",
+                message: "처음에 알린 파일 크기와 전송된 크기가 다릅니다.".to_string(),
+            })
+        } else {
+            None
+        };
+        if let Some(error) = invalid {
+            self.abort_upload_session(owner_id, upload_id).await?;
+            return Err(error);
         }
 
-        let part_numbers: Vec<i32> = parts.into_iter().map(|(n, _)| n).collect();
         let object_key = format!("objects/{owner_id}/{}", Uuid::new_v4());
-        let stored = self
+        let stored = match self
             .object_store
-            .assemble_parts(upload_id, &part_numbers, &object_key, self.max_upload_bytes)
-            .await?;
+            .assemble_parts(upload_id, &parts, &object_key, self.max_upload_bytes)
+            .await
+        {
+            Ok(stored) => stored,
+            Err(error) => {
+                self.abort_upload_session(owner_id, upload_id).await?;
+                return Err(error);
+            }
+        };
 
         let now = self.clock.now();
         let created = self
             .drive_repo
             .create_file_with_auto_rename(
                 NewFileRecord {
+                    upload: Some(UploadCompletion {
+                        id: upload_id,
+                        parts,
+                    }),
                     owner_id,
                     parent_id: session.parent_id,
                     desired_name: session.desired_name,
@@ -491,13 +520,12 @@ impl DriveService {
 
         match created {
             Ok(item) => {
-                self.drive_repo
-                    .mark_upload_session_completed(upload_id, now)
-                    .await?;
+                let _ = self.object_store.cleanup_upload_parts(upload_id).await;
                 Ok(item)
             }
             Err(err) => {
                 let _ = self.object_store.delete_if_exists(&stored.object_key).await;
+                let _ = self.abort_upload_session(owner_id, upload_id).await;
                 Err(err)
             }
         }
@@ -512,8 +540,7 @@ impl DriveService {
         self.drive_repo
             .abort_upload_session(owner_id, upload_id, now)
             .await?;
-        let _ = self.object_store.cleanup_upload_parts(upload_id).await;
-        Ok(())
+        self.object_store.cleanup_upload_parts(upload_id).await
     }
 
     pub async fn download_file(

@@ -1,5 +1,7 @@
+import { tocView, updateToc } from './toc';
 import { bookmarkView } from './bookmarks';
 import { pdfView } from './pdf';
+import { mediaView } from './media';
 import { imageView } from './images';
 import { attachmentView } from './attachments';
 import { tableView } from './table';
@@ -15,7 +17,7 @@ export function contentBlocks(
   locked: () => boolean,
   openTable: (p: Paragraph, row?: number, col?: number) => void,
   openSource: OpenSource,
-  openImage: (p: Paragraph) => void,
+  openDescription: (p: Paragraph) => void,
   openBookmark: (p: Paragraph) => void,
   path: string,
   signal: AbortSignal,
@@ -30,6 +32,7 @@ export function contentBlocks(
       const kind = p.row.dataset.kind;
       if (p.depth <= hiddenBelow) hiddenBelow = Infinity;
       p.row.hidden = p.depth > hiddenBelow;
+      if (p.row.hidden && p.media) p.row.querySelector<HTMLMediaElement>('video,audio')?.pause();
       if (kind === 'toggle') {
         const closed = folded.has(p.id);
         if (closed && !p.row.hidden) hiddenBelow = p.depth;
@@ -58,7 +61,26 @@ export function contentBlocks(
     }
     layout();
   }
+  const outlines = new Set<HTMLElement>();
+  function jump(id: string) {
+    const list = ordered();
+    const p = list.find((row) => row.id === id);
+    if (!p || locked() || list.some((row) => row.composing)) return;
+    reveal(p);
+    if (p.view.editable) p.focus(0);
+    else {
+      p.view.dom.tabIndex = -1;
+      p.view.dom.focus({ preventScroll: true });
+    }
+    p.row.scrollIntoView({ block: 'center' });
+  }
+  function refreshToc() {
+    if (!outlines.size) return;
+    const headings = ordered().filter((p) => /^heading[1-4]$/.test(p.row.dataset.kind ?? ''));
+    for (const nav of outlines) updateToc(nav, headings, jump);
+  }
   function render(editable: boolean) {
+    outlines.clear();
     const list = ordered();
     const toggles = new Set<string>();
     for (const [i, p] of list.entries()) {
@@ -68,6 +90,14 @@ export function contentBlocks(
       if (kind === 'attachment' && p.attachment?.pdf) {
         if (old?.classList.contains('doc-pdf') && rendered.get(p) === p.attachment.id) continue;
         rendered.set(p, p.attachment.id);
+      }
+      if (kind === 'attachment' && p.media && p.attachment) {
+        const key = JSON.stringify([p.attachment.id, p.media.mime, editable]);
+        if (old?.classList.contains('doc-media') && rendered.get(p) === key) {
+          old.querySelector('figcaption')!.textContent = p.media.description;
+          continue;
+        }
+        rendered.set(p, key);
       }
       p.preview?.abort();
       p.preview = undefined;
@@ -90,6 +120,10 @@ export function contentBlocks(
         if (old?.classList.contains('doc-source') && rendered.get(p) === key) continue;
         rendered.set(p, key);
       }
+      if (kind === 'toc' && old?.classList.contains('doc-toc')) {
+        outlines.add(old);
+        continue;
+      }
       old?.remove();
       p.view.dom.hidden = p.leaf;
       let marker: HTMLElement;
@@ -97,12 +131,15 @@ export function contentBlocks(
       else if (kind === 'bookmark') marker = bookmarkView(p, editable, openBookmark);
       else if (kind === 'attachment' && p.attachment) {
         const file = p.attachment;
-        if (file.pdf) {
+        if (file.pdf || p.media) {
           p.preview = new AbortController();
-          marker = pdfView(file, path, AbortSignal.any([signal, p.preview.signal]));
+          const lifetime = AbortSignal.any([signal, p.preview.signal]);
+          marker = p.media
+            ? mediaView(p, path, lifetime, editable, openDescription)
+            : pdfView(file, path, lifetime);
         } else {
           const download = attachmentView(file, path, signal, Boolean(p.image));
-          marker = p.image ? imageView(p, path, download, editable, openImage) : download;
+          marker = p.image ? imageView(p, path, download, editable, openDescription) : download;
         }
       } else if (kind === 'table' && p.cells) marker = tableView(p, editable, openTable);
       else if (kind === 'checklist') {
@@ -126,6 +163,9 @@ export function contentBlocks(
           layout();
         };
         marker = toggle;
+      } else if (kind === 'toc') {
+        marker = tocView(editable);
+        outlines.add(marker);
       } else if (kind === 'divider') {
         marker = document.createElement('hr');
         marker.className = 'doc-divider';
@@ -143,9 +183,11 @@ export function contentBlocks(
     }
     for (const id of folded) if (!toggles.has(id)) folded.delete(id);
     layout();
+    refreshToc();
   }
   return {
     render,
+    refreshToc,
     reveal,
     expand: (p: Paragraph) => {
       if (folded.delete(p.id)) layout();

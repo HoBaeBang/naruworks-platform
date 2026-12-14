@@ -237,6 +237,113 @@ enum MultipartPart<'a> {
     },
 }
 
+fn drive_app(
+    pool: &sqlx::PgPool,
+    object_store: Arc<LocalObjectStore>,
+    clock: Arc<FixedClock>,
+    fake_google: Arc<FakeGoogleOidcClient>,
+    limit: Option<u64>,
+) -> Router {
+    let auth_service = Arc::new(AuthService::new(
+        Arc::new(PgAuthRepository::new(pool.clone())),
+        fake_google,
+        Arc::new(InMemoryOAuthTxStore::new()),
+        clock.clone(),
+        "slice2-test-csrf-secret".to_string(),
+        vec![],
+    ));
+    let account_service = Arc::new(AccountService::new(
+        Arc::new(PgAccountRepository::new(pool.clone())),
+        clock.clone(),
+    ));
+    let catalog_service = Arc::new(CatalogService::new(Arc::new(PgCatalogRepository::new(
+        pool.clone(),
+    ))));
+    let repo = Arc::new(PgDriveRepository::new(pool.clone()));
+    let drive_service = Arc::new(match limit {
+        Some(bytes) => DriveService::with_max_upload_bytes(repo, object_store, clock, bytes),
+        None => DriveService::new(repo, object_store, clock),
+    });
+
+    build_router(AppState {
+        db_pool: Some(pool.clone()),
+        auth_service: Some(auth_service),
+        account_service: Some(account_service),
+        catalog_service: Some(catalog_service),
+        drive_service: Some(drive_service),
+        docs_repo: None,
+        sharing_service: None,
+        admin_service: None,
+        cookie_secure: false,
+    })
+}
+
+#[tokio::test]
+#[ignore = "독립 PostgreSQL과 2 GiB 이상 여유 공간 필요"]
+async fn drive_upload_boundaries() {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+
+    let url = std::env::var("DATABASE_URL").expect("별도 테스트 DB 필요");
+    let pool = create_pg_pool(&url).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let root = std::env::temp_dir().join(format!("naru-boundary-{}", Uuid::new_v4()));
+    let fake_google = Arc::new(FakeGoogleOidcClient::new());
+    let app = drive_app(
+        &pool,
+        Arc::new(LocalObjectStore::new(&root)),
+        Arc::new(FixedClock::new(Utc::now())),
+        fake_google.clone(),
+        None,
+    );
+    let subject = Uuid::new_v4().to_string();
+    let (session, csrf) = login_and_get_session_csrf(
+        &app,
+        &fake_google,
+        GoogleOidcIdentity {
+            subject: subject.clone(),
+            email: [subject.as_str(), "example.invalid"].join("@"),
+            email_verified: true,
+            name: "전송검사".into(),
+            photo_url: None,
+        },
+    )
+    .await;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(axum::serve(listener, app).into_future());
+
+    // 클라이언트 메모리는 측정에서 제외한다. 세션 정보는 표준 입력으로만 전달한다.
+    let mut child = tokio::process::Command::new("python3")
+        .args(["-I", "tests/drive/boundaries.py"])
+        .env_remove("DATABASE_URL")
+        .stdin(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let config = json!([port, root, session, csrf]);
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(config.to_string().as_bytes())
+        .await
+        .unwrap();
+    let status = child.wait().await.unwrap();
+    server.abort();
+    sqlx::query("DELETE FROM members WHERE google_subject = $1")
+        .bind(subject)
+        .execute(&pool)
+        .await
+        .unwrap();
+    if root.exists() {
+        tokio::fs::remove_dir_all(root).await.unwrap();
+    }
+    assert!(status.success(), "실제 업로드 경계 검증 실패");
+}
+
 #[tokio::test]
 async fn slice2_drive_and_trash_e2e_flow() {
     let Ok(database_url) = std::env::var("DATABASE_URL") else {
@@ -256,40 +363,13 @@ async fn slice2_drive_and_trash_e2e_flow() {
     let clock = Arc::new(FixedClock::new(base_now));
     let fake_google = Arc::new(FakeGoogleOidcClient::new());
 
-    let auth_service = Arc::new(AuthService::new(
-        Arc::new(PgAuthRepository::new(pool.clone())),
-        fake_google.clone(),
-        Arc::new(InMemoryOAuthTxStore::new()),
-        clock.clone(),
-        "slice2-test-csrf-secret".to_string(),
-        vec![],
-    ));
-    let account_service = Arc::new(AccountService::new(
-        Arc::new(PgAccountRepository::new(pool.clone())),
-        clock.clone(),
-    ));
-    let catalog_service = Arc::new(CatalogService::new(Arc::new(PgCatalogRepository::new(
-        pool.clone(),
-    ))));
-    // 테스트 속도를 위해 최대 업로드 한도를 2048 B로 주입 (실제 운영 기본값은 1 GiB)
-    let drive_service = Arc::new(DriveService::with_max_upload_bytes(
-        Arc::new(PgDriveRepository::new(pool.clone())),
+    let app = drive_app(
+        &pool,
         object_store,
         clock.clone(),
-        2048,
-    ));
-
-    let app = build_router(AppState {
-        db_pool: Some(pool.clone()),
-        auth_service: Some(auth_service),
-        account_service: Some(account_service),
-        catalog_service: Some(catalog_service),
-        drive_service: Some(drive_service),
-        docs_repo: None,
-        sharing_service: None,
-        admin_service: None,
-        cookie_secure: false,
-    });
+        fake_google.clone(),
+        Some(2048),
+    );
 
     let sub_a = format!("drive-a-{}", Uuid::new_v4());
     let email_a = format!("drive-a-{}@example.com", Uuid::new_v4());
@@ -989,6 +1069,172 @@ async fn slice2_drive_and_trash_e2e_flow() {
         !storage_root.join(".uploads").join(&abort_id).exists(),
         "aborted upload parts directory must be cleaned"
     );
+
+    let request = |method: &str, path: &str, body: Body| {
+        app.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(format!("/api/v1/drive/{path}"))
+                .header(header::COOKIE, format!("naru_session={sess_a}"))
+                .header("x-csrf-token", &csrf_a)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(body)
+                .unwrap(),
+        )
+    };
+    let create_part = |name: &'static str, part: i32, size: i64| async move {
+        let start = request(
+            "POST",
+            "uploads/sessions",
+            Body::from(
+                json!({
+                    "name": name, "expectedSizeBytes": size
+                })
+                .to_string(),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(start.status(), StatusCode::CREATED);
+        let id = read_json(start).await["uploadId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let path = format!("uploads/sessions/{id}");
+        let put = request("PUT", &format!("{path}/parts/{part}"), Body::from("x"))
+            .await
+            .unwrap();
+        assert_eq!(put.status(), StatusCode::OK);
+        (id, path)
+    };
+    // 중복 완료·완료 직후 취소가 한 세션에서 파일 또는 상태를 다시 만들지 않는다.
+    let (id, path) = create_part("once.bin", 1, 1).await;
+    let complete = format!("{path}/complete");
+    let (first, second) = tokio::join!(
+        request("POST", &complete, Body::empty()),
+        request("POST", &complete, Body::empty()),
+    );
+    let mut statuses = [first.unwrap().status(), second.unwrap().status()];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT]);
+    let late_cancel = request("DELETE", &path, Body::empty()).await.unwrap();
+    assert_eq!(late_cancel.status(), StatusCode::CONFLICT);
+    assert!(!storage_root.join(".uploads").join(id).exists());
+
+    let (id, path) = create_part("race.bin", 1, 1).await;
+    let complete = format!("{path}/complete");
+    let (finish, cancel) = tokio::join!(
+        request("POST", &complete, Body::empty()),
+        request("DELETE", &path, Body::empty()),
+    );
+    let finished = finish.unwrap().status();
+    let cancelled = cancel.unwrap().status();
+    if cancelled == StatusCode::NO_CONTENT {
+        assert!(matches!(
+            finished,
+            StatusCode::CONFLICT | StatusCode::UNPROCESSABLE_ENTITY
+        ));
+    } else {
+        assert_eq!(
+            (finished, cancelled),
+            (StatusCode::CREATED, StatusCode::CONFLICT)
+        );
+    }
+    assert!(!storage_root.join(".uploads").join(id).exists());
+    let list = read_json(request("GET", "items", Body::empty()).await.unwrap()).await;
+    let count = |prefix: &str| {
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["name"].as_str().unwrap().starts_with(prefix))
+            .count()
+    };
+    assert_eq!(count("once"), 1);
+    assert_eq!(count("race"), usize::from(finished == StatusCode::CREATED));
+
+    // 조립이 끝나 세션 잠금을 기다리는 동안 파트 기록이 바뀐 경우를 재현한다.
+    let (id, path) = create_part("partial.bin", 1, 1).await;
+    let mut tx = pool.begin().await.unwrap();
+    let upload_uuid = Uuid::parse_str(&id).unwrap();
+    sqlx::query("SELECT id FROM upload_sessions WHERE id = $1 FOR UPDATE")
+        .bind(upload_uuid)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let change_part = async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+            ).fetch_one(&mut *tx).await.unwrap();
+            if blocked {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        sqlx::query("UPDATE upload_parts SET sha256 = repeat('0', 64) WHERE upload_id = $1")
+            .bind(upload_uuid)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    };
+    let complete = format!("{path}/complete");
+    let (finish, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(request("POST", &complete, Body::empty()), change_part)
+    })
+    .await
+    .unwrap();
+    let finish = finish.unwrap();
+    assert_eq!(finish.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(read_json(finish).await["code"], "UPLOAD_PART_MISMATCH");
+    assert!(!storage_root.join(".uploads").join(id).exists());
+
+    // 신고 크기, 번호, 저장소의 실제 크기·해시 중 하나라도 다르면 파일을 확정하지 않는다.
+    for (part, size, replacement, code) in [
+        (1, 2, None, "UPLOAD_SIZE_MISMATCH"),
+        (2, 1, None, "MISSING_UPLOAD_PART"),
+        (1, 1, Some("xx"), "UPLOAD_SIZE_MISMATCH"),
+        (1, 1, Some("y"), "UPLOAD_PART_MISMATCH"),
+    ] {
+        let (id, path) = create_part("partial.bin", part, size).await;
+        if let Some(data) = replacement {
+            tokio::fs::write(
+                storage_root.join(".uploads").join(&id).join("part-00001"),
+                data,
+            )
+            .await
+            .unwrap();
+        }
+        let finish = request("POST", &format!("{path}/complete"), Body::empty())
+            .await
+            .unwrap();
+        assert_eq!(finish.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(read_json(finish).await["code"], code);
+        assert!(!storage_root.join(".uploads").join(&id).exists());
+        assert!(
+            tokio::fs::read_dir(storage_root.join(".tmp"))
+                .await
+                .unwrap()
+                .next_entry()
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let list = request("GET", "items", Body::empty()).await.unwrap();
+        assert_eq!(list.status(), StatusCode::OK);
+        assert!(
+            read_json(list).await["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["name"] != "partial.bin")
+        );
+        let retry = request("POST", &format!("{path}/complete"), Body::empty())
+            .await
+            .unwrap();
+        assert_eq!(retry.status(), StatusCode::CONFLICT);
+    }
 
     // 6. 휴지통 이동, 남은 일수(30일)·원래 위치, 다운로드 차단, 복원 및 원폴더 소멸 시 루트 복원(DEC-129)
     let trash_file1 = app

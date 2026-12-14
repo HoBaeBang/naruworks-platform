@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEventHandler, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
@@ -79,9 +79,10 @@ export function Modal({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const { t } = useTranslation();
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = ref.current!;
     node.showModal();
+    // 브라우저가 호출 요소에 초점을 돌려주도록 DOM에서 제거하기 전에 닫는다.
     return () => node.close();
   }, []);
   return (

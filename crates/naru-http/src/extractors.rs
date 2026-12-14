@@ -1,4 +1,5 @@
-use axum::extract::FromRequestParts;
+use axum::RequestExt;
+use axum::extract::{FromRequestParts, Request};
 use axum::http::HeaderMap;
 use axum::http::request::Parts;
 use axum_extra::extract::CookieJar;
@@ -19,13 +20,18 @@ pub fn extract_request_id(headers: &HeaderMap) -> String {
 }
 
 /// 유효한 나루 세션을 검증하는 Extractor (활동 시각 갱신 포함).
-pub struct AuthenticatedSession {
+pub type AuthenticatedSession = SessionExtractor<true>;
+
+/// 자동 폴링은 세션을 검증하되 마지막 활동 시각을 연장하지 않는다.
+pub type PollingSession = SessionExtractor<false>;
+
+pub struct SessionExtractor<const RECORD_ACTIVITY: bool> {
     pub context: ActiveSessionContext,
     pub raw_token: String,
     pub request_id: String,
 }
 
-impl FromRequestParts<AppState> for AuthenticatedSession {
+impl<const RECORD_ACTIVITY: bool> FromRequestParts<AppState> for SessionExtractor<RECORD_ACTIVITY> {
     type Rejection = ApiError;
 
     async fn from_request_parts(
@@ -56,7 +62,7 @@ impl FromRequestParts<AppState> for AuthenticatedSession {
             })?;
 
         let context = auth_service
-            .authenticate_session(&raw_token, true)
+            .authenticate_session(&raw_token, RECORD_ACTIVITY)
             .await
             .map_err(|e| ApiError::from_domain(e, &request_id))?;
 
@@ -193,5 +199,20 @@ impl FromRequestParts<AppState> for AdminCsrfVerifiedSession {
             context: session.context,
             request_id: session.request_id,
         })
+    }
+}
+
+/// 같은 조회 경로에서 최초 열기와 자동 갱신의 활동 기록을 구분한다.
+pub(crate) async fn read_session(
+    state: &AppState,
+    mut request: Request,
+    polling: bool,
+) -> Result<(ActiveSessionContext, String), ApiError> {
+    if polling {
+        let session: PollingSession = request.extract_parts_with_state(state).await?;
+        Ok((session.context, session.request_id))
+    } else {
+        let session: AuthenticatedSession = request.extract_parts_with_state(state).await?;
+        Ok((session.context, session.request_id))
     }
 }

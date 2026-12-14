@@ -4,7 +4,7 @@ use naru_core::application::ports::ObjectStore;
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read};
 
-async fn upload(
+pub(super) async fn upload(
     app: &Router,
     client: &Client,
     path: &str,
@@ -515,5 +515,164 @@ pub(super) async fn pdf(pool: &PgPool, fixture: Fixture) {
         store.put_bytes(&key, corrupt.into()).await.unwrap();
         assert_eq!(get(&owner, id, "/preview/pdf").await.status(), 500);
     }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+// 같은 첨부를 참조해도 대체 설명은 블록마다 다를 수 있다.
+pub(super) async fn media(pool: &PgPool, fixture: Fixture) {
+    let Fixture {
+        key,
+        owner,
+        guest,
+        file,
+        doc,
+        a,
+        ..
+    } = fixture;
+    let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let store = LocalObjectStore::new(&root);
+    let app = router_with_store(pool, &key, store.clone());
+    sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs'")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role,download_allowed) VALUES($1,$2,'view',true)")
+        .bind(file).bind(guest.member).execute(pool).await.unwrap();
+    let path = format!("/api/v1/docs/documents/{doc}");
+    let url = |seq| {
+        format!(
+            "{path}/attachments?blockId={a}&baseSeq={seq}&changeId={}",
+            Uuid::new_v4()
+        )
+    };
+    let snapshot = async || owner.request(&app, &path, None).await.1;
+    let video = include_bytes!("../fixtures/sunrise.webm");
+    let audio = include_bytes!("../fixtures/notes.mp3");
+    let first = url(0);
+    let uploaded = upload(&app, &owner, &first, "장면.bin", video).await;
+    assert_eq!(uploaded.0, 200);
+    assert_eq!(
+        upload(&app, &owner, &first, "장면.bin", video).await,
+        uploaded
+    );
+    let block = &uploaded.1["createdBlockId"];
+    let initial = snapshot().await;
+    let info = &initial["blocks"][1];
+    assert_eq!(info["media"], json!({"mime":"video/webm","description":""}));
+    assert_eq!(info["attachment"]["mime"], "text/plain");
+    let id = info["attachment"]["id"].as_str().unwrap();
+    let get = async |user: &Client| {
+        let req = Request::get(format!("{path}/attachments/{id}"))
+            .header(header::COOKIE, &user.cookie)
+            .body(Body::empty())
+            .unwrap();
+        app.clone().oneshot(req).await.unwrap()
+    };
+    let response = get(&guest).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "application/octet-stream"
+    );
+    assert_eq!(
+        to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap()
+            .as_ref(),
+        video
+    );
+    let op = async |user: &Client, seq: i64, operation: Value| {
+        user.request(
+            &app,
+            &format!("{path}/blocks"),
+            Some(&json!({"baseSeq":seq,"blockId":block,
+            "changeId":Uuid::new_v4(),"operation":operation})),
+        )
+        .await
+        .0
+    };
+    let describe = |s: &str| json!({"action":"setMediaDescription","description":s});
+    assert_eq!(op(&guest, 1, describe("열람자")).await, 403);
+    assert_eq!(op(&owner, 0, describe("이전")).await, 409);
+    assert_eq!(op(&owner, 1, describe(&"가".repeat(1001))).await, 422);
+    assert_eq!(op(&owner, 1, describe("두\n줄")).await, 422);
+    let text = "파도 위로 떠오르는 해";
+    assert_eq!(op(&owner, 1, describe(text)).await, 200);
+    assert_eq!(op(&owner, 2, json!({"action":"duplicate"})).await, 200);
+    assert_eq!(op(&owner, 3, describe("새 설명")).await, 200);
+    assert_eq!(
+        op(&owner, 4, json!({"action":"undo","targetSeq":4})).await,
+        200
+    );
+    assert_eq!(snapshot().await["blocks"][1]["media"]["description"], text);
+    assert_eq!(
+        op(&owner, 5, json!({"action":"redo","targetSeq":4})).await,
+        200
+    );
+    assert_eq!(
+        upload(&app, &owner, &url(6), "음원.mp3", audio).await.0,
+        200
+    );
+    assert_eq!(
+        upload(&app, &owner, &url(7), "위장.mp4", b"plain text")
+            .await
+            .0,
+        200
+    );
+    let current = snapshot().await;
+    let blocks = &current["blocks"];
+    assert!(blocks[1].get("media").is_none());
+    assert_eq!(blocks[2]["media"]["mime"], "audio/mpeg");
+    assert_eq!(blocks[3]["media"]["description"], "새 설명");
+    assert_eq!(blocks[4]["media"]["description"], text);
+    assert!(
+        capture(pool, doc)
+            .await
+            .unwrap()
+            .unwrap()
+            .publish(pool, &store)
+            .await
+            .unwrap()
+    );
+    let key:String=sqlx::query_scalar("SELECT object_key FROM file_revisions WHERE id=(SELECT current_revision_id FROM drive_files WHERE item_id=$1)").bind(file).fetch_one(pool).await.unwrap();
+    let mut zip = zip::ZipArchive::new(Cursor::new(store.get_bytes(&key).await.unwrap())).unwrap();
+    let json: Value = serde_json::from_reader(zip.by_name("document.json").unwrap()).unwrap();
+    assert_eq!(json["attachments"].as_array().unwrap().len(), 3);
+    assert_eq!(json["blocks"][4]["media"], blocks[4]["media"]);
+    let mut original = Vec::new();
+    zip.by_name(&format!("attachments/{id}"))
+        .unwrap()
+        .read_to_end(&mut original)
+        .unwrap();
+    assert_eq!(original, video);
+    for name in ["document.md", "blocks.csv"] {
+        let mut contents = String::new();
+        zip.by_name(name)
+            .unwrap()
+            .read_to_string(&mut contents)
+            .unwrap();
+        assert!(contents.contains(text));
+    }
+    sqlx::query("UPDATE member_file_shares SET download_allowed=false WHERE file_id=$1")
+        .bind(file)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(get(&guest).await.status(), 404);
+    assert_eq!(guest.request(&app, &path, None).await.0, 404);
+    let mut corrupt = video.to_vec();
+    corrupt[10] ^= 1;
+    store
+        .put_bytes(
+            &format!("docs-packages/{doc}/attachments/{id}"),
+            corrupt.into(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(get(&owner).await.status(), 500);
     std::fs::remove_dir_all(root).unwrap();
 }

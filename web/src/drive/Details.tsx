@@ -14,6 +14,7 @@ import {
   FileImage,
   FileSpreadsheet,
   FileText,
+  FileVideo,
   Folder,
   MoveRight,
   Pencil,
@@ -42,6 +43,7 @@ export function Icon({
   const props = { size: width, strokeWidth: 1.6, 'aria-hidden': true } as const;
   if (item.kind === 'folder')
     return <Folder {...props} fill="currentColor" className="folder-icon" />;
+  if (mime.startsWith('video/')) return <FileVideo {...props} className="image-icon" />;
   if (mime.startsWith('image/')) return <FileImage {...props} className="image-icon" />;
   if (/csv|spreadsheet|excel/.test(mime))
     return <FileSpreadsheet {...props} className="sheet-icon" />;

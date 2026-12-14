@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use naru_core::application::docs::{DocsRepository, DocumentAccess, ParagraphChange, TextRange};
@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::error::ApiError;
-use crate::extractors::{AuthenticatedSession, CsrfVerifiedSession};
+use crate::extractors::{AuthenticatedSession, CsrfVerifiedSession, PollingSession, read_session};
 
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -40,6 +40,12 @@ pub struct AttachmentInfo {
 }
 
 #[derive(Serialize, ToSchema)]
+pub struct MediaInfo {
+    mime: String,
+    description: String,
+}
+
+#[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageInfo {
     alt: String,
@@ -49,6 +55,8 @@ pub struct ImageInfo {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Block {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    media: Option<MediaInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     image: Option<ImageInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -66,6 +74,47 @@ pub struct Block {
     last_seq: i64,
 }
 
+impl From<naru_core::application::docs::Paragraph> for Block {
+    fn from(b: naru_core::application::docs::Paragraph) -> Self {
+        Block {
+            block_id: b.id,
+            media: b.media.map(|m| MediaInfo {
+                mime: m.mime,
+                description: m.description,
+            }),
+            image: b.image.map(|i| ImageInfo {
+                alt: i.alt,
+                caption: i.caption,
+            }),
+            attachment: b.attachment.map(|a| AttachmentInfo {
+                id: a.id,
+                pdf: a.pdf,
+                name: a.name,
+                mime: a.mime,
+                size: a.size,
+                sha256: a.sha256,
+            }),
+            kind: b.kind,
+            marks: b
+                .marks
+                .into_iter()
+                .map(|m| Mark {
+                    start: m.start,
+                    end: m.end,
+                    kind: m.kind,
+                    value: m.value,
+                })
+                .collect(),
+            language: b.language,
+            cells: b.cells,
+            checked: b.checked,
+            parent_id: b.parent_id,
+            text: b.text,
+            last_seq: b.last_seq,
+        }
+    }
+}
+
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryTarget {
@@ -76,6 +125,7 @@ pub struct HistoryTarget {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pages: Vec<PageInfo>,
     undo: Option<HistoryTarget>,
     redo: Option<HistoryTarget>,
     full_snapshot: bool,
@@ -87,6 +137,15 @@ pub struct Snapshot {
     can_edit: bool,
     head_seq: i64,
     blocks: Vec<Block>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PageInfo {
+    id: Uuid,
+    parent_id: Option<Uuid>,
+    position: i32,
+    title: String,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -101,6 +160,7 @@ pub struct EditRange {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SnapshotQuery {
+    page_id: Option<Uuid>,
     after_seq: Option<i64>,
 }
 
@@ -112,6 +172,7 @@ fn parse_range<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<EditRang
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Change {
+    page_id: Option<Uuid>,
     change_id: Uuid,
     block_id: Uuid,
     base_seq: i64,
@@ -128,6 +189,7 @@ pub struct Approval {
 
 fn access(document_id: Uuid, ctx: &ActiveSessionContext) -> DocumentAccess {
     DocumentAccess {
+        page_id: None,
         document_id,
         member_id: ctx.member.id,
         session_id: ctx.session.id,
@@ -181,20 +243,39 @@ pub async fn mention_targets(
 
 #[utoipa::path(get, path="/api/v1/docs/documents/{id}", tag="docs",
     params(("id" = Uuid, Path, description = "문서 ID"),
+           ("pageId" = Option<Uuid>, Query, description = "생략 시 루트"),
            ("afterSeq" = Option<i64>, Query, description = "이 순번 이후의 문단 변경을 조회하며 구조 변경 시 전체 목록을 반환")),
     responses((status=409, description="잘못된 기준 순번"),(status=200, body=Snapshot, description="문단과 마지막 승인 순번"),
               (status=404, description="열 수 없는 문서")))]
 pub async fn get_document(
     State(state): State<AppState>,
-    session: AuthenticatedSession,
     Path(id): Path<Uuid>,
     Query(query): Query<SnapshotQuery>,
+    request: Request,
 ) -> Result<Response, ApiError> {
-    let doc = repository(state, &session.request_id)?
-        .snapshot(access(id, &session.context), query.after_seq)
+    // 최초 열기만 활동으로 기록한다. 변경 조회는 상대방의 편집이나 재연결로도 발생한다.
+    let (context, request_id) = read_session(&state, request, query.after_seq.is_some()).await?;
+    let doc = repository(state, &request_id)?
+        .snapshot(
+            DocumentAccess {
+                page_id: query.page_id,
+                ..access(id, &context)
+            },
+            query.after_seq,
+        )
         .await
-        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+        .map_err(|e| ApiError::from_domain(e, request_id))?;
     let snapshot = Snapshot {
+        pages: doc
+            .pages
+            .into_iter()
+            .map(|p| PageInfo {
+                id: p.id,
+                parent_id: p.parent_id,
+                position: p.position,
+                title: p.title,
+            })
+            .collect(),
         undo: doc.undo.map(|t| HistoryTarget {
             seq: t.seq,
             block_id: t.block_id,
@@ -211,42 +292,7 @@ pub async fn get_document(
         schema_version: 1,
         can_edit: doc.head.can_edit,
         head_seq: doc.head.head_seq,
-        blocks: doc
-            .blocks
-            .into_iter()
-            .map(|b| Block {
-                block_id: b.id,
-                image: b.image.map(|i| ImageInfo {
-                    alt: i.alt,
-                    caption: i.caption,
-                }),
-                attachment: b.attachment.map(|a| AttachmentInfo {
-                    id: a.id,
-                    pdf: a.pdf,
-                    name: a.name,
-                    mime: a.mime,
-                    size: a.size,
-                    sha256: a.sha256,
-                }),
-                kind: b.kind,
-                marks: b
-                    .marks
-                    .into_iter()
-                    .map(|m| Mark {
-                        start: m.start,
-                        end: m.end,
-                        kind: m.kind,
-                        value: m.value,
-                    })
-                    .collect(),
-                language: b.language,
-                cells: b.cells,
-                checked: b.checked,
-                parent_id: b.parent_id,
-                text: b.text,
-                last_seq: b.last_seq,
-            })
-            .collect(),
+        blocks: doc.blocks.into_iter().map(Block::from).collect(),
     };
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(snapshot)).into_response())
 }
@@ -266,7 +312,10 @@ pub async fn apply_change(
 ) -> Result<Json<Approval>, ApiError> {
     let seq = repository(state, &session.request_id)?
         .apply(
-            access(id, &session.context),
+            DocumentAccess {
+                page_id: change.page_id,
+                ..access(id, &session.context)
+            },
             ParagraphChange {
                 change_id: change.change_id,
                 block_id: change.block_id,
@@ -289,7 +338,7 @@ pub async fn apply_change(
               (status=403,description="허용되지 않은 출처"),(status=404,description="열 수 없는 문서")))]
 pub async fn live_document(
     State(state): State<AppState>,
-    session: AuthenticatedSession,
+    session: PollingSession,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
@@ -369,7 +418,48 @@ pub struct SelectFolder {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewDocument {
     title: String,
+    /// 내장 템플릿 식별자. 생략하면 빈 문서로 시작한다.
+    #[schema(nullable = false)]
+    #[serde(default, deserialize_with = "template_id")]
+    template_id: Option<String>,
     folder_id: Option<Uuid>,
+}
+
+fn template_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DocumentTemplate {
+    id: &'static str,
+    language: &'static str,
+    title: &'static str,
+    description: &'static str,
+    blocks: Vec<Block>,
+}
+
+#[utoipa::path(get,path="/api/v1/docs/templates",tag="docs",responses(
+    (status=200,body=[DocumentTemplate],description="내장 문서 템플릿과 읽기 전용 미리보기"),
+    (status=404,description="나루닥스를 사용할 수 없음")))]
+pub async fn document_templates(
+    State(state): State<AppState>,
+    session: AuthenticatedSession,
+) -> Result<Response, ApiError> {
+    let templates = repository(state, &session.request_id)?
+        .templates(&session.context.session)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    let items: Vec<_> = templates
+        .into_iter()
+        .map(|t| DocumentTemplate {
+            id: t.id,
+            language: t.language.as_str(),
+            title: t.title,
+            description: t.description,
+            blocks: t.blocks.into_iter().map(Block::from).collect(),
+        })
+        .collect();
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(items)).into_response())
 }
 
 #[derive(Serialize, ToSchema)]
@@ -425,14 +515,19 @@ pub async fn set_storage_folder(
     }))
 }
 
-#[utoipa::path(post,path="/api/v1/docs/documents",tag="docs",request_body=NewDocument,responses((status=201,body=CreatedDocument,description="빈 문서와 드라이브 항목 생성"),(status=404,description="사용할 수 없는 폴더")))]
+#[utoipa::path(post,path="/api/v1/docs/documents",tag="docs",request_body=NewDocument,responses((status=201,body=CreatedDocument,description="빈 문서 또는 내장 템플릿 사본과 드라이브 항목 생성"),(status=422,description="유효하지 않은 문서 템플릿"),(status=404,description="사용할 수 없는 폴더")))]
 pub async fn create_document(
     State(state): State<AppState>,
     session: CsrfVerifiedSession,
     Json(req): Json<NewDocument>,
 ) -> Result<(axum::http::StatusCode, Json<CreatedDocument>), ApiError> {
     let document_id = repository(state, &session.request_id)?
-        .create(&session.context.session, req.folder_id, &req.title)
+        .create(
+            &session.context.session,
+            req.folder_id,
+            &req.title,
+            req.template_id.as_deref(),
+        )
         .await
         .map_err(|e| ApiError::from_domain(e, session.request_id))?;
     Ok((
@@ -470,6 +565,18 @@ pub struct FormatRange {
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockCommand {
+    CreatePage {
+        id: Uuid,
+        title: String,
+    },
+    RenamePage {
+        title: String,
+    },
+    MovePage {
+        #[serde(rename = "parentId")]
+        parent_id: Option<Uuid>,
+        position: i32,
+    },
     Replace {
         query: String,
         replacement: String,
@@ -487,6 +594,9 @@ pub enum BlockCommand {
         kind: String,
         language: Option<String>,
         text: String,
+    },
+    SetMediaDescription {
+        description: String,
     },
     SetImage {
         alt: String,
@@ -570,6 +680,7 @@ pub enum BatchCommand {
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EditBlock {
+    page_id: Option<Uuid>,
     change_id: Uuid,
     block_id: Uuid,
     base_seq: i64,
@@ -596,6 +707,15 @@ pub async fn edit_block(
 ) -> Result<Json<EditedBlock>, ApiError> {
     use naru_core::application::docs::{BatchAction, BlockChange, BlockOperation};
     let operation = match req.operation {
+        BlockCommand::CreatePage { id, title } => BlockOperation::CreatePage { id, title },
+        BlockCommand::RenamePage { title } => BlockOperation::RenamePage { title },
+        BlockCommand::MovePage {
+            parent_id,
+            position,
+        } => BlockOperation::MovePage {
+            parent_id,
+            position,
+        },
         BlockCommand::Replace {
             query,
             replacement,
@@ -621,6 +741,9 @@ pub async fn edit_block(
             language,
             text,
         },
+        BlockCommand::SetMediaDescription { description } => {
+            BlockOperation::SetMediaDescription { description }
+        }
         BlockCommand::SetImage { alt, caption } => {
             BlockOperation::SetImage(naru_core::application::docs::ImageDescription {
                 alt,
@@ -719,7 +842,10 @@ pub async fn edit_block(
     };
     let approval = repository(state, &session.request_id)?
         .edit_block(
-            access(id, &session.context),
+            DocumentAccess {
+                page_id: req.page_id,
+                ..access(id, &session.context)
+            },
             BlockChange {
                 block_id: req.block_id,
                 change_id: req.change_id,
@@ -738,13 +864,14 @@ pub async fn edit_block(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UploadQuery {
+    page_id: Option<Uuid>,
     block_id: Uuid,
     change_id: Uuid,
     base_seq: i64,
 }
 
 #[utoipa::path(post,path="/api/v1/docs/documents/{id}/attachments",tag="docs",
- params(("id"=Uuid,Path,description="문서 ID"),("blockId"=Uuid,Query,description="기준 블록"),("changeId"=Uuid,Query,description="변경 ID"),("baseSeq"=i64,Query,description="기준 순번")),
+ params(("id"=Uuid,Path,description="문서 ID"),("pageId"=Option<Uuid>,Query,description="생략 시 루트"),("blockId"=Uuid,Query,description="기준 블록"),("changeId"=Uuid,Query,description="변경 ID"),("baseSeq"=i64,Query,description="기준 순번")),
  request_body(content=inline(UploadBody),content_type="multipart/form-data"),
  responses((status=200,body=EditedBlock,description="첨부 블록 생성 승인"),(status=403,description="편집 권한 없음"),(status=404,description="열 수 없는 문서"),(status=409,description="변경 충돌"),(status=422,description="잘못된 파일 또는 용량 초과")))]
 pub async fn upload_attachment(
@@ -782,7 +909,10 @@ pub async fn upload_attachment(
     }
     let approval = repository(state, &session.request_id)?
         .upload(
-            access(id, &session.context),
+            DocumentAccess {
+                page_id: query.page_id,
+                ..access(id, &session.context)
+            },
             naru_core::application::docs::FileUpload {
                 block_id: query.block_id,
                 change_id: query.change_id,

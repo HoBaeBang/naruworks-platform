@@ -117,8 +117,11 @@ function AccountApp({ returning, shareKey }: { returning: boolean; shareKey?: st
     if (failed) setResume(null);
   }, [failed]);
   const unauthorized = failed instanceof ApiError && failed.status === 401;
+  const blockedLogin = pathname === '/login/blocked';
   const blocked =
-    notice === 'blocked' || (failed instanceof ApiError && failed.code === 'MEMBER_SUSPENDED');
+    (blockedLogin && !session) ||
+    notice === 'blocked' ||
+    (failed instanceof ApiError && failed.code === 'MEMBER_SUSPENDED');
   const controls = (
     <div className="preferences">
       <button
@@ -168,6 +171,7 @@ function AccountApp({ returning, shareKey }: { returning: boolean; shareKey?: st
               <Link
                 className="action"
                 to="/login"
+                replace={blockedLogin}
                 onClick={() => {
                   dismiss();
                   void query.refetch();
@@ -203,7 +207,7 @@ function AccountApp({ returning, shareKey }: { returning: boolean; shareKey?: st
           <Login expired={unauthorized || notice === 'expired'} shareKey={shareKey} />
         </>
       );
-    if (pathname === '/login') return <Navigate to="/" replace />;
+    if (pathname === '/login' || blockedLogin) return <Navigate to="/" replace />;
     return (
       <Home
         key={session.sessionId}

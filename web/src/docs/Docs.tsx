@@ -19,6 +19,10 @@ import { type Scope, useDriveError, useFolder } from '../drive/model';
 import { FolderDialog, More } from '../drive/FolderDialog';
 import type { HistoryControls } from './history';
 import { Find } from './Find';
+import { Presentation } from './Presentation';
+import { PageTree } from './PageTree';
+import type { PageControls, PresentationView } from './editor';
+import { Templates, type Template } from './Templates';
 import { mountEditor, type Snapshot, type State, type FindControls } from './editor';
 import 'prosemirror-view/style/prosemirror.css';
 import './docs.css';
@@ -131,7 +135,20 @@ function Folders({
 }
 function Create({ scope }: { scope: Scope }) {
   const { t, label, title, location, error } = useLabels();
-  const [name, set] = useState('');
+  const [enteredTitle, setTitle] = useState<string>();
+  const [template, selectTemplate] = useState<Template>();
+  const name = enteredTitle ?? template?.title ?? '';
+  const titleInput = useRef<HTMLInputElement>(null);
+  const submitting = useRef(false);
+  function chooseTemplate(next?: Template) {
+    if (!name.trim()) setTitle(undefined);
+    selectTemplate(next);
+    create.reset();
+    requestAnimationFrame(() => {
+      titleInput.current?.focus();
+      titleInput.current?.select();
+    });
+  }
   const [picking, pick] = useState(false);
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -155,8 +172,12 @@ function Create({ scope }: { scope: Scope }) {
     mutationFn: () =>
       save<{ documentId: string }>(scope, documents, 'POST', {
         title: name.trim(),
+        templateId: template?.id,
         folderId: folder.data?.folderId ?? null,
       }),
+    onError: () => {
+      submitting.current = false;
+    },
     onSuccess: (doc) => {
       void client.invalidateQueries({ queryKey: ['drive', scope.sessionId] });
       navigate('/docs/' + doc.documentId, { replace: true });
@@ -167,7 +188,7 @@ function Create({ scope }: { scope: Scope }) {
   if (folder.isError)
     return <Feedback text={t('files.listError')} retry={() => void folder.refetch()} />;
   return (
-    <div className="doc-start">
+    <div className={picking ? 'doc-start' : 'doc-start with-templates'}>
       <div className="doc-brand">
         <FileText size={19} />
         {label('나루닥스', 'Naru Docs')}
@@ -186,16 +207,27 @@ function Create({ scope }: { scope: Scope }) {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (name.trim() && !create.isPending) create.mutate();
+            if (!name.trim() || submitting.current) return;
+            submitting.current = true;
+            create.mutate();
           }}
         >
           <h1>{label('새 문서', 'New document')}</h1>
+          {template && (
+            <div className="template-choice">
+              <span>{template.title}</span>
+              <button type="button" disabled={create.isPending} onClick={() => chooseTemplate()}>
+                {label('빈 문서로 변경', 'Switch to blank')}
+              </button>
+            </div>
+          )}
           <label>
             {title}
             <input
+              ref={titleInput}
               autoFocus
               value={name}
-              onChange={(e) => set(e.target.value)}
+              onChange={(e) => setTitle(e.target.value)}
               disabled={create.isPending}
               placeholder={label('제목을 입력하세요', 'Enter a title')}
             />
@@ -235,11 +267,21 @@ function Create({ scope }: { scope: Scope }) {
               </Link>
             )}
             <button className="drive-btn primary" disabled={!name.trim() || create.isPending}>
-              {label('문서 만들기', 'Create document')}
+              {template
+                ? label('템플릿으로 만들기', 'Create from template')
+                : label('문서 만들기', 'Create document')}
               <ArrowRight size={16} />
             </button>
           </div>
         </form>
+      )}
+      {!picking && (
+        <Templates
+          scope={scope}
+          selected={template?.id}
+          busy={create.isPending}
+          choose={chooseTemplate}
+        />
       )}
       {(create.isError || update.isError) && <p role="alert">{error}</p>}
     </div>
@@ -311,7 +353,9 @@ function PackageDownload({
     </div>
   );
 }
-function Editor({ scope, id }: { scope: Scope; id: string }) {
+function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: string }) {
+  const [pages, setPages] = useState<PageControls>();
+  const [warning, warn] = useState<'pending' | 'conflict'>();
   const { t, label, title } = useLabels();
   const root = useRef<HTMLDivElement>(null);
   const [doc, opened] = useState<Pick<Snapshot, 'title' | 'isOwner' | 'driveFileId'>>();
@@ -319,6 +363,7 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
   const [state, report] = useState<State>();
   const dirtyTitle = useRef(false);
   const [history, showHistory] = useState<HistoryControls>();
+  const [presentation, showPresentation] = useState<PresentationView>();
   const [find, showFind] = useState<FindControls>();
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const client = useQueryClient();
@@ -326,6 +371,7 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
     let active = true;
     showHistory(undefined);
     showFind(undefined);
+    showPresentation(undefined);
     const stop = mountEditor(
       root.current!,
       id,
@@ -338,8 +384,12 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
       (s) => {
         if (!active) return;
         report(s);
+        if (s === '저장됨') warn((w) => (w === 'pending' ? undefined : w));
         if (s === '연결 종료') {
           opened(undefined);
+          showPresentation(undefined);
+          setPages(undefined);
+          warn(undefined);
           showFind(undefined);
           set('');
         }
@@ -352,12 +402,16 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
       (view) => {
         if (active) showFind(view);
       },
+      (view) => {
+        if (active) showPresentation(view);
+      },
+      { pageId, update: setPages, warn },
     );
     return () => {
       active = false;
       stop();
     };
-  }, [id, scope.sessionId]);
+  }, [id, scope.sessionId, pageId]);
   const rename = useMutation({
     mutationFn: () =>
       save<{ title: string }>(scope, documents + '/' + id, 'PATCH', {
@@ -372,7 +426,7 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
     },
   });
   useDriveError(rename.error, scope.expire);
-  return (
+  const paper = (
     <section className="doc-paper">
       <div className="doc-tools">
         <Link to="/drive">
@@ -408,6 +462,18 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
         {doc && find && slot && (
           <Find key={id} view={find} slot={slot} ready={state === '저장됨'} />
         )}
+        {doc && presentation && (
+          <Presentation
+            key={'presentation-' + (pageId ?? id)}
+            view={presentation}
+            title={pages?.pages.find((p) => p.id === pageId)?.title ?? doc.title}
+            ready={
+              (state === '저장됨' || state === '보기 전용') &&
+              !rename.isPending &&
+              draft.trim() === doc.title
+            }
+          />
+        )}
         {doc?.isOwner && (
           <PackageDownload
             key={doc.title}
@@ -424,6 +490,19 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
               : t('loading')}
         </output>
       </div>
+      {warning && (
+        <p role="alert">
+          {warning === 'pending'
+            ? label(
+                '변경 사항을 저장한 뒤 페이지를 이동해 주세요.',
+                'Save your changes before navigating.',
+              )
+            : label(
+                '페이지 변경을 저장하지 못했습니다. 최신 트리와 제목을 확인해 주세요.',
+                'Could not save changes. Check the latest tree and title.',
+              )}
+        </p>
+      )}
       <div className="doc-find-slot" ref={setSlot} />
       {doc && history?.superseded && (
         <p className="history-notice" role="status">
@@ -433,7 +512,10 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
           )}
         </p>
       )}
-      {doc && (
+      {pageId && pages && (
+        <h1 className="doc-page-title">{pages.pages.find((p) => p.id === pageId)?.title}</h1>
+      )}
+      {doc && !pageId && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -485,7 +567,22 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
       <div className="doc-body" ref={root} />
     </section>
   );
+  return (
+    <div className="doc-layout">
+      {doc && pages && (
+        <PageTree
+          documentId={id}
+          title={doc.title}
+          pageId={pageId}
+          view={pages}
+          ready={state === '저장됨' && draft.trim() === doc.title}
+          clearWarning={() => warn(undefined)}
+        />
+      )}
+      {paper}
+    </div>
+  );
 }
-export default function Docs({ id, ...scope }: Scope & { id?: string }) {
-  return id ? <Editor scope={scope} id={id} /> : <Create scope={scope} />;
+export default function Docs({ id, pageId, ...scope }: Scope & { id?: string; pageId?: string }) {
+  return id ? <Editor scope={scope} id={id} pageId={pageId} /> : <Create scope={scope} />;
 }

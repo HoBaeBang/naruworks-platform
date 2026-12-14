@@ -1,4 +1,4 @@
-use super::{Fixture, LocalObjectStore, Uuid, router_with_store};
+use super::{Client, Fixture, LocalObjectStore, Uuid, router_with_admin};
 use serde_json::json;
 use sqlx::PgPool;
 use std::{path::Path, process::Stdio, time::Duration};
@@ -10,6 +10,22 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
 
 pub(super) async fn verify_editor(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::Editor).await;
+}
+
+pub(super) async fn verify_templates(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Templates).await;
+}
+
+pub(super) async fn verify_presentation(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Presentation).await;
+}
+
+pub(super) async fn verify_sessions(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Sessions).await;
+}
+
+pub(super) async fn verify_media(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Media).await;
 }
 
 pub(super) async fn verify_ime(pool: &PgPool, fixture: Fixture) {
@@ -24,16 +40,37 @@ pub(super) async fn verify_public_links(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::PublicLinks).await;
 }
 
+pub(super) async fn verify_pages(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Pages).await;
+}
+
+pub(super) async fn verify_toc(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Toc).await;
+}
+
 enum Suite {
+    Toc,
+    Pages,
     PublicLinks,
     MemberSharing,
     Live,
     Editor,
+    Sessions,
+    Media,
     KoreanIme,
+    Templates,
+    Presentation,
 }
 
 async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
+    // CI에서 Chromium과 Vite를 동시에 세 묶음 이상 띄우면 기존 편집기 검사가 지연된다.
+    // 대기 중에는 서버와 워커를 시작하지 않고, 실행 후 각 묶음의 90초 제한은 유지한다.
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let _slot = SLOTS.acquire().await.unwrap();
+    let media_suite = matches!(suite, Suite::Media);
+    let presentation = matches!(suite, Suite::Presentation);
     let editor_suite = matches!(suite, Suite::Editor);
+    let toc_suite = matches!(suite, Suite::Toc);
     let Fixture {
         key,
         owner,
@@ -42,6 +79,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         doc,
         ..
     } = fixture;
+    let mut service: Option<Uuid> = None;
     let public_links = matches!(suite, Suite::PublicLinks);
     let recipient = if public_links {
         None
@@ -56,16 +94,31 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             .unwrap();
         Some(address)
     } else {
-        sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs' ")
-            .execute(pool)
+        service = Some(
+            sqlx::query_scalar(
+                "UPDATE services SET visible=true WHERE slug='naru-docs' RETURNING id",
+            )
+            .fetch_one(pool)
             .await
-            .unwrap();
+            .unwrap(),
+        );
         sqlx::query(
             "INSERT INTO member_file_shares(file_id,grantee_member_id,role) VALUES ($1,$2,$3)",
         )
         .bind(file)
         .bind(guest.member)
-        .bind(if editor_suite { "view" } else { "edit" })
+        .bind(
+            if presentation
+                || editor_suite
+                || toc_suite
+                || media_suite
+                || matches!(suite, Suite::Pages)
+            {
+                "view"
+            } else {
+                "edit"
+            },
+        )
         .execute(pool)
         .await
         .unwrap();
@@ -82,7 +135,8 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     }
     let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
     let store = LocalObjectStore::new(&root);
-    let app = router_with_store(pool, &key, store.clone());
+    let sessions = matches!(suite, Suite::Sessions);
+    let app = router_with_admin(pool, &key, store.clone(), sessions.then_some(guest.member));
     let worker_pool = pool.clone();
     let worker = tokio::spawn(async move {
         loop {
@@ -108,14 +162,23 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .kill_on_drop(true)
         .spawn()
         .expect("Node.js 실행 실패");
-    let config = if public_links {
+    let mut config = if public_links {
         json!({"origin": format!("http://{addr}"), "owner":owner.cookie, "publicLinks":true})
     } else {
         json!({
-            "origin": format!("http://{addr}"), "doc":doc, "file":file, "member":guest.member,
-            "owner":owner.cookie, "guest":guest.cookie, "editorSuite":editor_suite, "recipient":recipient
+            "recipient":recipient,
+            "presentation":presentation,
+            "templates": matches!(suite, Suite::Templates),
+            "origin": format!("http://{addr}"),"doc":doc,"file":file,"member":guest.member,
+            "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite,"tocSuite":toc_suite, "mediaSuite":media_suite,
+            "pagesSuite":matches!(suite,Suite::Pages)
         })
     };
+    if sessions {
+        let other = Client::new(pool, &key, owner.member).await;
+        config["devices"] =
+            json!({"other":other.cookie, "ownerId":owner.member, "service":service});
+    }
     child
         .stdin
         .take()
@@ -146,6 +209,28 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .await
         .unwrap();
         assert_eq!(bodies, ["한 줄의 글", "나루", "🌊"]);
+        return;
+    }
+    if matches!(suite, Suite::Templates) {
+        let copies: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM docs_documents d JOIN drive_items f ON f.id=d.file_id
+                JOIN docs_storage_folders s ON s.member_id=f.owner_id AND s.folder_item_id=f.parent_id
+                WHERE f.owner_id=$1 AND d.id<>$2"
+        ).bind(owner.member).bind(doc).fetch_one(pool).await.unwrap();
+        assert_eq!(copies, 2, "확인한 두 사본만 선택한 폴더에 저장한다.");
+        return;
+    }
+    if sessions {
+        let text: String =
+            sqlx::query_scalar("SELECT body FROM docs_blocks WHERE document_id=$1 AND position=0")
+                .bind(doc)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert_eq!(text, "두 번째 기기에서 저장");
+        return;
+    }
+    if presentation || toc_suite || media_suite || matches!(suite, Suite::Pages) {
         return;
     }
     if editor_suite {

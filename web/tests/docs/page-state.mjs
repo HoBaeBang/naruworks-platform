@@ -6,6 +6,25 @@ const output = (page, state = '저장됨') =>
 const link = (page, name) => page.locator('.doc-tree').getByRole('link', { name, exact: true });
 const text = (page) => page.locator('.ProseMirror').first();
 
+// 각 탭이 변경 알림을 받은 뒤 실제 조회 한 건만 대기시킨다.
+async function holdRead(tab) {
+  let held;
+  await tab.route(
+    /&afterSeq=\d+$/,
+    (route) => {
+      held = route;
+    },
+    { times: 1 },
+  );
+  return async (seq) => {
+    await expect.poll(() => Boolean(held)).toBe(true);
+    const response = await held.fetch();
+    expect(response.status()).toBe(200);
+    expect((await response.json()).headSeq).toBe(seq);
+    await held.fulfill({ response });
+  };
+}
+
 async function manage(page, action) {
   const dialog = page.getByRole('dialog');
   if (action === '잠금 해제') await button(page, action).click();
@@ -46,17 +65,42 @@ export async function pageState(page, guest, other, address, step, shot) {
   await output(other);
   await expect(text(other)).toBeEditable();
   await expect(button(page, '실행 취소')).toBeEnabled();
+  step('변경 알림 후 최신 본문을 받을 때까지 새 발표와 열린 관리 창의 제출 차단');
+  const present = button(guest, '발표 시작');
+  await expect(present).toBeEnabled();
+  const deliverGuest = await holdRead(guest);
   await text(page).fill('전시 안내는 로비에서 확인해 주세요.');
   await output(page);
   await button(page, '실행 취소').click();
   await output(page);
   await expect(text(page)).toHaveText('미승인 관람 안내');
 
-  // 상위 페이지의 실행 취소는 자손 화면에 보이지 않는다. 그 뒤 저장한 자손 본문으로
-  // 열람자가 최신 순번을 반영했는지 확인한다. 조회 중에도 ‘보기 전용’ 표시는 유지된다.
+  const dialog = page.getByRole('dialog');
+  const confirm = button(dialog, '페이지 잠금');
+  await button(page, '페이지 관리').press('Enter');
+  await confirm.click();
+  await expect(confirm).toBeEnabled();
+  const deliverParent = await holdRead(page);
+  const saved = other.waitForResponse('**/changes');
   const directions = '지하철 3번 출구에서 안내 표지를 따라 5분 정도 걸어오세요.';
   await text(other).fill(directions);
   await output(other);
+  const receipt = await saved;
+  expect(receipt.status()).toBe(200);
+  const { seq } = await receipt.json();
+  await expect(present).toBeDisabled();
+  await expect(present).toHaveAttribute('title', '최신 변경 사항을 불러오는 중입니다.');
+  await expect(confirm).toBeDisabled();
+  await deliverGuest(seq);
+  await expect(text(guest)).toHaveText(directions);
+  await expect(present).toBeEnabled();
+  await expect(confirm).toBeDisabled();
+  await deliverParent(seq);
+  await expect(dialog.getByRole('alert')).toContainText('문서가 변경되었거나');
+  await expect(confirm).toHaveCount(0);
+  await expect(text(other)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(button(page, '페이지 관리')).toBeEnabled();
 
   for (const [action, restore] of [
     ['페이지 보관', '보관 해제'],
@@ -65,7 +109,7 @@ export async function pageState(page, guest, other, address, step, shot) {
     step(action + ' 후 열린 자손·발표 화면과 이전 주소 정리');
     await expect(text(guest)).toHaveText(directions);
     await output(guest, '보기 전용');
-    await button(guest, '발표 시작').click();
+    await present.click();
     await expect(guest.locator('.doc-stage')).toContainText(directions);
     await manage(page, action);
     for (const tab of [guest, other]) {

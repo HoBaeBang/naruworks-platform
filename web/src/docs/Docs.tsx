@@ -363,6 +363,7 @@ function PackageDownload({
 }
 function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: string }) {
   const [pages, setPages] = useState<PageControls>();
+  const [remoteSeq, setRemoteSeq] = useState<number>();
   const [warning, warn] = useState<'pending' | 'conflict'>();
   const { t, label, title } = useLabels();
   const root = useRef<HTMLDivElement>(null);
@@ -380,6 +381,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
     showHistory(undefined);
     showFind(undefined);
     showPresentation(undefined);
+    setRemoteSeq(undefined);
     const stop = mountEditor(
       root.current!,
       id,
@@ -402,7 +404,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
           set('');
         }
       },
-      undefined,
+      setRemoteSeq,
       () => dirtyTitle.current,
       (controls) => {
         if (active) showHistory(controls);
@@ -435,6 +437,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   });
   useDriveError(rename.error, scope.expire);
   const inactive = pages?.pageState === 'archived' || pages?.pageState === 'trashed';
+  const synced = remoteSeq !== undefined && pages !== undefined && pages.headSeq >= remoteSeq;
   const paper = (
     <section className="doc-paper">
       <div className="doc-tools">
@@ -475,6 +478,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
           <Presentation
             key={'presentation-' + (pageId ?? id)}
             view={presentation}
+            synced={synced}
             title={pages?.pages.find((p) => p.id === pageId)?.title ?? doc.title}
             ready={
               (state === '저장됨' || state === '보기 전용') &&
@@ -589,7 +593,9 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
           title={doc.title}
           pageId={pageId}
           view={pages}
-          ready={(state === '저장됨' || state === '보기 전용') && draft.trim() === doc.title}
+          ready={
+            synced && (state === '저장됨' || state === '보기 전용') && draft.trim() === doc.title
+          }
           clearWarning={() => warn(undefined)}
         />
       )}

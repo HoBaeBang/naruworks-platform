@@ -202,16 +202,19 @@ export function Presentation({
   view,
   title,
   ready,
+  synced,
 }: {
   view: PresentationView;
   title: string;
   ready: boolean;
+  synced: boolean;
 }) {
   const [active, setActive] = useState(false);
   const start = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (!ready) setActive(false);
   }, [ready]);
+  // 변경을 읽는 동안 새 발표만 막는다. 열려 있는 발표는 다음 본문을 받아 갱신한다.
   const name = label('발표 시작', 'Start presentation');
   return (
     <>
@@ -220,11 +223,13 @@ export function Presentation({
         className="stage-start"
         aria-label={name}
         title={
-          ready
-            ? name
-            : label('저장 및 연결 후 발표할 수 있습니다.', 'Save and reconnect before presenting.')
+          !ready
+            ? label('저장 및 연결 후 발표할 수 있습니다.', 'Save and reconnect before presenting.')
+            : !synced
+              ? label('최신 변경 사항을 불러오는 중입니다.', 'Loading the latest changes.')
+              : name
         }
-        disabled={!ready}
+        disabled={!ready || !synced}
         ref={start}
         onClick={() => {
           if (!view.canStart()) return;

@@ -30,7 +30,7 @@
 | 화면 | 판정 | API와 남은 작업 |
 | --- | --- | --- |
 | S-01 로그인 | 웹 반영 | `/auth/google/start`와 `/auth/google/callback`은 브라우저 이동으로 처리한다. `/auth/session`으로 상태를 확인한다. 실 Google 인증과 보호 주소 복귀를 검증해야 한다. |
-| S-02 홈·공통 탐색 | 웹 반영 | `/auth/session`의 `effectiveName`·`language`·`theme`·`isAdmin`·`dataRestored`와 `/catalog/categories`·`/catalog/services`를 사용한다. 서버는 숨김 즉시 진입을 차단한다. 다른 회원이 열어 둔 메뉴는 다음 조회 때 갱신된다. |
+| S-02 홈·공통 탐색 | 웹 반영 | `/auth/session`의 `effectiveName`·`language`·`theme`·`isAdmin`·`dataRestored`와 `/catalog/categories`·`/catalog/services`를 사용한다. 서버는 숨김 설정이 저장되는 즉시 접근을 차단한다. [#167](https://github.com/HoBaeBang/naruworks-platform/pull/167)부터 열어 둔 홈·서비스 전환·드라이브 사이드바도 2초마다 변경을 확인해 자동 갱신한다. 비활성 탭에서는 확인이 늦어질 수 있다. |
 | 공통 법적 문서 | 웹 반영 | `/legal/{document}`에서 `terms`·`privacy`·`licenses`를 한·영으로 조회한다. 출시 문안 확정은 별도다. |
 | S-03 저장 폴더·템플릿 선택 | 검증 환경 연결 | `/docs/storage-folder`와 드라이브 폴더 조회·생성을 연결했다. [#156](https://github.com/HoBaeBang/naruworks-platform/pull/156)에서 `/docs/templates` 검색·미리보기와 선택 폴더에 독립 사본 만들기를 검증했다. |
 | S-04 나루닥스 | 검증 환경 연결 | 블록 편집·검색, 드라이브 재열기와 복원 ZIP을 지원한다. [#146](https://github.com/HoBaeBang/naruworks-platform/pull/146) 미디어, [#147](https://github.com/HoBaeBang/naruworks-platform/pull/147) 목차, [#152](https://github.com/HoBaeBang/naruworks-platform/pull/152) 하위 페이지, [#155](https://github.com/HoBaeBang/naruworks-platform/pull/155) 발표 모드, [#163](https://github.com/HoBaeBang/naruworks-platform/pull/163) 복제, [#164](https://github.com/HoBaeBang/naruworks-platform/pull/164) 잠금·보관·휴지통과 복원의 검증 범위는 4.3에 기록했다. |
@@ -188,7 +188,8 @@
 - [x] 정지 후 **5분 이내**에 세션 갱신과 나루닥스 진입을 차단했다. [실서버 시험](../web/tests/docs/visibility.mjs)에서 정지 취소·확정, 문서 직접 접근 거부와 본문 미노출, 브라우저 시계를 4분 5초 진행한 뒤 자동 갱신 거부, 해제 후 활동 상태와 [감사 기록](../crates/naru-http/tests/docs/browser.rs)을 확인했다. 보관 중 복구 시 정지 유지는 [모의 OIDC 시험](../crates/naru-http/tests/slice1_integration.rs), 기존 연결 종료는 [기기별 시험](../web/tests/docs/devices.mjs)에서 확인했다.
 - [x] [#160](https://github.com/HoBaeBang/naruworks-platform/pull/160)의 [나루닥스 실서버 시험](../web/tests/docs/visibility.mjs)에서 관리자 화면으로 숨김·재노출한 뒤 일반 회원의 홈·서비스 전환·드라이브 사이드바, 직접 진입 차단, 같은 파일과 본문 복구 및 감사 기록을 확인했다. 기존 타일로 진입하거나 열린 생성 화면에서 저장하면 서버가 거부하고 메뉴를 갱신한다. `cargo test -p naru-http --test docs_sync browser_live_visibility -- --ignored`로 재현한다.
 - [x] [실서버 시험](../web/tests/docs/visibility.mjs)에서 카테고리 추가·이름 변경, 나루닥스 배정, 삭제 차단 후 원본 유지, 기존 카테고리로 재배정 후 삭제를 검증했다. 관리자 저장 직후 카탈로그 갱신과 다른 회원의 재조회 뒤 헤더·홈 필터를 비교했다. 위와 같은 명령으로 재현한다.
-- [ ] 다른 회원이 열어 둔 홈·헤더·사이드바에서 서비스 숨김과 카테고리 변경이 별도 조작 없이 즉시 반영되는지 확인한다. 지금은 서버가 숨김 직후 접근을 차단해도 다음 조회까지 기존 메뉴가 남을 수 있다.
+- [x] [#167](https://github.com/HoBaeBang/naruworks-platform/pull/167)의 [실서버 시험](../web/tests/docs/visibility.mjs)에서 서비스 숨김 직후 서버의 접근 차단과 다른 회원이 열어 둔 홈·서비스 전환·드라이브 사이드바의 자동 갱신을 확인했다. 서비스 재배정과 카테고리 이름 변경도 열린 헤더와 홈 필터에 반영됐다. 화면은 2초마다 카탈로그 버전을 확인하고 변경 시 서비스와 카테고리 목록을 다시 받는다. 응답 시간과 비활성 탭의 타이머 지연에 따라 반영이 늦어질 수 있어 탭 복귀·네트워크 재연결 때도 확인한다.
+  - [세션 시험](../crates/naru-http/tests/docs_sync.rs)과 [홈 브라우저 시험](../web/tests/home.spec.ts)에서 자동 조회와 세션 만료 처리를 확인했다. 일반 목록 조회는 사용자 활동으로 기록한다. 버전 확인과 `poll=true` 목록 자동 조회는 유휴 7일 기한을 연장하지 않는다. 세션과 버전이 일치하는 두 목록만 함께 반영한다.
 
 ---
 

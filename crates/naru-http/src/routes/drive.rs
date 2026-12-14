@@ -619,7 +619,7 @@ pub async fn upload_session_part(
         (status = 404, description = "세션 없음", body = crate::error::ErrorBody),
         (status = 409, description = "이미 종료된 세션", body = crate::error::ErrorBody),
         (status = 413, description = "합산 크기 1 GiB 초과", body = crate::error::ErrorBody),
-        (status = 422, description = "업로드된 파트 없음 또는 누락", body = crate::error::ErrorBody)
+        (status = 422, description = "업로드된 파트 없음, 누락 또는 크기·내용 불일치", body = crate::error::ErrorBody)
     )
 )]
 pub async fn complete_upload_session(
@@ -644,7 +644,8 @@ pub async fn complete_upload_session(
     responses(
         (status = 204, description = "분할 업로드 세션 취소 및 임시 파트 정리 완료"),
         (status = 403, description = "CSRF 거부", body = crate::error::ErrorBody),
-        (status = 404, description = "세션 없음", body = crate::error::ErrorBody)
+        (status = 404, description = "세션 없음", body = crate::error::ErrorBody),
+        (status = 409, description = "이미 완료된 업로드 세션", body = crate::error::ErrorBody)
     )
 )]
 pub async fn abort_upload_session(

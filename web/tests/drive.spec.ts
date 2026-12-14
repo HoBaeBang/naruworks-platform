@@ -80,6 +80,9 @@ async function drive(page: Page) {
       Object.assign(item, change);
       return route.fulfill({ json: item });
     }
+    // 행에 마우스가 머무르면 상세 보기와 별개로 축소본을 요청한다.
+    if (request.method() === 'GET' && /^files\/[^/]+\/thumbnail$/.test(path))
+      return route.fulfill({ status: 204 });
     if (path.endsWith('/view')) {
       const id = path.split('/')[1];
       const n = Number(q.get('page'));

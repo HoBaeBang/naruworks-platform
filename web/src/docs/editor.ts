@@ -5,20 +5,25 @@ import {
   type HistoryControls,
   type HistoryTarget,
 } from './history';
-import { controls, type Operation, type Replace } from './commands';
+import { controls, type Operation, type PageOperation, type Replace } from './commands';
 import { ApiError, change, get, getSession } from '../api';
-import { isSource } from './paragraph';
+import { isEmptyBlock, isSource } from './paragraph';
 import { bindBookmarks } from './bookmarks';
 import { bindSources } from './source';
 import { bindTables } from './table';
 import { bindMentions } from './mentions';
-import { bindImages, type ImageDescription } from './images';
+import { bindDescriptions, type ImageDescription } from './images';
 import { bindAttachments, upload, type Attachment } from './attachments';
 import { bindPaste } from './paste';
 import { bindMarkdown } from './markdown';
 import { bindFormatting } from './formatting';
 import { difference, Paragraph, type InlineMark, type LocalEdit } from './paragraph';
 
+export type PresentationView = {
+  rows: Paragraph[];
+  path: string;
+  canStart: () => boolean;
+};
 export type FindControls = {
   rows: Paragraph[];
   editable: boolean;
@@ -26,7 +31,15 @@ export type FindControls = {
   replace: (p: Paragraph, op: Replace) => boolean;
   result?: 'stale' | 'invalid' | 'done';
 };
+export type Page = { id: string; parentId: string | null; title: string; position: number };
+export type PageControls = {
+  pages: Page[];
+  canEdit: boolean;
+  headSeq: number;
+  run: (op: PageOperation) => boolean;
+};
 export type Snapshot = {
+  pages?: Page[];
   driveFileId: string;
   title: string;
   isOwner: boolean;
@@ -42,6 +55,7 @@ export type Snapshot = {
     marks: InlineMark[];
     language?: string;
     attachment?: Attachment;
+    media?: import('./media').Media;
     image?: ImageDescription;
     cells?: string[][];
     checked: boolean;
@@ -74,7 +88,14 @@ export function mountEditor(
   dirtyTitle?: () => boolean,
   showHistory?: (state: HistoryControls) => void,
   showFind?: (state: FindControls) => void,
+  showPresentation?: (view: PresentationView) => void,
+  pages?: {
+    pageId?: string;
+    update: (controls: PageControls) => void;
+    warn: (reason: 'conflict' | 'pending') => void;
+  },
 ) {
+  const pageId = pages?.pageId;
   const path = '/docs/documents/' + encodeURIComponent(id);
   const abort = new AbortController();
   const paragraphs = new Map<string, Paragraph>();
@@ -92,6 +113,7 @@ export function mountEditor(
   let history: Pick<Snapshot, 'undo' | 'redo'> = { undo: null, redo: null };
   let undoAfterSave = false;
   let refresh = false;
+  let pageRejected = false;
   let superseded = false;
   const drafts = () => [task, ...queued].flatMap((op) => (op?.draft ? [op.draft] : []));
   const ordered = () => [...paragraphs.values()];
@@ -100,7 +122,7 @@ export function mountEditor(
   const blockLocked = () => locked() || ordered().some((p) => p.composing);
   const bookmarks = bindBookmarks(issue, blockLocked, abort.signal);
   const sources = bindSources(issue, blockLocked, abort.signal);
-  const images = bindImages(issue, blockLocked, abort.signal);
+  const descriptions = bindDescriptions(issue, blockLocked, abort.signal);
   const tables = bindTables(issue, blockLocked, abort.signal);
   const formatting = bindFormatting(
     editor,
@@ -129,16 +151,30 @@ export function mountEditor(
     () => stopped || conflict || refresh || undoAfterSave || Boolean(task),
     tables.open,
     sources.open,
-    images.open,
+    descriptions.open,
     bookmarks.open,
     path,
     abort.signal,
   );
   let rejected: FindControls['result'];
-  function publishFind(result?: FindControls['result']) {
+  function publishView(result?: FindControls['result']) {
     const seq = head;
+    const rows = ordered();
+    showPresentation?.({
+      rows,
+      path,
+      canStart: () =>
+        socket?.readyState === WebSocket.OPEN &&
+        seq === head &&
+        head >= target &&
+        !stopped &&
+        !conflict &&
+        !refresh &&
+        !undoAfterSave &&
+        !unsaved(),
+    });
     showFind?.({
-      rows: ordered(),
+      rows,
       editable: canEdit,
       reveal: content.reveal,
       result,
@@ -245,6 +281,7 @@ export function mountEditor(
       () => {
         if (!stopped && !conflict) {
           superseded = false;
+          if (p.row.dataset.kind?.startsWith('heading')) content.refreshToc();
           report('저장 중');
           publishHistory();
           schedule();
@@ -282,7 +319,7 @@ export function mountEditor(
       return;
     const kind = source.row.dataset.kind;
     if (operation.action === 'convert' && kind === operation.kind) return;
-    if (operation.action === 'convert' && operation.kind === 'divider' && source.text) return;
+    if (operation.action === 'convert' && isEmptyBlock(operation.kind) && source.text) return;
     if (operation.action === 'add' || operation.action === 'split' || operation.action === 'attach')
       content.expand(source);
     tools.close();
@@ -359,7 +396,7 @@ export function mountEditor(
       operation.action === 'setTable' ||
       operation.action === 'mention' ||
       operation.action === 'split' ||
-      (operation.action === 'convert' && operation.kind === 'divider')
+      (operation.action === 'convert' && isEmptyBlock(operation.kind))
     )
       source.view.setProps({ editable: () => false });
     report('저장 중');
@@ -412,6 +449,7 @@ export function mountEditor(
       p.language = b.language;
       p.attachment = b.attachment;
       p.image = b.image;
+      p.media = b.media;
       p.checked = b.checked;
       p.row.dataset.checked = String(b.checked);
       p.nest(b.parentId, b.parentId ? (paragraphs.get(b.parentId)?.depth ?? 0) + 1 : 0);
@@ -437,12 +475,15 @@ export function mountEditor(
         applied.operation.action === 'setTable' ||
         applied.operation.action === 'mention' ||
         applied.operation.action === 'split' ||
-        (applied.operation.action === 'convert' && applied.operation.kind === 'divider')) &&
+        (applied.operation.action === 'convert' && isEmptyBlock(applied.operation.kind))) &&
       keep.has(applied.source.id)
     )
       applied.source.view.setProps({ editable: () => true });
-    if (applied?.operation.action === 'setImage') {
-      images.close();
+    if (
+      applied?.operation.action === 'setImage' ||
+      applied?.operation.action === 'setMediaDescription'
+    ) {
+      descriptions.close();
       if (!undoAfterSave && keep.has(applied.source.id) && !applied.source.row.hidden)
         applied.source.row.querySelector<HTMLButtonElement>('.image-tools button')?.focus();
     } else if (
@@ -469,7 +510,7 @@ export function mountEditor(
         applied.source.focus(Math.min(start + label.length, applied.source.text.length));
     } else if (applied?.operation.action === 'convert' && keep.has(applied.source.id)) {
       const p = applied.source;
-      if (p.row.dataset.kind === 'divider' || !p.view.hasFocus()) p.focus(p.text.length);
+      if (p.leaf || !p.view.hasFocus()) p.focus(p.text.length);
     } else if (focus && keep.has(focus.id) && !focus.view.hasFocus() && !focus.row.hidden)
       focus.view.focus();
     if (draft?.leaf) draft.focus(0);
@@ -501,7 +542,12 @@ export function mountEditor(
       throw new ApiError(401, 'SESSION_CHANGED');
     sessionId = session.sessionId;
     const snapshot = await get<Snapshot>(
-      path + (after < 0 ? '' : '?afterSeq=' + after),
+      path +
+        (pageId
+          ? '?pageId=' + encodeURIComponent(pageId) + (after < 0 ? '' : '&afterSeq=' + after)
+          : after < 0
+            ? ''
+            : '?afterSeq=' + after),
       abort.signal,
     );
     if (head >= 0 && snapshot.canEdit !== canEdit) throw new ApiError(403, 'ACCESS_CHANGED');
@@ -524,7 +570,7 @@ export function mountEditor(
   function hold() {
     conflict = true;
     bookmarks.reject();
-    images.reject();
+    descriptions.reject();
     tables.reject();
     sources.reject();
     mentions.close();
@@ -558,6 +604,7 @@ export function mountEditor(
           after,
           payload: JSON.stringify({
             changeId: crypto.randomUUID(),
+            ...(pageId ? { pageId } : {}),
             blockId: local.id,
             baseSeq: local.seq,
             ...difference(local.base, after),
@@ -580,7 +627,7 @@ export function mountEditor(
         if (!edit.payload) {
           if (
             (edit.operation.action === 'convert' &&
-              edit.operation.kind === 'divider' &&
+              isEmptyBlock(edit.operation.kind) &&
               !!edit.source.text) ||
             (edit.formatting &&
               [...edit.formatting].some(
@@ -603,11 +650,13 @@ export function mountEditor(
             edit.operation.action === 'attach'
               ? new URLSearchParams({
                   changeId: crypto.randomUUID(),
+                  ...(pageId ? { pageId } : {}),
                   blockId: edit.source.id,
                   baseSeq: String(head),
                 }).toString()
               : JSON.stringify({
                   changeId: crypto.randomUUID(),
+                  ...(pageId ? { pageId } : {}),
                   blockId: edit.history?.blockId ?? edit.source.id,
                   baseSeq: head,
                   operation: edit.operation,
@@ -646,9 +695,9 @@ export function mountEditor(
         for (const p of blocks) {
           const incoming = updates.get(p.id);
           const remote = incoming?.text;
-          // 원격에서 빈 블록을 구분선이나 표로 바꿔도 전송 대기 중인 입력은 숨기지 않는다.
+          // 원격에서 빈 블록을 목차나 구분선, 표로 바꿔도 전송 대기 중인 입력은 숨기지 않는다.
           if (
-            (incoming?.kind === 'divider' ||
+            (isEmptyBlock(incoming?.kind) ||
               incoming?.kind === 'table' ||
               isSource(incoming?.kind)) &&
             p.dirty &&
@@ -702,15 +751,18 @@ export function mountEditor(
           if (!snapshot.fullSnapshot && incoming && !p.dirty) p.applyMarks(incoming.marks ?? []);
         }
         if (snapshot.fullSnapshot) rebuild(snapshot, edit);
+        else content.refreshToc();
         if (conflict) return;
         if (edit) task = queued.shift();
         head = snapshot.headSeq;
+        publishPages(snapshot);
         history = { undo: snapshot.undo, redo: snapshot.redo };
-        if (refresh && !rejected) superseded = true;
+        if (refresh && !rejected && !pageRejected) superseded = true;
+        pageRejected = false;
         const replaced = edit?.operation.action === 'replace';
         if (edit?.history || refresh || (replaced && !undoAfterSave))
           resumeHistory(edit?.history?.blockId);
-        publishFind(replaced ? 'done' : rejected);
+        publishView(replaced ? 'done' : rejected);
         rejected = undefined;
         refresh = false;
         if (undoAfterSave && !pending && !task && !ordered().some((p) => p.dirty)) {
@@ -738,6 +790,21 @@ export function mountEditor(
       if (stopped) return;
       if (fatal(error)) deny();
       else if (
+        error instanceof ApiError &&
+        (error.status === 409 || error.status === 422) &&
+        task &&
+        ['createPage', 'renamePage', 'movePage'].includes(task.operation.action) &&
+        task.payload &&
+        !task.receipt &&
+        !pending
+      ) {
+        pages?.warn('conflict');
+        pageRejected = true;
+        task = undefined;
+        undoAfterSave = false;
+        refresh = true;
+        delay = 0;
+      } else if (
         error instanceof ApiError &&
         (error.status === 409 || error.status === 422) &&
         task?.operation.action === 'replace' &&
@@ -774,6 +841,7 @@ export function mountEditor(
         [409, 422].includes(error.status) &&
         (task?.operation.action === 'setBookmark' ||
           task?.operation.action === 'setImage' ||
+          task?.operation.action === 'setMediaDescription' ||
           task?.operation.action === 'setTable' ||
           task?.operation.action === 'setSource') &&
         !task.receipt &&
@@ -783,7 +851,7 @@ export function mountEditor(
         task = undefined;
         resumeHistory();
         bookmarks.reject();
-        images.reject();
+        descriptions.reject();
         tables.reject();
         sources.reject();
         refresh = true;
@@ -876,7 +944,8 @@ export function mountEditor(
       head = target = doc.headSeq;
       canEdit = doc.canEdit;
       rebuild(doc);
-      publishFind();
+      publishPages(doc);
+      publishView();
       history = { undo: doc.undo, redo: doc.redo };
       publishHistory();
       connect();
@@ -884,13 +953,24 @@ export function mountEditor(
       deny();
     }
   }
+  function publishPages(snapshot: Snapshot) {
+    pages?.update({
+      pages: snapshot.pages ?? [],
+      canEdit,
+      headSeq: head,
+      run: (operation) => {
+        const first = ordered()[0];
+        return Boolean(first && snapshot.headSeq === head && !unsaved() && issue(first, operation));
+      },
+    });
+  }
   function unsaved() {
     return (
       !stopped &&
       (bookmarks.dirty() ||
         sources.dirty() ||
         tables.dirty() ||
-        images.dirty() ||
+        descriptions.dirty() ||
         dirtyTitle?.() ||
         task ||
         pending ||
@@ -908,6 +988,12 @@ export function mountEditor(
       e.target.closest('a[href]') &&
       unsaved()
     ) {
+      if (e.target.closest('[data-page-link]')) {
+        e.preventDefault();
+        e.stopPropagation();
+        pages?.warn('pending');
+        return;
+      }
       if (
         !window.confirm(
           document.documentElement.lang === 'en'

@@ -97,7 +97,8 @@ naruworks-platform/
 3. **CSRF 보호(`X-CSRF-Token`)**: 서버 전용 CSRF 키 + 세션 쿠키 값의 HMAC-SHA-256으로 산출. `GET /api/v1/auth/session` 응답 헤더로 전달해 브라우저 메모리에만 보관하며, 모든 인증 변경 요청에서 상수 시간 비교 검증.
 4. **세션 수명**: `min(last_activity_at + 7일, login_started_at + 30일)` (UTC 경과 시간 기준). 자동 폴링·세션 갱신은 `last_activity_at`을 연장하지 않음.
 5. **정지 회원 5분 상한 차단 (`DEC-098·127·135`)**:
-   - 정지 저장 자체로 열린 세션을 즉시 강제 삭제하지 않되, **재로그인 · 세션 갱신(`POST /api/v1/auth/session/refresh`) · 나루닥스 진입·저장·실시간 재연결** 시 DB의 최신 `members.suspended`를 직렬화 조회해 즉시 차단(`403 MEMBER_SUSPENDED`).
+   - 정지 저장 자체로 열린 세션을 즉시 강제 삭제하지 않되, **재로그인 · 세션 갱신(`POST /api/v1/auth/session/refresh`) · 나루닥스 진입·저장·실시간 재연결** 시 DB의 최신 `members.suspended`를 직렬화 조회해 즉시 차단한다. API 응답은 `403 MEMBER_SUSPENDED`를 유지한다.
+   - 정지 회원의 Google 콜백에서 최상위 HTML 문서 이동(`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`, `Accept`에 허용된 `text/html`)만 `303 /login/blocked`로 보낸다. 주소에 `returnTo`나 인증 정보를 붙이지 않는다. 두 응답 모두 세션을 발급하지 않고 임시 쿠키를 지우며 `Cache-Control: no-store`와 `Referrer-Policy: no-referrer`를 설정한다. 보관 데이터 복구 시에만 `X-Naru-Data-Restored: true`를 반환한다.
    - 열린 세션과 편집 연결의 재판정 주기를 **5분 이내**로 설정해 정지 확정 후 최대 5분 안에 열린 세션의 차단 지점에 반영되도록 보장.
    - 열린 세션으로 나루닥스 직접 진입 차단 시 `S-10`으로 이동시키지 않고 진입 위치에서 차단 안내 반환.
 
@@ -105,7 +106,8 @@ naruworks-platform/
 
 - `web/`의 `naru-docs` 화면은 기존 나루 세션을 사용한다. Google 로그인은 유지한다. Litpage 전용 OIDC 제공자·별도 RP·백채널 로그아웃은 이번 구현 범위에서 제외한다.
 - 홈, 직접 주소, 드라이브에서 열기 모두 같은 서버 판정을 거친다. 세션·정지·서비스 노출·휴지통·소유자 탈퇴 상태·문서 공유 범위를 확인한 뒤 하위 데이터의 권한을 적용한다. 비회원은 공개 보기와 승인된 폼 제출만 별도 경로로 허용한다.
-- WebSocket은 동일 출처와 유효한 세션을 확인하고 문서별 구독을 승인한다. 변경 및 재연결마다 권한을 확인한다. `POST /api/v1/auth/logout`은 해당 세션과 연결만 종료한다. 다른 기기의 세션과 연결은 유지한다. 공유 회수·서비스 숨김 시 해당 구독과 쓰기를 즉시 차단하고 화면의 민감한 상태를 비운다.
+- WebSocket은 동일 출처와 유효한 세션을 확인하고 문서별 구독을 승인한다. 변경 및 재연결마다 권한을 확인한다. `POST /api/v1/auth/logout`은 해당 세션과 연결만 종료한다. 같은 세션을 사용하는 모든 탭에서 문서 제목과 본문을 지우며, 다른 기기의 세션과 연결은 유지한다. 공유 회수·서비스 숨김 시 해당 구독과 쓰기를 즉시 차단하고 화면의 민감한 상태를 비운다.
+- 문서 최초 열기(`GET /api/v1/docs/documents/{id}`)와 편집 요청은 활동으로 기록한다. 다른 사용자의 저장이나 연결 복구로 발생하는 `?afterSeq=…` 조회와 `/live` 구독·재연결은 세션을 검증하되 유휴 기한을 연장하지 않는다. 구독 서버는 1초마다 세션 ID로 문서 접근을 다시 확인한다. 세션 갱신으로 쿠키가 바뀌어도 세션 ID와 구독은 유지된다.
 - [관리 저장소](../crates/naru-adapters/src/persistence/admin_repo.rs)에서 오픈소스와 내장 나루닥스에 한해 노출을 제어한다. 기존 오픈소스 경로는 그대로 유지한다. 내장 서비스 변경은 같은 트랜잭션에서 `service_show` 또는 `service_hide`로 기록한다. 나루닥스를 숨기면 기존 Litpage 노출 설정을 다시 적용한다. 드라이브는 숨길 수 없다.
 
 ---
@@ -115,12 +117,13 @@ naruworks-platform/
 ### 4.1 1 GiB 업로드 및 Cloudflare 예외 분할 업로드 (`DEC-086·090·106~108·122·128`)
 - **기본 경로 (단일 요청 스트리밍)**: `POST /api/v1/drive/uploads/file` (`multipart/form-data`). 서버는 실수신 바이트를 세며 `ObjectStore` 임시 파일에 스트리밍 기록(목표 메모리 증가 ≤ 64 MiB). `0 B`는 `422`, `> 1,073,741,824 B`는 즉시 중단 후 `413` 반환 및 임시 파일 삭제.
 - **분할 업로드 예외 (`DEC-122`)**: `CO-02` Cloudflare 플랜의 요청 본문 한도(예: Free/Pro 100 MB)로 1 GiB 단일 요청이 막히는 경우, 클라이언트가 내부적으로 청크(예: 50 MiB 이하)로 나누어 `POST /api/v1/drive/uploads/sessions` → `PUT /api/v1/drive/uploads/sessions/{uploadId}/parts/{partNumber}` → `POST .../complete`로 전송.
+  - **분할 확정과 취소**　완료 시 1부터 연속인 파트 번호, 신고 크기(입력된 경우), 각 파트의 실제 크기와 SHA-256을 대조한다. 누락·불일치는 `422`로 거절하고 세션을 취소한다. [저장소](../crates/naru-adapters/src/persistence/drive_repo.rs)는 파트 등록과 완료 시 같은 세션 행을 잠근다. 조립에 사용한 파트 목록과 기록을 다시 비교하고 파일·첫 리비전·썸네일 잡·완료 상태를 한 트랜잭션에서 저장한다. 이미 취소된 세션의 완료와 중복 완료는 `409`다. `DELETE /api/v1/drive/uploads/sessions/{uploadId}`는 취소 시 `204`, 완료가 앞선 경우 `409`(`UPLOAD_SESSION_CLOSED`)를 반환하고 화면은 완료를 표시한다.
   - **UI 계약 (`DEC-128`)**: 단일·분할 예외 모두 화면에는 **진행률(%) 없이 '업로드 중' 상태와 취소 버튼**만 표시하며, 실패 시 이어 올리기 없이 임시 청크를 정리하고 처음부터 재선택.
 - **폴더 통째 업로드**: 상대 경로 계층을 보존해 생성하며, `0 B`와 `1 GiB` 초과 파일만 제외해 응답의 `skipped` 목록에 사유와 함께 반환.
 - **이름 충돌 자동 넘버링**: 동일 부모 폴더 내 같은 이름이 있으면 DB 유니크 제약/트랜잭션으로 `(1)`, `(2)` 순의 첫 빈 번호 부여.
 
 ### 4.2 공유·충돌 사본·화면용 보기 (`DEC-095·109·112·123·124·130·133`)
-- **공유받은 파일**: `GET /api/v1/drive/shared-with-me`로 드라이브 상단 「공유받은 파일」 탭의 목록과 권한(`view`/`edit`, `downloadAllowed`) 반환.
+- **공유받은 파일**: `GET /api/v1/drive/shared-with-me`로 드라이브 상단 「공유받은 파일」 탭의 목록과 권한(`view`/`edit`, `downloadAllowed`)을 반환한다. 일반 조회는 사용자 활동으로 기록한다. 공유 파일을 열어 둔 동안 30초마다 수행하는 권한 재확인에는 `poll=true`를 붙인다. 이때도 세션과 권한을 검증하며 유휴 기한은 유지한다. 공유가 회수되면 미리보기나 편집 화면을 닫고 자동 조회를 멈춘다.
 - **동시 편집 충돌 사본**: `POST /api/v1/drive/files/{fileId}/revisions`에 `expectedRevisionId` 포함. 버전 불일치 시 원본을 덮어쓰지 않고 **원본 폴더에 `이름 (충돌 사본)` 새 파일을 생성**하며, 소유권은 **원본 소유자**에게 두고 충돌을 일으킨 편집자에게 `member_file_shares` 접근 권한을 자동 부여(`DEC-124`). 버전은 최근 10개·30일 보관.
 - **원본 보호 (화면용 보기)**: 다운로드 금지된 회원 보기 공유·비회원 링크·탈퇴 보관 중 소유 공유는 원본 다운로드 엔드포인트를 `403`으로 차단하고, `/view`에서 변환된 화면용 표현(이미지 리사이즈/WebP, PDF 페이지 렌더, 텍스트·Markdown 정제 HTML 등)만 제공.
 - **회원·비회원 미리보기** — `GET /api/v1/drive/files/{fileId}/view`와 `GET /api/v1/public/links/{linkKey}/view`는 권한 확인 후 같은 변환 과정을 거친다. 요청 로그에는 HTTP 메서드와 라우트 패턴만 남기며 실제 경로와 쿼리는 남기지 않는다.
@@ -128,9 +131,29 @@ naruworks-platform/
   - JPEG·PNG·GIF·WebP·BMP는 WebP로, PDF는 `?page=1`부터 한 쪽씩 PNG로 변환한다. 응답의 `previewDataUrl`에 긴 변이 최대 1,280 px인 변환본을 담는다. PDF의 `page` 기본값은 1이다. 잘못된 쪽 번호는 `400`, 없는 쪽이나 변환할 수 없는 파일은 `422`로 처리하고 원본을 대신 반환하지 않는다.
   - API 실행 환경과 통합 테스트 환경에 Poppler의 `pdftoppm`과 나루닥스 쪽 수 확인용 `pdfinfo`가 필요하다. macOS는 `brew install poppler`, Debian·Ubuntu는 `apt-get install poppler-utils`로 설치한다. 프로세스당 최대 두 건을 동시에 변환하고 PDF 한 쪽의 변환 시간은 10초로 제한한다.
 
+**드라이브 회원용 썸네일 (`FR-DRV-008`)**
+
+1. 업로드 확정·일반 파일 저장·충돌 사본 생성 시 같은 트랜잭션에서 `generate_thumbnail`을 등록한다. 버전 교체 시 `drive_files`의 썸네일 키를 지우고 상태를 `pending`으로 바꾼다. 이전 버전은 별도 `delete_thumbnail` 잡이 파일·버전 UUID로만 경로를 만들어 정리한다. 현 버전은 보존하며 삭제 실패 시 최대 5분 간격으로 계속 재시도한다.
+2. [워커](../crates/naru-worker/src/main.rs)가 문서 처리와 별도로 [대기 작업](../crates/naru-adapters/src/persistence/thumbnails.rs)을 한 건씩 `FOR UPDATE SKIP LOCKED`로 선점한다. 작업 도중 종료되면 트랜잭션이 취소되어 다음 워커가 처리한다. 변환 전과 저장 직전에 현재 버전·상위 폴더를 확인한다. 휴지통은 5분 뒤 다시 확인한다. 삭제·교체·중복 결과는 버린다.
+3. [변환기](../crates/naru-adapters/src/storage/preview.rs)가 크기와 SHA-256을 확인한다. JPEG·PNG·GIF·WebP·BMP와 PDF는 32 MiB, MP4·QuickTime·WebM·Matroska는 256 MiB까지 처리한다. PDF는 표준 입력으로 첫 쪽만, 동영상은 FFmpeg의 `fd` 프로토콜과 지정한 컨테이너만 허용해 첫 영상 프레임을 읽는다. 외부 파일·URL을 입력으로 받지 않는다. 변환 대기는 15초, 외부 변환 결과는 1 MiB로 제한한다. 긴 변 최대 256px의 정적 WebP를 저장하면 `ready`, 문서 패키지나 미지원 형식·크기는 `unsupported`, 생성·저장 오류는 10초와 20초 뒤 재시도 후 `failed`로 둔다.
+4. `GET /api/v1/drive/files/{fileId}/thumbnail`은 로그인한 소유자와 보기·편집 회원에게만 제공한다. 저장소 읽기 전후로 보기 권한과 현 버전 키를 확인한다. 호버 중 204 응답은 1·2·4초 뒤에 한 번씩 다시 요청한다. 표시 중에는 4초마다 권한을 확인한다. 이 조회는 세션의 마지막 활동 시각을 연장하지 않는다. 다운로드 금지 공유도 축소본만 받을 수 있다. 응답은 200 `image/webp` 또는 204(준비 전·제공 불가), 비로그인 401, 권한 없음·삭제 404이다. `private, no-store`와 `nosniff`를 설정한다. 공개 링크에는 경로를 추가하지 않는다.
+
+워커와 통합 시험에는 Poppler 외에 `ffmpeg -protocols`에 `fd`가 있는 FFmpeg가 필요하다. Ubuntu에서는 `apt-get install poppler-utils ffmpeg`로 준비한다. macOS의 격리 시험에서는 Poppler 설치 후 다음 명령으로 FFmpeg를 준비했다.
+
+```sh
+uv venv target/ff-tools
+uv pip install --python target/ff-tools/bin/python imageio-ffmpeg==0.8.2
+ln -s "$(target/ff-tools/bin/python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" target/ff-tools/bin/ffmpeg
+export PATH="$PWD/target/ff-tools/bin:$PATH"
+```
+
 ### 4.3 날짜 경계 & 보존 규칙 (`DEC-096·126·129`)
 - **달력 30일 경계**: 휴지통과 탈퇴 보관 모두 **`Asia/Seoul` 자정 경계, 시작일을 1일째로 산입**해 30일째가 끝나는 자정(`(start_date_kst + 30 days) 00:00:00+09:00`)에 만료 판정.
-- 요청 시점에 실시간 만료 판정을 우선 적용하고, `naru-worker`가 매시간 만료 항목을 영구 삭제 + `deletion_events` 삭제 원장에 기록.
+- 요청 시각을 기준으로 먼저 만료를 판정한다. [만료 처리기](../crates/naru-adapters/src/persistence/expiry.rs)는 워커 시작 시와 매시간 휴지통 항목과 탈퇴 회원을 각각 최대 32건 선택하고, 대상마다 행을 잠근 뒤 만료를 다시 확인한다. 탈퇴 보관 중에도 휴지통 시계는 계속 흐른다.
+- 폴더 삭제 전 하위 항목을 잠근다. 별도로 휴지통에 넣어 보관 기간이 남은 하위 항목은 하위 트리와 함께 분리하고 휴지통 상태를 유지한다. 다른 회원 소유의 자식이나 삭제 범위 밖의 현재 파일 버전이 연결돼 있으면 처리를 보류한다.
+- 삭제하는 항목마다 `drive_item_purged`, 만료 회원에게 `member_purged`를 기록한다. 원장, 데이터 삭제와 객체 회수 예약은 같은 트랜잭션에서 확정한다. 원장에는 UUID와 종류·시각만 기록한다.
+- 보관 중 재가입은 같은 UUID와 정지 상태를 유지한다. 만료 후 가입은 [로그인 처리기](../crates/naru-adapters/src/persistence/auth_repo.rs)가 워커와 같은 정리를 거친 뒤 새 UUID를 발급한다. 표시 이름은 워커가 아직 처리하지 않은 경우에도 만료 시각부터 다시 쓸 수 있다.
+- 관리자 감사 기록의 `actor_id`가 참조하는 회원은 외래 키 제약 때문에 UUID를 남긴다. 이때 Google 식별자와 개인정보를 비식별 값으로 교체하고 설정과 세션을 지운 뒤 `purged_at`을 기록해 로그인과 만료 대상에서 제외한다. 감사 기록이 없는 회원은 행을 삭제한다.
 - 휴지통 복원 시 원래 부모 폴더가 삭제/휴지통 상태이면 **내 드라이브 최상위(`parent_id = NULL`)**로 자동 복원.
 
 ### 4.4 나루닥스 문서와 드라이브
@@ -199,11 +222,19 @@ naruworks-platform/
 4. 새 버전을 발행할 때 현재 버전을 제외하고 최근 10개 또는 30일 범위를 벗어난 이전 패키지를 정리한다. 삭제된 버전과 발행하지 못한 임시 객체는 대기열에서 정리한다. 임시 객체에는 한 시간의 유예를 둔다.
 5. 편집 화면의 `복원 ZIP`은 `GET /api/v1/drive/files/{fileId}/download`를 사용한다. 서비스가 공개 상태이고 최신 승인 순번과 제목이 일치할 때만 소유자에게 `.naru-meta.zip`을 전달한다. 저장 중·보류 중에는 버튼을 비활성화한다. ZIP을 다시 가져와 기존 문서로 복원하는 작업은 후속 범위다.
 
+**4.3 하위 페이지와 경로**
+
+1. [마이그레이션](../crates/naru-adapters/migrations/20261214000004_docs_pages.sql)은 드라이브 항목과 문서 ID를 그대로 둔다. 루트는 문서 자체다. 하위 페이지만 `docs_pages`에 ID·부모·형제 순서·제목으로 저장한다. 기존 `docs_blocks`, `docs_changes`, `docs_edit_history`의 새 열 `page_id`는 루트에서 NULL이다. 위치 제약에 `NULLS NOT DISTINCT`를 적용해 루트의 블록과 직속 하위 페이지도 각각 위치 중복을 막는다.
+2. [트리와 경로](../web/src/docs/PageTree.tsx)는 `/docs/{id}`와 `/docs/{id}/pages/{pageId}`로 연결한다. `GET /api/v1/docs/documents/{id}`의 선택 쿼리 `pageId`가 없으면 루트를 연다. `pages`는 문서 전체의 하위 페이지 목록이다. `blocks`와 실행 취소·다시 실행 대상은 현재 페이지만 반환한다. 다른 문서의 페이지나 읽을 수 없는 문서는 404다.
+3. `POST /api/v1/docs/documents/{id}/changes`와 `/blocks`는 JSON 본문, `/attachments` 업로드는 쿼리에 선택 값 `pageId`를 받는다. [페이지 명령](../crates/naru-adapters/src/persistence/docs_pages.rs)은 `/blocks`에 현재 페이지의 기준 블록 ID·변경 ID·기준 순번과 함께 보낸다. `createPage`는 클라이언트가 만든 UUID인 `id`와 `title`로 마지막 자식과 빈 첫 문단을 함께 만든다. `renamePage`는 한 줄 제목 1~200자를 받는다. `movePage`는 대상 `parentId`(루트는 null)와 이동 후 0부터 세는 `position`을 받는다. 루트 이동·개명, 잘못된 부모와 자기·자손 아래로의 이동은 422다. 루트 개명에는 기존 소유자 전용 문서 PATCH를 쓴다.
+4. 변경은 문서 잠금과 원문·편집 권한을 확인하고 같은 `headSeq`와 변경 ID 공간을 쓴다. 동일 재전송에 최초 승인 순번을 반환하며 다른 페이지로 같은 변경 ID를 보내거나 오래된 순번의 구조 명령을 보내면 409다. 페이지 명령은 본문 실행 취소 내역에 섞지 않는다. 문서 WebSocket으로 순번을 알리면 트리와 열린 페이지를 다시 읽는다. 일괄 선택·이동·찾기와 바꾸기·이력 복원은 한 페이지로 한정한다.
+5. [복원 ZIP](../crates/naru-adapters/src/persistence/docs_packages.rs)은 같은 문서 잠금 안에서 트리·블록·첨부 참조를 읽는다. `schemaVersion=1`에서 하위 페이지가 없으면 이전 형식을 유지한다. 하위 페이지가 있으면 `document.json`에 `pages`를 추가하고 하위 블록에만 `pageId`를 쓴다. 두 필드가 없는 이전 자료는 루트 한 장으로 읽는다. JSON·Markdown·CSV는 루트 다음으로 부모와 자식을 형제 순서대로 깊이 우선 나열한다. Markdown은 페이지별 제목과 ID·부모·순서 주석, CSV는 페이지 ID·부모·순서·제목 열을 추가한다. 첨부 원본은 한 번씩 담는다. ZIP 재가져오기는 후속 범위다.
+
 **4.3 블록 편집·다중 선택·중첩**
 
 [슬래시 검색](../web/src/docs/slash.ts)은 [명령 메뉴](../web/src/docs/commands.ts)의 한국어·영어 이름과 별칭에서 공백과 대소문자를 구분하지 않고 검색한다. 완전 일치, 앞부분 일치, 포함 순으로 표시하고 같은 순위는 메뉴 순서를 유지한다. 방향키는 실행할 수 있는 항목만 순환한다. 검색어와 선택 상태는 본문·저장 이력에 남기지 않는다. 선택 후 기존 블록 명령과 편집 창을 그대로 사용한다.
 
-1. [블록 마이그레이션](../crates/naru-adapters/migrations/20261213000006_docs_blocks.sql)은 기존 문단의 `kind`를 `paragraph`로 설정한다. 같은 문서 안에서 위치는 유일하다. `heading1`~`heading4`, `bullet`, `quote`를 지원한다.
+1. [블록 마이그레이션](../crates/naru-adapters/migrations/20261213000006_docs_blocks.sql)은 기존 문단의 `kind`를 `paragraph`로 설정한다. 같은 페이지 안에서 위치는 유일하다. `heading1`~`heading4`, `bullet`, `quote`를 지원한다.
 2. [블록 변경 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 서비스 노출과 편집 권한을 확인한다. 같은 사용자가 같은 `changeId`와 같은 내용으로 재시도하면 기존 승인 결과를 돌려준다. 새 구조 변경은 `baseSeq`가 현재 `headSeq`와 일치할 때만 적용한다. 오래된 요청은 409로 보류하고 마지막 블록 삭제와 잘못된 분할 경계는 422로 거부한다.
 3. 구조 변경과 `docs_changes`의 명령·생성 ID 기록, `head_seq`와 `structure_seq` 갱신을 한 트랜잭션으로 묶는다. `afterSeq`가 없거나 `structure_seq`보다 작으면 `fullSnapshot=true`로 전체 순서를 반환한다. 나머지는 `fullSnapshot=false`로 바뀐 문단만 반환한다.
 4. [편집기](../web/src/docs/editor.ts)는 분할 승인 전 새 문단의 입력을 임시로 보관하고 서버가 발급한 ID에 연결한다. 구조 충돌 시 자동 덮어쓰기를 중단한다. 복원 ZIP의 JSON과 CSV는 블록 종류를 보관하고 Markdown은 제목·글머리 목록·인용을 표시한다. 기존 ZIP은 그대로 유지한다.
@@ -226,6 +257,12 @@ naruworks-platform/
 2. [블록 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 체크 변경을 구조 변경과 같은 순번으로 승인한다. 새 체크 항목은 미완료다. 구분선 변환은 자식이 없는 빈 문단에만 허용한다. 구분선에 본문 쓰기·분할·하위 들여쓰기는 거부한다.
 3. [편집 화면](../web/src/docs/content.ts)은 부모별 연속 번호를 다시 계산한다. 토글을 접어도 하위 블록은 동기화하며 접힘 상태는 화면을 닫으면 초기화한다. 문서 저장이나 다른 사용자의 화면에 영향을 주지 않는다.
 4. 복원 ZIP의 JSON과 CSV에 `checked`를 기록한다. Markdown은 번호, 체크 표시, 토글 제목과 들여쓰기, 메모 인용, 구분선을 출력한다. 이전 ZIP은 변경하지 않는다.
+
+**4.3 목차 블록**
+
+1. 빈 본문에서 목차를 선택하면 `POST /api/v1/docs/documents/{id}/blocks`에 `blockId`, `baseSeq`, `changeId`와 `operation={ "action": "convert", "kind": "toc" }`를 보낸다. [블록 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 편집 권한과 순번을 확인하고 하위 블록이 없는 빈 본문에만 변환을 허용한다. 같은 변경을 재전송하면 최초 승인 순번을 반환한다.
+2. [목차 마이그레이션](../crates/naru-adapters/migrations/20261213000018_docs_toc.sql)은 기존 `docs_blocks.kind`에 `toc`를 허용하고 본문과 서식을 비워 둔다. 목차에 직접 입력하거나 분할하거나 자식을 둘 수 없다. 블록 이동·복제와 실행 취소·다시 실행은 기존 구조 이력을 사용한다. 복원 ZIP의 JSON·CSV는 블록 종류와 ID를, Markdown은 해당 위치에 `[TOC]` 표식을 남긴다.
+3. [편집기](../web/src/docs/content.ts)는 전체 스냅샷과 부분 변경, 로컬 제목 입력을 반영한 문서 순서에서 `heading1`~`heading4`를 읽는다. [목차](../web/src/docs/toc.ts)는 제목 목록을 따로 저장하지 않는다. 항목을 누르면 현재 블록 ID로 대상을 찾고 부모 토글을 펼친 뒤 해당 제목에 초점을 둔다.
 
 **4.3 마크다운 입력**
 
@@ -300,6 +337,14 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 2. [블록 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 문서 편집 권한과 순번을 검사하고 자식이 없는 빈 본문 또는 기존 북마크에만 적용한다. [링크 검증](../crates/naru-core/src/application/docs_inline.rs)은 한 줄 제목 1~300자와 사용자 정보가 없는 HTTP·HTTPS 주소를 확인한다. 주소는 정규화 전후 2,048바이트까지 허용한다. 같은 변경의 재전송에는 최초 승인 순번을 돌려준다.
 3. [마이그레이션](../crates/naru-adapters/migrations/20261213000016_docs_bookmarks.sql)에서 `docs_blocks.kind`에 `bookmark`를 추가한다. 제목은 `body`, 주소는 제목 전체를 덮는 UTF-16 범위의 단일 `link` 서식에 저장한다. 기존 복제·실행 취소·다시 실행과 복원 ZIP에서 둘을 같이 보존한다. 일반 입력·서식·일괄 바꾸기와 자식 중첩은 차단한다. [내보내기](../crates/naru-adapters/src/persistence/docs_packages.rs)는 Markdown 링크와 CSV의 제목·주소 JSON을 생성한다.
 
+**4.3 동영상·오디오 첨부와 재생**
+
+1. `POST /api/v1/docs/documents/{id}/attachments`는 기존 한도(파일당 10 MiB, 문서당 32 MiB)를 적용한다. [첨부 저장소](../crates/naru-adapters/src/persistence/docs_attachments.rs)는 이미지·PDF를 제외하고 `file-format`으로 파일 내용을 판별한다. 영상은 MP4·M4V·MOV·WebM·Ogg Theora, 소리는 MP3·M4A·오디오 MP4·AAC·Ogg Vorbis/Opus/FLAC·WAV·FLAC을 구분한다. 인식하지 못한 파일과 기존 일반 첨부는 파일 카드로 유지한다.
+2. [마이그레이션](../crates/naru-adapters/migrations/20261213000017_docs_media.sql)은 `docs_blocks.media`에 재생 형식 `mime`과 대체 설명 `description`을 JSONB로 보관한다. 문서 조회 응답은 해당 블록에만 `media`를 포함한다. 원본의 업로드 MIME과 분리하며, 복제본끼리 같은 원본을 써도 설명은 독립적이다.
+3. [재생 버튼](../web/src/docs/media.ts)을 누르면 `GET /api/v1/docs/documents/{id}/attachments/{attachment}`에서 권한과 현재 참조, 크기와 SHA-256을 확인한 뒤 `application/octet-stream`과 `private, no-store`로 응답한다. 웹은 파일 전체를 받아 서버가 판별한 형식으로 Blob URL을 만들고 브라우저에서 재생·탐색한다. 브라우저에 따라 지원 코덱이 다르다. 스트리밍과 서버 변환은 사용하지 않는다.
+4. 정지·블록 삭제·문서 종료 시 요청을 취소하고 재생 주소를 해제한다. 401·403·404는 접근 불가로 처리한다. 다운로드 금지 열람자에게 제공할 변환본이 없어 기존 문서 접근 제한을 유지한다. 권한 회수 시 실시간 연결에서 권한을 다시 확인하고 플레이어를 제거한다.
+5. `POST /api/v1/docs/documents/{id}/blocks`의 `setMediaDescription`은 미디어 블록에서만 제어 문자 없는 설명을 1,000자까지 받는다. 복제·실행 취소·다시 실행과 복원 ZIP의 `document.json`에 설명과 재생 형식을 보존한다. Markdown 링크에는 설명이 있으면 설명을, 없으면 파일명을 쓴다. CSV에는 파일명과 미디어 정보를 JSON으로 담는다.
+
 **4.3 날짜와 페이지 멘션**
 
 1. `GET /api/v1/docs/documents/{id}/mention-targets?q=`는 현재 문서의 편집 권한을 확인한 뒤 [대상 검색](../crates/naru-adapters/src/persistence/docs_mentions.rs)을 실행한다. 현재 문서를 제외하고 제목에 검색어가 포함된 문서를 최근 수정 순으로 최대 12개 반환한다. 소유자, 편집자, 다운로드가 허용된 열람자만 조회할 수 있다. 휴지통의 문서와 하위 항목은 제외한다.
@@ -322,6 +367,12 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 3. `GET /api/v1/docs/documents/{id}`에서 원문·종류·코드 언어를 읽는다. 원문에는 일반 본문 변경, 인라인 서식, 멘션, 분할과 자식 배치를 허용하지 않는다. 본문으로 변환할 때는 원문을 보존하고 코드 언어를 지운다.
 4. [미리보기](../web/src/docs/preview.ts)는 브라우저에서 처리한다. 코드는 실행 없이 구문만 강조하고 수식은 KaTeX로 표시한다. Mermaid는 동일 출처 권한이 없는 샌드박스 안에서 별도 자산을 불러온다. 전용 메시지 채널로 원문을 보내고 높이나 오류 위치만 받는다. 구문 분석 실패는 원문 저장에 영향을 주지 않는다.
 5. 복원 ZIP의 `document.json`에는 원문과 코드 언어를 유지한다. `document.md`에는 원문 안의 연속 백틱보다 긴 울타리를 쓰고 `blocks.csv`에는 기존 셀 보호 규칙을 적용한다.
+
+**4.3 구분선 기반 발표**
+
+1. [편집기](../web/src/docs/editor.ts)는 현재 페이지의 `GET /api/v1/docs/documents/{id}`와 기존 실시간 연결을 그대로 사용한다. 변경 알림을 받으면 `afterSeq`로 조회한 내용과 문서 순서를 반영한 뒤 발표 화면에도 같은 블록을 전달한다. 입력·조합·제목 변경·저장이 남았거나 최신 순번을 받기 전에는 발표를 시작하지 않는다.
+2. [발표 화면](../web/src/docs/Presentation.tsx)은 `divider`에서 문서를 나누고 현재 장만 [기존 블록 표시기](../web/src/docs/content.ts)로 그린다. 모달을 열어 배경 조작을 차단하며 발표 본문에는 편집·이력 단축키를 연결하지 않는다. 토글은 발표 화면에서만 동작한다. 슬라이드 이동은 문서 변경 요청을 만들지 않으며 전용 API나 DB 열을 추가하지 않는다.
+3. 다른 탭이 구분선을 변경하면 현재 장의 첫 블록 ID를 찾아 새 위치로 따라간다. 블록이 사라지면 같은 번호 또는 마지막 장을 연다. 권한 회수·서비스 숨김·세션 종료가 확인되면 편집기와 함께 발표 화면을 제거하고 미리보기 요청을 중단한다.
 
 #### 4.4.2 Litpage 내보내기 대조
 
@@ -368,6 +419,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 | | `member_file_shares` | 회원 공유(`file_id`, `grantee_member_id`, `role`(`view`/`edit`), `download_allowed`) |
 | | `public_file_links` | 비회원 공개 링크(`file_id` UNIQUE, `link_key_digest` 128비트+, `enabled`, `download_allowed`) |
 | **운영·감사·잡** | `admin_audit_logs` | 관리자 정지/해제·서비스 숨김/노출 감사 기록(`actor_id`, `action`, `target_type`, `target_id`, `request_id`, `occurred_at`) |
+| | `expiry_object_cleanup` · `docs_package_cleanup` | [회수 예약](../crates/naru-adapters/migrations/20261214000005_retention_expiry.sql)과 재시도 시각 |
 | | `deletion_events` | 백업 복원 후 탈퇴·휴지통 영구 삭제를 재적용하기 위한 삭제 원장(FK 없이 보존) |
 | | `background_jobs` | 썸네일·만료 삭제·임시 파일 정리·백업·경보 등 멱등 잡 상태 테이블 |
 
@@ -377,7 +429,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 
 ## 6. API 계약 개요 (`/api/v1` 및 운영)
 
-[현재 라우터](../crates/naru-http/src/lib.rs)와 구분해 아래에 목표 계약을 적는다. 호버용 `/thumbnail`, 나루닥스 복원은 구현 전이다. 실제 연결 가능 여부는 [화면별 준비 상태](04-CHECKLIST.md#화면별-준비-상태)를 따른다.
+[현재 라우터](../crates/naru-http/src/lib.rs)와 구분해 아래에 목표 계약을 적는다. 나루닥스 복원은 구현 전이다. 실제 연결 가능 여부는 [화면별 준비 상태](04-CHECKLIST.md#화면별-준비-상태)를 따른다.
 
 - **공통 오류 응답**: `{ "code": "ERROR_CODE", "message": "공개 안내", "requestId": "..." }` (`X-Request-Id` 헤더와 동일)
 - **주요 엔드포인트 그룹**:
@@ -405,6 +457,10 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 
 1. **`naru-worker` 주기/비동기 작업**:
    - **만료 스위프 (매시간)**: 휴지통 30일 만료 삭제 + 탈퇴 30일 보관 만료 삭제(`Asia/Seoul` 자정 경계) + `deletion_events` 기록
+   - **만료 객체 회수**　[회수 처리기](../crates/naru-adapters/src/persistence/expiry_objects.rs)는 일반 파일·썸네일·분할 업로드 조각은 매분, 복원 ZIP·첨부는 기존 문서 주기인 10초마다 대기열별 최대 64건을 처리한다. 저장소와 DB를 공유하는 Unix 워커에서만 삭제한다. 대기열 행을 잠그고 파일·썸네일·첨부·업로드 참조와 키 형식을 확인한다. 심볼릭 링크를 따라가지 않고 상위 경로를 확인한다. 이미 삭제한 대상 파일과 완료·취소로 없어진 업로드 세션 폴더는 성공으로 처리한다. 접근 실패나 참조가 남은 경우 1분 뒤 재시도한다.
+   - **일반 파일 버전 정리(매분)**　[저장소 처리기](../crates/naru-adapters/src/persistence/drive_revisions.rs)는 저장 시 현재 버전을 포함해 최신 10개를 남기고 생성 후 30일이 지난 이전 버전을 정리한다. 정확히 30일이면 조회·보관한다. 워커는 새 저장이 없어도 만료된 과거 버전을 한 번에 최대 64개 고른다. 파일 잠금으로 저장과 직렬화하며 잠긴 파일은 다음 주기에 다시 확인한다. 나루닥스 문서와 복원 ZIP은 전용 처리기가 관리한다.
+     - [일반 파일 정리 대기열](../crates/naru-adapters/migrations/20261214000001_drive_revision_cleanup.sql)에 과거 버전의 소유자·객체 UUID를 버전 행 삭제와 함께 커밋한다. 새 버전 저장 전에는 한 시간 뒤 회수하도록 등록하고 원본 또는 충돌 사본을 확정할 때 같은 트랜잭션에서 등록을 취소한다.
+     - 워커는 주기마다 최대 64건을 한 건씩 잠근다. 버전·첨부·썸네일 참조가 남아 있거나 삭제에 실패한 경우 1분 후 재시도한다. Unix에서는 저장소 아래 디렉터리를 링크를 따라가지 않고 연 뒤 파일을 지운다. 대상 파일만 이미 없는 경우에도 큐에서 제거한다. 상위 경로 장애와 비 Unix 환경에서는 큐를 유지한다.
    - **미확정 임시 파일 정리**: 실패·취소된 업로드 임시 파일 및 만료 청크 정리
    - **비동기 썸네일 & 화면용 변환**: 업로드 확정 시 잡 등록, 중복·삭제 원본 건너뜀
    - **문서 작업**　저장 버전 생성·무결성 확인, 반복 작업·알림, 참조가 끝난 첨부와 이전 변경 기록 정리

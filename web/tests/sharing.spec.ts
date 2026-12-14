@@ -144,6 +144,26 @@ test('좁은 화면에서 보기 권한은 미리보기만 요청하고 목록�
     new Set(['files/view/view']),
   );
 });
+test('공유 미리보기 중 자동 조회로 회수를 반영하고 조회를 멈춘다', async ({ page }) => {
+  await page.clock.install();
+  await mock(page);
+  const polls: string[] = [];
+  await page.route('**/api/v1/drive/shared-with-me*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (!params.has('poll')) return route.fallback();
+    polls.push(params.get('poll') ?? '');
+    return route.fulfill({ json: { items: [], nextCursor: null } });
+  });
+  await page.goto('/drive?tab=shared');
+  await page.getByText('팀 운영 원칙.md').click();
+  await expect(page.getByText('미리보기 전용')).toBeVisible();
+  await page.clock.fastForward(31000);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('미리보기 전용')).toHaveCount(0);
+  await page.clock.fastForward(31000);
+  expect(polls).toEqual(['true']);
+});
+
 test('저장 후 새 버전으로 다시 저장하며 충돌 사본을 안내한다', async ({ page }) => {
   const state = await mock(page);
   await page.goto('/drive?tab=shared');

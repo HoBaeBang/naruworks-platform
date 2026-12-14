@@ -23,6 +23,7 @@ fn block(kind: &str, text: &str) -> Paragraph {
         language: None,
         cells: None,
         image: None,
+        media: None,
         attachment: None,
     }
 }

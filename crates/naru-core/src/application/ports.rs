@@ -77,11 +77,11 @@ pub trait ObjectStore: Send + Sync {
         max_part_bytes: u64,
     ) -> Result<StoredObjectMeta, DomainError>;
 
-    /// 분할 업로드 파트들을 순서대로 합쳐 최종 객체로 확정하고 임시 파트들을 정리한다.
+    /// 파트별 크기와 해시를 검증해 순서대로 조립한다. 세션 확정·취소 후 파트를 정리한다.
     async fn assemble_parts(
         &self,
         upload_id: Uuid,
-        part_numbers: &[i32],
+        parts: &[UploadPartRecord],
         dest_key: &str,
         max_total_bytes: u64,
     ) -> Result<StoredObjectMeta, DomainError>;
@@ -233,8 +233,23 @@ pub struct UpdateFolderCommand {
     pub parent_id: Option<Option<Uuid>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadPartRecord {
+    pub number: i32,
+    pub size_bytes: i64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct UploadCompletion {
+    pub id: Uuid,
+    pub parts: Vec<UploadPartRecord>,
+}
+
 #[derive(Debug, Clone)]
 pub struct NewFileRecord {
+    /// 분할 업로드일 때 파일과 같은 트랜잭션에서 완료할 세션.
+    pub upload: Option<UploadCompletion>,
     pub owner_id: Uuid,
     pub parent_id: Option<Uuid>,
     pub desired_name: String,
@@ -349,16 +364,10 @@ pub trait DriveRepository: Send + Sync {
         now: DateTime<Utc>,
     ) -> Result<(), DomainError>;
 
-    async fn list_upload_part_numbers(
+    async fn list_upload_parts(
         &self,
         upload_id: Uuid,
-    ) -> Result<Vec<(i32, i64)>, DomainError>;
-
-    async fn mark_upload_session_completed(
-        &self,
-        upload_id: Uuid,
-        now: DateTime<Utc>,
-    ) -> Result<(), DomainError>;
+    ) -> Result<Vec<UploadPartRecord>, DomainError>;
 
     async fn abort_upload_session(
         &self,
@@ -373,7 +382,7 @@ pub struct SaveRevisionCommand {
     pub requester_id: Uuid,
     pub file_id: Uuid,
     pub expected_revision_id: Uuid,
-    pub object_key: String,
+    pub object_id: Uuid,
     pub size_bytes: i64,
     pub sha256: String,
 }
@@ -441,6 +450,13 @@ pub trait SharingRepository: Send + Sync {
         now: DateTime<Utc>,
     ) -> Result<Vec<FileRevisionSummary>, DomainError>;
 
+    /// 저장이 중단된 경우에도 미확정 객체를 회수할 수 있게 기록한다.
+    async fn stage_revision_object(
+        &self,
+        owner_id: Uuid,
+        object_id: Uuid,
+    ) -> Result<(), DomainError>;
+
     async fn save_revision_or_conflict_copy(
         &self,
         cmd: SaveRevisionCommand,
@@ -452,7 +468,7 @@ pub trait SharingRepository: Send + Sync {
         requester_id: Uuid,
         file_id: Uuid,
         now: DateTime<Utc>,
-    ) -> Result<PublicLinkAccessInfo, DomainError>;
+    ) -> Result<(PublicLinkAccessInfo, Option<String>), DomainError>;
 
     async fn get_public_link_row(
         &self,

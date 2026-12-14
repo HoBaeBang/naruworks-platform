@@ -31,7 +31,7 @@ use crate::routes::docs::{
     __path_set_storage_folder, __path_storage_folder, __path_upload_attachment, Approval,
     AttachmentInfo, BatchCommand, Block, BlockCommand, Change, CreatedDocument, DocumentTemplate,
     DocumentTitle, EditBlock, EditRange, EditedBlock, FolderChoice, FormatRange, HistoryTarget,
-    ImageInfo, Mark, MentionItem, NewDocument, RenameDocument, SelectFolder, Snapshot,
+    ImageInfo, Mark, MediaInfo, MentionItem, NewDocument, RenameDocument, SelectFolder, Snapshot,
 };
 use crate::routes::drive::{
     __path_abort_upload_session, __path_complete_upload_session, __path_create_folder,
@@ -45,13 +45,14 @@ use crate::routes::health::{__path_livez, __path_readyz, HealthResponse};
 use crate::routes::sharing::{
     __path_delete_file_public_link, __path_delete_file_share, __path_download_public_link,
     __path_get_edit_content, __path_get_file_public_link, __path_get_public_link_metadata,
-    __path_list_file_revisions, __path_list_file_shares, __path_list_shared_with_me,
-    __path_lookup_share_recipient, __path_save_file_revision, __path_upsert_file_public_link,
-    __path_upsert_file_share, __path_view_member_file, __path_view_public_link,
-    EditContentResponse, FileRevisionDto, FileRevisionListResponse, LookupRecipientRequest,
-    MemberShareDto, MemberShareListResponse, PublicLinkConfigDto, PublicLinkMetadataResponse,
-    SaveRevisionRequest, SaveRevisionResponse, ScreenViewResponse, ShareRecipientDto,
-    SharedWithMeItemDto, SharedWithMeListResponse, UpsertPublicLinkRequest, UpsertShareRequest,
+    __path_get_thumbnail, __path_list_file_revisions, __path_list_file_shares,
+    __path_list_shared_with_me, __path_lookup_share_recipient, __path_save_file_revision,
+    __path_upsert_file_public_link, __path_upsert_file_share, __path_view_member_file,
+    __path_view_public_link, EditContentResponse, FileRevisionDto, FileRevisionListResponse,
+    LookupRecipientRequest, MemberShareDto, MemberShareListResponse, PublicLinkConfigDto,
+    PublicLinkMetadataResponse, SaveRevisionRequest, SaveRevisionResponse, ScreenViewResponse,
+    ShareRecipientDto, SharedWithMeItemDto, SharedWithMeListResponse, UpsertPublicLinkRequest,
+    UpsertShareRequest,
 };
 use crate::routes::trash::{
     __path_list_trash, __path_restore_trash_item, __path_trash_item, TrashItemDto,
@@ -101,6 +102,7 @@ use crate::routes::trash::{
         get_edit_content,
         list_file_revisions,
         save_file_revision,
+        get_thumbnail,
         view_member_file,
         get_file_public_link,
         upsert_file_public_link,
@@ -121,7 +123,7 @@ use crate::routes::trash::{
         list_admin_audit_logs
     ),
     components(schemas(
-        FolderChoice, SelectFolder, DocumentTemplate, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, HistoryTarget, Block, AttachmentInfo, ImageInfo, MentionItem, Mark, BlockCommand,BatchCommand,EditBlock,EditedBlock,Change, EditRange, FormatRange, Approval,
+        FolderChoice, SelectFolder, DocumentTemplate, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, HistoryTarget, Block, AttachmentInfo, ImageInfo, MediaInfo, MentionItem, Mark, BlockCommand,BatchCommand,EditBlock,EditedBlock,Change, EditRange, FormatRange, Approval,
         HealthResponse,
         ErrorBody,
         SessionResponse,

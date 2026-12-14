@@ -1,7 +1,7 @@
 export type HistoryAction = 'undo' | 'redo';
 export type HistoryTarget = { blockId: string; seq: number };
 export type HistoryControls = {
-  superseded: boolean;
+  superseded?: 'history' | 'block';
   undo: boolean;
   redo: boolean;
   run: (action: HistoryAction) => void;

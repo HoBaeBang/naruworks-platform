@@ -93,8 +93,11 @@ function AccountApp() {
   }, [doc, t]);
   const failed = query.error;
   const unauthorized = failed instanceof ApiError && failed.status === 401;
+  const blockedLogin = pathname === '/login/blocked';
   const blocked =
-    notice === 'blocked' || (failed instanceof ApiError && failed.code === 'MEMBER_SUSPENDED');
+    (blockedLogin && !session) ||
+    notice === 'blocked' ||
+    (failed instanceof ApiError && failed.code === 'MEMBER_SUSPENDED');
   const controls = (
     <div className="preferences">
       <button
@@ -144,6 +147,7 @@ function AccountApp() {
               <Link
                 className="action"
                 to="/login"
+                replace={blockedLogin}
                 onClick={() => {
                   dismiss();
                   void query.refetch();
@@ -174,7 +178,7 @@ function AccountApp() {
           <Login expired={unauthorized || notice === 'expired'} />
         </>
       );
-    if (pathname === '/login') return <Navigate to="/" replace />;
+    if (pathname === '/login' || blockedLogin) return <Navigate to="/" replace />;
     return (
       <Home
         key={session.sessionId}

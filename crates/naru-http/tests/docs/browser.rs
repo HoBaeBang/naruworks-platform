@@ -16,19 +16,40 @@ pub(super) async fn verify_sessions(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::Sessions).await;
 }
 
+pub(super) async fn verify_media(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Media).await;
+}
+
 pub(super) async fn verify_ime(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::KoreanIme).await;
 }
 
+pub(super) async fn verify_pages(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Pages).await;
+}
+
+pub(super) async fn verify_toc(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Toc).await;
+}
+
 enum Suite {
+    Toc,
+    Pages,
     Live,
     Editor,
     Sessions,
+    Media,
     KoreanIme,
 }
 
 async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
+    // CI에서 Chromium과 Vite를 동시에 세 묶음 이상 띄우면 기존 편집기 검사가 지연된다.
+    // 대기 중에는 서버와 워커를 시작하지 않고, 실행 후 각 묶음의 90초 제한은 유지한다.
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let _slot = SLOTS.acquire().await.unwrap();
+    let media_suite = matches!(suite, Suite::Media);
     let editor_suite = matches!(suite, Suite::Editor);
+    let toc_suite = matches!(suite, Suite::Toc);
     let Fixture {
         key,
         owner,
@@ -45,7 +66,13 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role) VALUES ($1,$2,$3)")
         .bind(file)
         .bind(guest.member)
-        .bind(if editor_suite { "view" } else { "edit" })
+        .bind(
+            if editor_suite || toc_suite || media_suite || matches!(suite, Suite::Pages) {
+                "view"
+            } else {
+                "edit"
+            },
+        )
         .execute(pool)
         .await
         .unwrap();
@@ -88,7 +115,8 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .expect("Node.js 실행 실패");
     let mut config = json!({
         "origin": format!("http://{addr}"),"doc":doc,"file":file,"member":guest.member,
-        "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite
+        "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite,"tocSuite":toc_suite, "mediaSuite":media_suite,
+        "pagesSuite":matches!(suite,Suite::Pages)
     });
     if sessions {
         let other = Client::new(pool, &key, owner.member).await;
@@ -132,6 +160,9 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 .await
                 .unwrap();
         assert_eq!(text, "두 번째 기기에서 저장");
+        return;
+    }
+    if toc_suite || media_suite || matches!(suite, Suite::Pages) {
         return;
     }
     if editor_suite {

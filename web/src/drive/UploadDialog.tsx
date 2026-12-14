@@ -44,15 +44,17 @@ export function UploadDialog({
     } else close();
   }
   const result = send.data;
-  const status = send.error instanceof ApiError ? send.error.status : 0;
-  const error =
-    status === 413
-      ? 'folderLimit'
-      : status === 422
-        ? 'badUpload'
-        : status === 403
-          ? 'forbidden'
-          : 'uploadFailed';
+  const failure = send.error instanceof ApiError ? send.error : null;
+  let error = 'uploadFailed';
+  if (
+    failure &&
+    ['MISSING_UPLOAD_PART', 'UPLOAD_SIZE_MISMATCH', 'UPLOAD_PART_MISMATCH'].includes(failure.code)
+  )
+    error = 'incomplete';
+  else if (failure?.code === 'FILE_TOO_LARGE') error = 'tooBig';
+  else if (failure?.status === 413) error = 'folderLimit';
+  else if (failure?.status === 422) error = 'badUpload';
+  else if (failure?.status === 403) error = 'forbidden';
   return (
     <Modal title={t('files.upload')} close={cancel}>
       {send.isPending ? (
@@ -68,7 +70,9 @@ export function UploadDialog({
           {result && (
             <div role="status" className="transfer-result">
               {result.uploadedCount > 0 ? <CheckCircle2 size={21} /> : <AlertCircle size={21} />}
-              {t('transfer.complete', { count: result.uploadedCount })}
+              {result.uploadedCount > 0
+                ? t('transfer.complete', { count: result.uploadedCount })
+                : t('transfer.none')}
             </div>
           )}
           {result && result.skipped.length > 0 && (

@@ -25,7 +25,7 @@ use naru_core::domain::sharing::{
 use crate::AppState;
 use crate::error::ApiError;
 use crate::extractors::{
-    AuthenticatedSession, CsrfVerifiedSession, extract_request_id, read_session,
+    AuthenticatedSession, CsrfVerifiedSession, PollingSession, extract_request_id, read_session,
 };
 use crate::routes::drive::{DriveItemDto, build_content_disposition};
 
@@ -639,6 +639,39 @@ pub async fn save_file_revision(
             }),
         )),
     }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/drive/files/{fileId}/thumbnail",
+    tag = "Sharing",
+    params(("fileId" = Uuid, Path, description = "회원용 썸네일 대상 파일 ID")),
+    responses(
+        (status = 200, description = "현재 버전의 축소 이미지", content_type = "image/webp", body = Vec<u8>),
+        (status = 204, description = "생성 중 또는 썸네일 없음"),
+        (status = 401, description = "로그인 필요", body = crate::error::ErrorBody),
+        (status = 404, description = "조회할 수 없는 파일", body = crate::error::ErrorBody)
+    )
+)]
+pub async fn get_thumbnail(
+    State(state): State<AppState>,
+    session: PollingSession,
+    Path(file_id): Path<Uuid>,
+) -> Result<Response, ApiError> {
+    let service = require_sharing_service(&state, &session.request_id)?;
+    let response = match service.thumbnail(session.context.member.id, file_id).await {
+        Ok(Some(bytes)) => ([(CONTENT_TYPE, "image/webp")], bytes).into_response(),
+        Ok(None) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => ApiError::from_domain(err, &session.request_id).into_response(),
+    };
+    Ok((
+        [
+            (CACHE_CONTROL, "private, no-store"),
+            (X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        response,
+    )
+        .into_response())
 }
 
 #[utoipa::path(

@@ -109,7 +109,7 @@ pub(super) async fn set(
     row: Uuid,
     kind: &str,
     change: &DatabaseChange,
-) -> Result<(), DomainError> {
+) -> Result<bool, DomainError> {
     let selected = match change {
         DatabaseChange::ClearValue { .. } => None,
         DatabaseChange::SetValue {
@@ -118,6 +118,14 @@ pub(super) async fn set(
         } if !ids.is_empty() && (kind == "multiSelect" || ids.len() == 1) => Some(ids),
         _ => return Err(invalid()),
     };
+    let previous: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT option_id FROM docs_option_values WHERE document_id=$1 AND row_id=$2 AND property_id=$3 ORDER BY option_id"
+    ).bind(doc).bind(row).bind(property).fetch_all(&mut **tx).await.map_err(db_error)?;
+    let mut next = selected.cloned().unwrap_or_default();
+    next.sort_unstable();
+    if previous == next {
+        return Ok(false);
+    }
     sqlx::query(
         "DELETE FROM docs_option_values WHERE document_id=$1 AND row_id=$2 AND property_id=$3",
     )
@@ -146,5 +154,5 @@ pub(super) async fn set(
             return Err(invalid());
         }
     }
-    Ok(())
+    Ok(true)
 }

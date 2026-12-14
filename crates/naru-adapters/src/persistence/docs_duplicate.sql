@@ -16,8 +16,10 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
     SELECT d.id AS src,gen_random_uuid() AS dst,t.dst AS page_id,d.structure_locked,d.shared_structure_editable
     FROM tree t JOIN docs_databases d ON d.document_id=$1 AND d.page_id=t.src
 ), new_sources AS (
-    INSERT INTO docs_databases(document_id,id,page_id,structure_locked,shared_structure_editable)
-    SELECT $1,dst,page_id,structure_locked,shared_structure_editable FROM sources
+    INSERT INTO docs_databases(document_id,id,page_id,structure_locked,shared_structure_editable,last_number)
+    SELECT $1,dst,page_id,structure_locked,shared_structure_editable,
+           (SELECT count(*) FROM docs_rows r WHERE $6 AND r.document_id=$1 AND r.source_id=s.src)
+    FROM sources s
 ), properties AS MATERIALIZED (
     SELECT p.id AS src,gen_random_uuid() AS dst,s.dst AS source_id,p.kind,p.name,p.position
     FROM sources s JOIN docs_properties p ON p.document_id=$1 AND p.source_id=s.src
@@ -39,12 +41,13 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
     FROM properties p JOIN docs_column_limits c ON c.document_id=$1 AND c.property_id=p.src
 ), row_ids AS MATERIALIZED (
     SELECT r.id AS src,gen_random_uuid() AS dst,s.dst AS source_id,
-           s.page_id AS source_page_id,t.dst AS page_id
+           s.page_id AS source_page_id,t.dst AS page_id,
+           row_number() OVER (PARTITION BY s.dst ORDER BY r.row_number) AS n
     FROM sources s JOIN docs_rows r ON r.document_id=$1 AND r.source_id=s.src
     JOIN tree t ON t.src=r.page_id
 ), new_rows AS (
-    INSERT INTO docs_rows(document_id,id,source_id,source_page_id,page_id)
-    SELECT $1,dst,source_id,source_page_id,page_id FROM row_ids
+    INSERT INTO docs_rows(document_id,id,source_id,source_page_id,page_id,row_number,created_seq,edited_seq)
+    SELECT $1,dst,source_id,source_page_id,page_id,n,$5,$5 FROM row_ids
 ), new_row_limits AS (
     INSERT INTO docs_row_limits(document_id,source_id,row_id,member_id,mode,changed_seq)
     SELECT $1,r.source_id,r.dst,c.member_id,c.mode,$5

@@ -5,7 +5,7 @@ import { Modal } from '../Common';
 import { fieldError, displayField } from './propertyFields';
 import { mergeDefinition } from './optionMerge';
 import { OptionEditor, OptionPicker } from './PropertyOptions';
-import { stageNames, type DatabaseChange, type PropertyKind, type OptionDraft, type PropertyValue } from './commands';
+import { rowRecords, stageNames, type DatabaseChange, type PropertyKind, type OptionDraft, type PropertyValue } from './commands';
 import type { Page, PageControls, Property } from './editor';
 
 export type Target =
@@ -211,12 +211,20 @@ export function PropertyDialog({
                   <option value="url">URL</option>
                   <option value="email">{label('이메일', 'Email')}</option>
                   <option value="phone">{label('전화번호', 'Phone')}</option>
+                  <optgroup label={label('읽기 전용', 'Read only')}>
+                    {Object.entries(rowRecords).map(([id, [ko, en]]) =>
+                      <option key={id} value={id}>{label(ko, en)}</option>,
+                    )}
+                  </optgroup>
                 </select>
               </label>
             )}
             {deleting && prop ? (
               <p>
-                {label(
+                {kind in rowRecords ? label(
+                  '‘' + prop.name + '’ 속성을 삭제합니다. 이 유형을 다시 추가하면 같은 행 기록을 볼 수 있습니다.',
+                  'Remove “' + prop.name + '”? You can add this type again to see the same records.',
+                ) : label(
                   '‘' + prop.name + '’ 속성과 모든 행의 해당 값이 삭제됩니다. 실행 취소할 수 없습니다.',
                   'Deleting “' + prop.name + '” removes its values from every row. This cannot be undone.',
                 )}
@@ -277,6 +285,12 @@ export function PropertyDialog({
                       />
                     )}
                   </label>
+                )}
+                {!cell && kind in rowRecords && (
+                  <p>{label(
+                    '행 기록에서 자동으로 표시합니다. 이 속성을 삭제해도 행 기록은 남습니다.',
+                    'Shown automatically from row history. Removing this property keeps the history.',
+                  )}</p>
                 )}
                 {!cell && selectable && (
                   <OptionEditor items={options} status={kind === 'status'} disabled={saving}

@@ -592,7 +592,7 @@ impl DocsRepository for PgDocsRepository {
                 &mut tx,
                 access.document_id,
                 &mut pages,
-                properties::Scope::Page(page, access.member_id),
+                properties::Scope::Page(page, (!head.is_owner).then_some(access.member_id)),
             )
             .await?;
         }

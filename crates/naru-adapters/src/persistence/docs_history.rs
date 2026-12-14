@@ -136,7 +136,7 @@ pub(super) async fn record(
         "DELETE FROM docs_edit_history WHERE document_id=$1 AND page_id IS NOT DISTINCT FROM $2 AND seq <=
          (SELECT seq FROM docs_edit_history WHERE document_id=$1 AND page_id IS NOT DISTINCT FROM $2 ORDER BY seq DESC OFFSET 50 LIMIT 1)"
     ).bind(access.document_id).bind(access.page_id).execute(&mut **tx).await.map_err(db_error)?;
-    Ok(())
+    properties::records::edit_page(tx, access, seq).await
 }
 
 pub(super) async fn targets(
@@ -208,5 +208,5 @@ pub(super) async fn restore(
             parent_id=excluded.parent_id,position=excluded.position,kind=excluded.kind,language=excluded.language,attachment_id=excluded.attachment_id,image=excluded.image,media=excluded.media,checked=excluded.checked,
             body=excluded.body,marks=excluded.marks,cells=excluded.cells,last_seq=excluded.last_seq"
     ).bind(access.document_id).bind(destination).bind(seq).bind(access.page_id).execute(&mut **tx).await.map_err(db_error)?;
-    Ok(())
+    properties::records::edit_page(tx, access, seq).await
 }

@@ -15,7 +15,14 @@ export type Replace = {
 };
 export type PageState = 'active' | 'locked' | 'archived' | 'trashed';
 export type PropertyKind = 'text' | 'number' | 'checkbox' | 'select' | 'multiSelect' | 'status'
-  | 'date' | 'dateRange' | 'url' | 'email' | 'phone';
+  | 'date' | 'dateRange' | 'url' | 'email' | 'phone' | keyof typeof rowRecords;
+export const rowRecords = {
+  autoNumber: ['자동 번호', 'Auto number'],
+  createdBy: ['생성자', 'Created by'],
+  createdAt: ['생성 시각', 'Created time'],
+  editedBy: ['수정자', 'Last edited by'],
+  editedAt: ['수정 시각', 'Last edited time'],
+} as const;
 export const stageNames = {
   ko: { todo: '준비', inProgress: '진행', done: '완료' },
   en: { todo: 'To do', inProgress: 'In progress', done: 'Done' },

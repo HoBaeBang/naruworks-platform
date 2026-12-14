@@ -339,6 +339,10 @@ async fn docs_concurrent_text_and_reconnect() {
 mod recovery;
 
 async fn isolated(test: impl AsyncFnOnce(&PgPool, Fixture)) {
+    isolated_at(None, test).await;
+}
+
+async fn isolated_at(version: Option<i64>, test: impl AsyncFnOnce(&PgPool, Fixture)) {
     let Ok(url) = std::env::var("DATABASE_URL") else {
         eprintln!("DATABASE_URL이 없어 나루닥스 통합 검사를 건너뜁니다.");
         return;
@@ -362,7 +366,13 @@ async fn isolated(test: impl AsyncFnOnce(&PgPool, Fixture)) {
         .connect(&url)
         .await
         .unwrap();
-    run_migrations(&pool).await.unwrap();
+    if let Some(limit) = version {
+        let mut migrator = sqlx::migrate!("../naru-adapters/migrations");
+        migrator.migrations.to_mut().retain(|m| m.version <= limit);
+        migrator.run(&pool).await.unwrap();
+    } else {
+        run_migrations(&pool).await.unwrap();
+    }
     let fixture = fixture(&pool).await;
     test(&pool, fixture).await;
     pool.close().await;
@@ -1068,4 +1078,17 @@ mod database_fields;
 #[tokio::test]
 async fn docs_database_schedule_and_contacts() {
     isolated(database_fields::verify).await;
+}
+
+#[path = "docs/database_records.rs"]
+mod database_records;
+
+#[tokio::test]
+async fn docs_database_record_migration() {
+    isolated_at(Some(20261215000007), database_records::migration).await;
+}
+
+#[tokio::test]
+async fn docs_database_row_records() {
+    isolated(database_records::verify).await;
 }

@@ -249,7 +249,8 @@ impl PgDocsRepository {
         {
             return Err(unavailable());
         }
-        let can_edit = if row.get::<Uuid, _>("owner_id") == access.member_id {
+        let is_owner = row.get::<Uuid, _>("owner_id") == access.member_id;
+        let can_edit = if is_owner {
             true
         } else {
             // 보기 전용이며 다운로드가 금지된 회원에게는 원문을 보내지 않는다.
@@ -269,6 +270,7 @@ impl PgDocsRepository {
         Ok((
             file_id,
             DocumentHead {
+                is_owner,
                 head_seq: row.get("head_seq"),
                 can_edit,
             },
@@ -488,11 +490,10 @@ impl DocsRepository for PgDocsRepository {
         if after.is_some_and(|seq| !(0..=head.head_seq).contains(&seq)) {
             return Err(resync());
         }
-        let (title, is_owner,structure_seq) = sqlx::query_as::<_, (String, bool,i64)>(
-            "SELECT i.name,i.owner_id=$2,d.structure_seq FROM drive_items i JOIN docs_documents d ON i.id=d.file_id WHERE i.id=$1",
+        let (title, structure_seq) = sqlx::query_as::<_, (String,i64)>(
+            "SELECT i.name,d.structure_seq FROM drive_items i JOIN docs_documents d ON i.id=d.file_id WHERE i.id=$1",
         )
         .bind(file_id)
-        .bind(access.member_id)
         .fetch_one(&mut *tx)
         .await
         .map_err(db_error)?;
@@ -509,6 +510,7 @@ impl DocsRepository for PgDocsRepository {
         for page in all {
             if page.effective.inactive() {
                 if head.can_edit
+                    && (head.is_owner || !page.protected_branch)
                     && access.page_id.is_none()
                     && page.parent_id.is_none_or(|id| active.contains(&id))
                 {
@@ -569,7 +571,6 @@ impl DocsRepository for PgDocsRepository {
             redo,
             full_snapshot,
             title,
-            is_owner,
             head,
             file_id,
             blocks,

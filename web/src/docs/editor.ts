@@ -40,6 +40,8 @@ export type FindControls = {
 };
 export type Property = { id: string; name: string; kind: PropertyKind };
 export type Page = {
+  protectedBranch?: boolean;
+  sharedStructureEditable?: boolean;
   structureLocked?: boolean;
   properties?: Property[];
   values?: Record<string, string | boolean>;
@@ -53,6 +55,7 @@ export type Page = {
   position: number;
 };
 export type PageControls = {
+  isOwner: boolean;
   canManagePages: boolean;
   pageState: PageState;
   inactivePages: Page[];
@@ -883,7 +886,9 @@ export function mountEditor(
       retry = 300;
     } catch (error) {
       if (stopped) return;
-      if (fatal(error)) deny();
+      // 원본의 구조 권한만 바뀐 경우에는 문서를 닫지 않고 초안을 유지한다.
+      const restricted = error instanceof ApiError && error.code === 'DATABASE_STRUCTURE_FORBIDDEN';
+      if (fatal(error) && !restricted) deny();
       else if (
         error instanceof ApiError &&
         error.status === 409 &&
@@ -910,7 +915,7 @@ export function mountEditor(
         delay = 0;
       } else if (
         error instanceof ApiError &&
-        (error.status === 409 || error.status === 422) &&
+        (restricted || error.status === 409 || error.status === 422) &&
         task &&
         [
           'createPage',
@@ -1086,6 +1091,7 @@ export function mountEditor(
   }
   function publishPages(snapshot: Snapshot) {
     pages?.update({
+      isOwner: snapshot.isOwner,
       canManagePages,
       pageState: snapshot.pageState ?? 'active',
       inactivePages: snapshot.inactivePages ?? [],

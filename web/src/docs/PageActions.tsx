@@ -95,7 +95,7 @@ export function PageActions({ view, current, root, inherited, ready, clearWarnin
             : label('잠긴 페이지', 'Page locked')}
         </span>
       )}
-      {view.canManagePages && !inherited && (
+      {view.canManagePages && !current.protectedBranch && !inherited && (
         <button
           aria-label={locked ? unlock : title}
           title={locked ? unlock : title}

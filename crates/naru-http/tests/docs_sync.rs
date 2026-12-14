@@ -1029,3 +1029,11 @@ mod database_copy;
 async fn docs_database_copy_modes_and_atomicity() {
     isolated(database_copy::verify).await;
 }
+
+#[path = "docs/database_access.rs"]
+mod database_access;
+
+#[tokio::test]
+async fn docs_database_owner_controls_structure_access() {
+    isolated(database_access::verify).await;
+}

@@ -140,6 +140,7 @@ pub(super) async fn apply(
     page: Uuid,
     source: Uuid,
     change: &DatabaseChange,
+    is_owner: bool,
 ) -> Result<(), DomainError> {
     use DatabaseChange::*;
     if let SetValue {
@@ -209,8 +210,8 @@ pub(super) async fn apply(
         return Ok(());
     }
     // 원본 페이지에서만 구조를 관리한다. 행 값은 위의 별도 경로에서 처리한다.
-    let structure_locked: bool = sqlx::query_scalar(
-        "SELECT structure_locked FROM docs_databases WHERE document_id=$1 AND id=$2 AND page_id=$3",
+    let (structure_locked, shared_editable): (bool, bool) = sqlx::query_as(
+        "SELECT structure_locked,shared_structure_editable FROM docs_databases WHERE document_id=$1 AND id=$2 AND page_id=$3",
     )
     .bind(doc)
     .bind(source)
@@ -219,6 +220,28 @@ pub(super) async fn apply(
     .await
     .map_err(db_error)?
     .ok_or_else(invalid)?;
+    if !is_owner && (!shared_editable || matches!(change, SetSharedStructure { .. })) {
+        return Err(pages::structure_forbidden());
+    }
+    // 권한 회수와 소유자의 구조 잠금 해제는 서로 막지 않는다.
+    if let SetSharedStructure { editable } = change {
+        if shared_editable == *editable {
+            return Err(DomainError::Conflict {
+                code: "DATABASE_ACCESS_UNCHANGED",
+                message: "이미 적용된 공유 편집 권한입니다.".into(),
+            });
+        }
+        sqlx::query(
+            "UPDATE docs_databases SET shared_structure_editable=$3 WHERE document_id=$1 AND id=$2",
+        )
+        .bind(doc)
+        .bind(source)
+        .bind(editable)
+        .execute(&mut **tx)
+        .await
+        .map_err(db_error)?;
+        return Ok(());
+    }
     if let SetStructureLock { locked } = change {
         if structure_locked == *locked {
             return Err(DomainError::Conflict {

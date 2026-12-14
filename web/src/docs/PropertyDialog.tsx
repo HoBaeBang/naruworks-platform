@@ -12,6 +12,7 @@ export type Target =
 type Props = {
   target: Target;
   sourceId?: string;
+  restricted: boolean;
   structureLocked: boolean;
   properties: Property[];
   rows: Page[];
@@ -23,6 +24,7 @@ type Props = {
 export function PropertyDialog({
   target,
   sourceId,
+  restricted,
   structureLocked,
   properties,
   rows,
@@ -48,7 +50,7 @@ export function PropertyDialog({
   const stale = view.headSeq !== base;
   const unavailable = !sourceId || (target.mode !== 'create' && !prop) || (cell && !row);
   const locked = !view.canEdit || (row && row.state !== 'active');
-  const structureBlocked = !cell && structureLocked;
+  const structureBlocked = !cell && (restricted || structureLocked);
   const blocked = structureBlocked || saving || stale || !ready || Boolean(locked) || unavailable;
   const numberError =
     cell && kind === 'number' && draft !== '' && !/^-?[0-9]+(?:\.[0-9]+)?$/.test(String(draft));
@@ -191,6 +193,13 @@ export function PropertyDialog({
             )}
             {locked ? (
               <p role="alert">{label('현재 읽기 전용입니다.', 'Currently read-only.')}</p>
+            ) : structureBlocked && restricted ? (
+              <p role="alert">
+                {label(
+                  '공유 편집자는 내용만 편집할 수 있습니다. 입력은 유지됩니다. 구조 편집 권한이 돌아오면 최신 내용을 확인하고 저장해 주세요.',
+                  'Shared editors can only edit content. Your draft is kept. Review it when structure access returns.',
+                )}
+              </p>
             ) : structureBlocked ? (
               <p role="alert">
                 {label(

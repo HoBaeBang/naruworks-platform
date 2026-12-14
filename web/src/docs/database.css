@@ -76,6 +76,7 @@
   margin-inline-end: auto;
 }
 .db-structure-status {
+  word-break: keep-all;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -91,4 +92,29 @@
 .db-structure-status strong {
   color: var(--nw-text-primary);
   font-weight: 600;
+}
+.db-access-options {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  word-break: keep-all;
+}
+.page-form .db-access-options label {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+}
+.page-form .db-access-options input {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0 4px 0 0;
+}
+.db-access-options p {
+  margin: 0 0 4px 26px;
+  color: var(--nw-text-muted);
+  font-size: 14px;
 }

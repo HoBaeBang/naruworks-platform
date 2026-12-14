@@ -13,6 +13,7 @@ pub struct DocumentAccess {
 
 #[derive(Clone, Copy)]
 pub struct DocumentHead {
+    pub is_owner: bool,
     pub head_seq: i64,
     pub can_edit: bool,
 }
@@ -75,6 +76,9 @@ pub enum PropertyValue {
     rename_all_fields = "camelCase"
 )]
 pub enum DatabaseChange {
+    SetSharedStructure {
+        editable: bool,
+    },
     SetStructureLock {
         locked: bool,
     },
@@ -105,6 +109,10 @@ pub enum DatabaseChange {
 #[serde(rename_all = "camelCase")]
 pub struct Page {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_structure_editable: Option<bool>,
+    #[serde(skip)]
+    pub protected_branch: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub structure_locked: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub properties: Vec<Property>,
@@ -134,7 +142,6 @@ pub struct DocumentSnapshot {
     pub redo: Option<HistoryTarget>,
     pub full_snapshot: bool,
     pub title: String,
-    pub is_owner: bool,
     pub head: DocumentHead,
     pub file_id: Uuid,
     pub blocks: Vec<Paragraph>,

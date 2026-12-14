@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Database, FileText, Hash, LockKeyhole, Plus, SquareCheck, Type } from 'lucide-react';
 import type { Page, PageControls, Property } from './editor';
 import { PropertyDialog, type Target } from './PropertyDialog';
+import { StructureAccess } from './StructureAccess';
 import { StructureLock } from './StructureLock';
 import './database.css';
 
@@ -16,7 +17,9 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
   const source = current?.rowId ? view.pages.find((p) => p.id === current.parentId) : current;
   if (!current?.sourceId && !target) return null;
   const structureLocked = source?.structureLocked ?? false;
-  const canManage = view.canEdit && !structureLocked;
+  const sharedEditable = source?.sharedStructureEditable ?? true;
+  const restricted = !view.isOwner && !sharedEditable;
+  const canManage = view.canEdit && !restricted && !structureLocked;
   const properties = source?.properties ?? [];
   const rows = source
     ? view.pages.filter(
@@ -55,6 +58,17 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
   }
   return (
     <div className="db-panel">
+      {!sharedEditable && view.canManagePages && (
+        <div className="db-structure-status" role="status">
+          <strong>{label('공유 편집자는 내용만 편집', 'Content-only access for shared editors')}</strong>
+          <span>
+            {label(
+              'DB 속성과 구조 잠금은 문서 소유자만 변경할 수 있습니다.',
+              'Only the document owner can change properties and structure locks.',
+            )}
+          </span>
+        </div>
+      )}
       {structureLocked && (
         <div className="db-structure-status" role="status">
           <LockKeyhole size={16} aria-hidden />
@@ -88,7 +102,15 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
               <Database aria-hidden size={16} />
               {label('데이터베이스', 'Database')}
             </span>
-            {view.canEdit && source?.sourceId && (
+            {view.canEdit && view.isOwner && source?.sourceId && (
+              <StructureAccess
+                sourceId={source.sourceId}
+                editable={sharedEditable}
+                view={view}
+                ready={ready}
+              />
+            )}
+            {view.canEdit && !restricted && source?.sourceId && (
               <StructureLock
                 sourceId={source.sourceId}
                 locked={structureLocked}
@@ -174,6 +196,7 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
       {target && (
         <PropertyDialog
           target={target}
+          restricted={restricted}
           structureLocked={structureLocked}
           view={view}
           sourceId={source?.sourceId}

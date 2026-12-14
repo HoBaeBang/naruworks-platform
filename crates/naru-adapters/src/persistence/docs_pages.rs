@@ -22,7 +22,7 @@ pub(crate) async fn list(
 ) -> Result<Vec<Page>, DomainError> {
     let rows = sqlx::query(
         "SELECT p.id,p.parent_id,p.position,p.title,to_jsonb(p.state) AS state,
-                d.structure_locked,COALESCE(d.id,r.source_id) AS source_id,t.id AS title_property_id,r.id AS row_id
+                d.shared_structure_editable,d.structure_locked,COALESCE(d.id,r.source_id) AS source_id,t.id AS title_property_id,r.id AS row_id
          FROM docs_pages p
          LEFT JOIN docs_databases d ON d.document_id=p.document_id AND d.page_id=p.id
          LEFT JOIN docs_properties t ON t.document_id=d.document_id AND t.source_id=d.id AND t.kind='title'
@@ -43,6 +43,8 @@ pub(crate) async fn list(
             effective: PageState::Active,
             properties: Vec::new(),
             values: Default::default(),
+            shared_structure_editable: row.get("shared_structure_editable"),
+            protected_branch: false,
             structure_locked: row.get("structure_locked"),
             source_id: row.get("source_id"),
             title_property_id: row.get("title_property_id"),
@@ -69,7 +71,34 @@ pub(crate) async fn list(
     if !children.is_empty() {
         return Err(invalid());
     }
+    // 숨은 자손을 걸러내기 전에 제한 원본과 모든 상위 가지, 각 원본의 직속 행을 표시한다.
+    let restricted: std::collections::HashSet<_> = pages
+        .iter()
+        .filter(|page| page.shared_structure_editable == Some(false))
+        .map(|page| page.id)
+        .collect();
+    if !restricted.is_empty() {
+        let mut ancestors = std::collections::HashSet::new();
+        for page in pages.iter_mut().rev() {
+            page.protected_branch = restricted.contains(&page.id)
+                || ancestors.contains(&page.id)
+                || (page.row_id.is_some()
+                    && page.parent_id.is_some_and(|id| restricted.contains(&id)));
+            if page.protected_branch
+                && let Some(parent) = page.parent_id
+            {
+                ancestors.insert(parent);
+            }
+        }
+    }
     Ok(pages)
+}
+
+pub(super) fn structure_forbidden() -> DomainError {
+    DomainError::Forbidden {
+        code: "DATABASE_STRUCTURE_FORBIDDEN",
+        message: "이 데이터베이스의 구조는 문서 소유자만 변경할 수 있습니다.".into(),
+    }
 }
 
 fn database_guard() -> DomainError {
@@ -110,7 +139,7 @@ pub(super) async fn ensure_body_editable(
 pub(super) async fn apply(
     tx: &mut Transaction<'_, Postgres>,
     access: DocumentAccess,
-    seq: i64,
+    head: DocumentHead,
     change: &BlockChange,
 ) -> Result<(), DomainError> {
     let doc = access.document_id;
@@ -119,7 +148,15 @@ pub(super) async fn apply(
         .bind(doc).bind(change.block_id).bind(current).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(resync)?;
     match &change.operation {
         BlockOperation::Database { source_id, change } => {
-            properties::apply(tx, doc, current.ok_or_else(invalid)?, *source_id, change).await?;
+            properties::apply(
+                tx,
+                doc,
+                current.ok_or_else(invalid)?,
+                *source_id,
+                change,
+                head.is_owner,
+            )
+            .await?;
         }
         BlockOperation::CreatePage { id, title: name }
         | BlockOperation::CreateDatabase { id, title: name }
@@ -154,7 +191,7 @@ pub(super) async fn apply(
             )
             .bind(doc)
             .bind(id)
-            .bind(seq)
+            .bind(head.head_seq + 1)
             .execute(&mut **tx)
             .await
             .map_err(db_error)?;
@@ -194,6 +231,9 @@ pub(super) async fn apply(
                 return Err(invalid());
             }
             ensure_active(tx, doc, target.parent_id).await?;
+            if !head.is_owner && target.protected_branch {
+                return Err(structure_forbidden());
+            }
             sqlx::query("UPDATE docs_pages SET state=$3 WHERE document_id=$1 AND id=$2")
                 .bind(doc)
                 .bind(id)
@@ -216,12 +256,17 @@ pub(super) async fn apply(
                 current.ok_or_else(invalid)?,
                 *id,
                 title(name)?,
-                seq,
+                head,
                 *include_data,
             )
             .await?;
         }
         BlockOperation::RenamePage { title: name } => {
+            if !head.is_owner && sqlx::query_scalar::<_,bool>(
+                "SELECT EXISTS(SELECT 1 FROM docs_databases WHERE document_id=$1 AND page_id=$2 AND NOT shared_structure_editable)",
+            ).bind(doc).bind(current).fetch_one(&mut **tx).await.map_err(db_error)? {
+                return Err(structure_forbidden());
+            }
             sqlx::query("UPDATE docs_pages SET title=$3 WHERE document_id=$1 AND id=$2")
                 .bind(doc)
                 .bind(current.ok_or_else(invalid)?)
@@ -238,6 +283,9 @@ pub(super) async fn apply(
             ensure_active(tx, doc, *parent_id).await?;
             let pages = list(tx, doc).await?;
             let index: std::collections::HashMap<_, _> = pages.iter().map(|p| (p.id, p)).collect();
+            if !head.is_owner && index.get(&id).is_some_and(|p| p.protected_branch) {
+                return Err(structure_forbidden());
+            }
             if index.get(&id).is_some_and(|p| p.row_id.is_some())
                 || parent_id
                     .and_then(|parent| index.get(&parent))
@@ -340,12 +388,12 @@ async fn duplicate(
     source: Uuid,
     copy: Uuid,
     name: &str,
-    seq: i64,
+    head: DocumentHead,
     include_data: Option<bool>,
 ) -> Result<(), DomainError> {
     // 원본의 상위 경로는 ensure_active에서 검사했다. 자손의 잠금이나 보관을
     // 활성 사본으로 우회하지 못하도록 같은 문서 잠금 안에서 전체 가지를 확인한다.
-    let (blocked, has_database, is_row): (bool, bool, bool) = sqlx::query_as(
+    let (blocked, has_database, is_row, restricted): (bool, bool, bool, bool) = sqlx::query_as(
         "WITH RECURSIVE branch(id,state) AS (
             SELECT id,state FROM docs_pages WHERE document_id=$1 AND id=$2
             UNION ALL
@@ -353,7 +401,9 @@ async fn duplicate(
             WHERE p.document_id=$1
          ) SELECT EXISTS(SELECT 1 FROM branch WHERE state<>'active'),
                   EXISTS(SELECT 1 FROM branch b JOIN docs_databases d ON d.page_id=b.id AND d.document_id=$1),
-                  EXISTS(SELECT 1 FROM docs_rows WHERE document_id=$1 AND page_id=$2)",
+                  EXISTS(SELECT 1 FROM docs_rows WHERE document_id=$1 AND page_id=$2),
+                  EXISTS(SELECT 1 FROM branch b JOIN docs_databases d ON d.page_id=b.id
+                         WHERE d.document_id=$1 AND NOT d.shared_structure_editable)",
     )
     .bind(doc)
     .bind(source)
@@ -367,6 +417,9 @@ async fn duplicate(
         });
     }
 
+    if !head.is_owner && restricted {
+        return Err(structure_forbidden());
+    }
     // 구형 요청이 DB 데이터를 암묵적으로 복사하지 않게 한다. 행 단독 복제는 지원하지 않는다.
     if is_row || has_database != include_data.is_some() {
         return Err(database_guard());
@@ -390,7 +443,7 @@ async fn duplicate(
         .bind(source)
         .bind(copy)
         .bind(name)
-        .bind(seq)
+        .bind(head.head_seq + 1)
         .bind(include_data.unwrap_or(false))
         .execute(&mut **tx)
         .await

@@ -28,6 +28,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
   const [parent, setParent] = useState('');
   const [position, setPosition] = useState(0);
   const [failed, fail] = useState(false);
+  const [saving, pending] = useState(false);
   const root: Page = { state: 'active', id: documentId, title, parentId: null, position: 0 };
   const index = new Map<string, Page>([[root.id, root]]);
   const children = new Map<string, Page[]>();
@@ -63,6 +64,11 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
     }
   }
   const copyDatabase = task?.kind === 'duplicate' && branches.has(current.id);
+  const nameRestricted = !view.isOwner && current.sharedStructureEditable === false;
+  const restricted =
+    (current.protectedBranch && (task?.kind === 'move' || task?.kind === 'duplicate')) ||
+    (nameRestricted && task?.kind === 'rename');
+  const keepDraft = database || copyDatabase || (current.rowId && task?.kind === 'rename');
   const copy = copyId ? index.get(copyId) : undefined;
   const path = [current];
   while (path[0] !== root) path.unshift(index.get(path[0].parentId ?? root.id)!);
@@ -183,15 +189,17 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
           <div>
             {pageId && (
               <>
-                <button
-                  title={actions.rename}
-                  aria-label={actions.rename}
-                  disabled={!ready}
-                  onClick={() => begin('rename')}
-                >
-                  <Pencil size={15} />
-                </button>
-                {!current.rowId && (
+                {!nameRestricted && (
+                  <button
+                    title={actions.rename}
+                    aria-label={actions.rename}
+                    disabled={!ready}
+                    onClick={() => begin('rename')}
+                  >
+                    <Pencil size={15} />
+                  </button>
+                )}
+                {!current.rowId && !current.protectedBranch && (
                   <button
                     title={actions.duplicate}
                     aria-label={actions.duplicate}
@@ -201,7 +209,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
                     <Copy size={16} aria-hidden />
                   </button>
                 )}
-                {!current.rowId && (
+                {!current.rowId && !current.protectedBranch && (
                   <button
                     title={actions.move}
                     aria-label={actions.move}
@@ -242,38 +250,49 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
         )}
       </div>
       {task && (
-        <Modal title={actions[task.kind]} close={() => start(undefined)}>
+        <Modal title={actions[task.kind]} close={() => !saving && start(undefined)}>
           <form
             className="page-form"
             onSubmit={(event) => {
               event.preventDefault();
               const id = crypto.randomUUID();
+              if (saving || restricted) return;
+              const run: PageControls['run'] = (operation) => {
+                if (!keepDraft) return view.run(operation);
+                const accepted = view.run(operation, (code) => {
+                  pending(false);
+                  if (code) fail(true);
+                  else start(undefined);
+                });
+                if (accepted) pending(true);
+                return accepted;
+              };
               const submit = () => {
                 const title = name.trim();
                 switch (task.kind) {
                   case 'move':
-                    return view.run({
+                    return run({
                       action: 'movePage',
                       parentId: parent === root.id ? null : parent,
                       position,
                     });
                   case 'rename':
-                    return view.run({ action: 'renamePage', title });
+                    return run({ action: 'renamePage', title });
                   case 'row':
                     return (
                       current.sourceId &&
-                      view.run({ action: 'createRow', sourceId: current.sourceId, title, id })
+                      run({ action: 'createRow', sourceId: current.sourceId, title, id })
                     );
                   case 'database':
-                    return view.run({ action: 'createDatabase', title, id });
+                    return run({ action: 'createDatabase', title, id });
                   case 'duplicate':
                     if (copyDatabase && includeData === undefined) return false;
-                    return view.run({
+                    return run({
                       action: 'duplicatePage', title, id,
                       ...(copyDatabase && { includeData }),
                     });
                   case 'create':
-                    return view.run({ action: 'createPage', title, id });
+                    return run({ action: 'createPage', title, id });
                 }
               };
               if (task.seq !== view.headSeq || !submit()) {
@@ -288,7 +307,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
                 toggle(true);
               }
               if (task.kind === 'move') fold(new Set());
-              start(undefined);
+              if (!keepDraft) start(undefined);
             }}
           >
             {task.kind === 'database' && (
@@ -300,7 +319,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
               </p>
             )}
             {copyDatabase && (
-              <fieldset className="page-copy-options">
+              <fieldset className="page-copy-options" disabled={saving}>
                 <legend>{label('데이터베이스 복제 범위', 'Database copy options')}</legend>
                 <p>
                   {label(
@@ -379,6 +398,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
                     : label('페이지 제목', 'Page title')}
                 <input
                   autoFocus
+                  disabled={saving}
                   required
                   maxLength={200}
                   value={name}
@@ -386,7 +406,28 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
                 />
               </label>
             )}
-            {failed && (
+            {keepDraft && !saving && (failed || task.seq !== view.headSeq) ? (
+              <>
+                <p role="alert">
+                  {restricted
+                    ? label('구조 편집 권한이 필요합니다. 입력은 유지됩니다.', 'Structure access is required. Your draft is kept.')
+                    : label('문서가 변경되었습니다. 입력을 확인해 주세요.', 'The document changed. Review your draft.')}
+                </p>
+                {!restricted && (
+                  <button
+                    type="button"
+                    className="drive-btn"
+                    disabled={!ready}
+                    onClick={() => {
+                      fail(false);
+                      start({ ...task, seq: view.headSeq });
+                    }}
+                  >
+                    {label('최신 내용 확인 후 입력 유지', 'Keep draft after review')}
+                  </button>
+                )}
+              </>
+            ) : !keepDraft && failed && (
               <p role="alert">
                 {label(
                   '문서가 변경되었거나 저장 중입니다. 닫고 다시 시도해 주세요.',
@@ -395,13 +436,14 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
               </p>
             )}
             <div className="drive-controls">
-              <button type="button" className="drive-btn" onClick={() => start(undefined)}>
+              <button type="button" className="drive-btn" disabled={saving} onClick={() => start(undefined)}>
                 {t('files.cancel')}
               </button>
               <button
                 className="drive-btn primary"
                 disabled={
-                  !ready ||
+                  !ready || saving || restricted ||
+                  (keepDraft && (failed || task.seq !== view.headSeq)) ||
                   (task.kind !== 'move' && !name.trim()) ||
                   (copyDatabase && includeData === undefined)
                 }

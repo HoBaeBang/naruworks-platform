@@ -7,7 +7,7 @@ fn uuid(value: &Value) -> Uuid {
     serde_json::from_value(value.clone()).unwrap()
 }
 
-async fn seed(pool: &PgPool, doc: Uuid) -> [Uuid; 8] {
+pub(super) async fn seed(pool: &PgPool, doc: Uuid) -> [Uuid; 8] {
     let ids = std::array::from_fn(|_| Uuid::new_v4());
     let [folder, db, row, inner, leaf, second, note, sibling] = ids;
     sqlx::query(

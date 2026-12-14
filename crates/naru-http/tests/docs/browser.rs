@@ -105,6 +105,28 @@ async fn verify_properties(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_database_assignees() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_database_assignees).await;
+}
+
+async fn verify_database_assignees(pool: &PgPool, fixture: Fixture) {
+    sqlx::query(
+        "INSERT INTO member_settings(member_id,display_name) VALUES ($1,'기획팀'),($2,'운영팀')",
+    )
+    .bind(fixture.owner.member)
+    .bind(fixture.guest.member)
+    .execute(pool)
+    .await
+    .unwrap();
+    run(pool, fixture, Suite::DatabaseAssignees).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_database_records() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
@@ -239,6 +261,7 @@ enum Suite {
     DatabaseOptions,
     DatabaseFields,
     DatabaseRecords,
+    DatabaseAssignees,
     DatabaseRows,
     DatabaseColumns,
     PublicLinks,
@@ -391,6 +414,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             "templates": matches!(suite, Suite::Templates),
             "origin": format!("http://{addr}"),"doc":doc,"file":file,"member":guest.member,
             "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite,"tocSuite":toc_suite, "mediaSuite":media_suite,
+            "databaseAssigneesSuite": matches!(suite,Suite::DatabaseAssignees),
             "databaseRecordsSuite": matches!(suite,Suite::DatabaseRecords),
             "databaseFieldsSuite": matches!(suite,Suite::DatabaseFields),
             "databaseOptionsSuite": matches!(suite,Suite::DatabaseOptions),
@@ -527,6 +551,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 | Suite::DatabaseOptions
                 | Suite::DatabaseFields
                 | Suite::DatabaseRecords
+                | Suite::DatabaseAssignees
                 | Suite::DatabaseRows
                 | Suite::DatabaseColumns
                 | Suite::DatabaseAccess

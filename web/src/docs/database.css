@@ -237,3 +237,32 @@ body.doc-checking-row dialog {
     max-width: none;
   }
 }
+
+.db-assignee {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+.db-assignee p {
+  color: var(--nw-text-muted);
+  font-size: 14px;
+  margin: 0;
+  word-break: keep-all;
+}
+.db-assignee .db-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  background: var(--nw-bg-sidebar);
+}
+.db-person input {
+  accent-color: var(--nw-accent-primary);
+}

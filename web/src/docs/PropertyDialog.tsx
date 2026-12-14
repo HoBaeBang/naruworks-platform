@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Modal } from '../Common';
 import { fieldError, displayField } from './propertyFields';
+import { AssigneePicker } from './AssigneePicker';
 import { mergeDefinition } from './optionMerge';
 import { OptionEditor, OptionPicker } from './PropertyOptions';
 import { rowRecords, stageNames, type DatabaseChange, type PropertyKind, type OptionDraft, type PropertyValue } from './commands';
@@ -44,13 +45,15 @@ export function PropertyDialog({
   const value = row && prop ? row.values?.[prop.id] : undefined;
   const [base, review] = useState(view.headSeq);
   const [kind, choose] = useState<PropertyKind>(prop ? prop.kind : 'text');
+  const assigning = cell && kind === 'assignee';
+  const [searchVersion, refresh] = useState(0);
   const selectable = kind === 'select' || kind === 'multiSelect' || kind === 'status';
   const current = prop ? prop.options ?? [] : [];
   const definition = { name: prop ? prop.name : '', options: current };
   const [original, remember] = useState(definition);
   const [options, update] = useState<OptionDraft[]>(current);
   const [draft, edit] = useState<PropertyValue>(
-    cell ? (value ?? (selectable ? [] : kind === 'checkbox' ? false : '')) : prop ? prop.name : '',
+    assigning ? '' : cell ? (value ?? (selectable ? [] : kind === 'checkbox' ? false : '')) : prop ? prop.name : '',
   );
   const [changed, markChanged] = useState(false);
   const [saving, pending] = useState(false);
@@ -91,6 +94,10 @@ export function PropertyDialog({
       if (!code) close();
       else {
         pending(false);
+        if (assigning) {
+          edit('');
+          refresh((version) => version + 1);
+        }
         fail(code);
       }
     });
@@ -117,6 +124,8 @@ export function PropertyDialog({
     else send({ action: 'renameProperty', ...definition, propertyId: target.propertyId, name: String(draft).trim() });
   }
   const message = () => {
+    if (error === 'ASSIGNEE_UNAVAILABLE')
+      return label('담당자가 변경되었거나 접근할 수 없습니다. 다시 찾아 주세요.', 'The assignee changed or is unavailable. Search again.');
     if (error === 'OPTION_IN_USE')
       return label(
         '사용 중인 선택지입니다. 보관함과 휴지통을 포함해 모든 행에서 이 값을 지운 뒤 삭제해 주세요.',
@@ -137,7 +146,8 @@ export function PropertyDialog({
     ? mergeDefinition(original, local, definition, true)
     : undefined;
   function keepDraft(preferLocal: boolean) {
-    if (Array.isArray(draft)) {
+    if (assigning) edit('');
+    else if (Array.isArray(draft)) {
       edit(draft.filter((id) => current.some((o) => o.id === id)));
     } else if (merged) {
       const result = preferLocal ? merged : mergeDefinition(original, local, definition, false);
@@ -150,7 +160,9 @@ export function PropertyDialog({
     confirmDelete(false);
   }
   const latest = cell
-    ? Array.isArray(value)
+    ? assigning && value === '지정 불가'
+      ? label('지정 불가', 'Unavailable')
+      : Array.isArray(value)
       ? current.filter((o) => value.includes(o.id)).map((o) => o.name).join(', ')
       : typeof value === 'boolean'
       ? value
@@ -211,6 +223,7 @@ export function PropertyDialog({
                   <option value="url">URL</option>
                   <option value="email">{label('이메일', 'Email')}</option>
                   <option value="phone">{label('전화번호', 'Phone')}</option>
+                  <option value="assignee">{label('담당자', 'Assignee')}</option>
                   <optgroup label={label('읽기 전용', 'Read only')}>
                     {Object.entries(rowRecords).map(([id, [ko, en]]) =>
                       <option key={id} value={id}>{label(ko, en)}</option>,
@@ -232,7 +245,19 @@ export function PropertyDialog({
             ) : (
               <>
                 {row && <strong>{row.title}</strong>}
-                {cell && prop && Array.isArray(draft) ? (
+                {assigning && prop ? (
+                  <>
+                    <strong>{prop.name}</strong>
+                    {!stale && !locked && (
+                      <>
+                        <div>{label('현재 담당자', 'Current assignee')} · {latest}</div>
+                        <AssigneePicker key={searchVersion} view={view} rowId={target.rowId}
+                          propertyId={target.propertyId} selected={String(draft)} disabled={blocked}
+                          choose={(choice) => { edit(choice); fail(''); }} />
+                      </>
+                    )}
+                  </>
+                ) : cell && prop && Array.isArray(draft) ? (
                   <OptionPicker
                     property={prop}
                     selected={draft}
@@ -322,7 +347,8 @@ export function PropertyDialog({
               <>
                 <p role="alert">
                   {label('문서가 변경되었습니다.', 'The document changed.')}
-                  {!contact && latest && label(' 현재 내용은 ', ' Current content is ') + latest}
+                  {assigning && label(' 담당자를 다시 선택해 주세요.', ' Select an assignee again.')}
+                  {!assigning && !contact && latest && label(' 현재 내용은 ', ' Current content is ') + latest}
                   {merged?.conflict && label(
                     ' 같은 항목을 수정했습니다. 내 변경을 적용하면 상대가 삭제한 항목은 새 선택지로 추가됩니다.',
                     ' Both editors changed the same item. Keeping your edits restores deleted items as new options.',
@@ -340,7 +366,7 @@ export function PropertyDialog({
                   disabled={!ready || saving}
                   onClick={() => keepDraft(true)}
                 >
-                  {merged?.conflict
+                  {assigning ? label('최신 내용 확인 후 다시 선택', 'Review and select again') : merged?.conflict
                     ? label('충돌한 항목에 내 변경 적용', 'Use my changes for conflicts')
                     : label('최신 내용 확인 후 입력 유지', 'Keep draft after review')}
                 </button>

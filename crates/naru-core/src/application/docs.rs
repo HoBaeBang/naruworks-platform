@@ -565,6 +565,11 @@ pub struct MentionTarget {
     pub title: String,
 }
 
+pub struct AssigneeChoice {
+    pub label: String,
+    pub choice: String,
+}
+
 #[async_trait]
 pub trait DocsRepository: Send + Sync {
     async fn upload(
@@ -616,6 +621,13 @@ pub trait DocsRepository: Send + Sync {
         old: &str,
         title: &str,
     ) -> Result<String, DomainError>;
+    async fn assignees(
+        &self,
+        access: DocumentAccess,
+        row: Uuid,
+        property: Uuid,
+        name: Option<&str>,
+    ) -> Result<Vec<AssigneeChoice>, DomainError>;
     async fn access_members(
         &self,
         access: DocumentAccess,

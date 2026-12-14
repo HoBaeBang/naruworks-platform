@@ -120,6 +120,10 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::docs::row_access),
         )
         .route(
+            "/api/v1/docs/documents/{id}/pages/{page}/assignees",
+            post(routes::docs::assignees),
+        )
+        .route(
             "/api/v1/docs/documents/{id}/pages/{page}/column-access/{source}",
             get(routes::docs::column_access),
         )

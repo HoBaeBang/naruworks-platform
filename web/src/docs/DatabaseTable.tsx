@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
+import { UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
 import { displayField } from './propertyFields';
 import { stageNames, rowRecords } from './commands';
 import type { Page, PageControls, Property } from './editor';
@@ -20,7 +20,7 @@ const timeFormat = (locale: string) => ({
 const times = { ko: timeFormat('ko-KR'), en: timeFormat('en-US') };
 const icons = {
   text: Type, number: Hash, checkbox: SquareCheck, select: Tag, multiSelect: ListChecks, status: CircleDot,
-  autoNumber: ListOrdered, createdBy: UserRound, createdAt: Clock, editedBy: UserRoundPen, editedAt: History,
+  assignee: UserRoundCheck, autoNumber: ListOrdered, createdBy: UserRound, createdAt: Clock, editedBy: UserRoundPen, editedAt: History,
   date: CalendarDays, dateRange: CalendarRange, url: Link2, email: Mail, phone: Phone,
 };
 
@@ -84,6 +84,7 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
       }
       return <div>{value === '탈퇴 회원' ? label('탈퇴 회원', 'Former member') : value}</div>;
     }
+    const unavailable = prop.kind === 'assignee' && value === '지정 불가';
     const selected = Array.isArray(value) ? prop.options?.filter((o) => value.includes(o.id)) : undefined;
     const text = Array.isArray(value)
       ? selected?.map((o) => o.stage ? o.name + ' (' + stages[o.stage] + ')' : o.name).join(', ')
@@ -91,6 +92,7 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
         ? value
           ? label('선택됨', 'Checked')
           : label('해제됨', 'Unchecked')
+        : unavailable ? label('지정 불가', 'Unavailable')
         : value === undefined ? label('비어 있음', 'Empty') : displayField(prop.kind, value);
     const content = selected ? (
       <span className="db-tags">

@@ -511,6 +511,21 @@ impl DocsRepository for PgDocsRepository {
         Ok(targets)
     }
 
+    async fn assignees(
+        &self,
+        access: DocumentAccess,
+        row: Uuid,
+        property: Uuid,
+        name: Option<&str>,
+    ) -> Result<Vec<naru_core::application::docs::AssigneeChoice>, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let (_, head) = self.authorize(&mut tx, access, true).await?;
+        let candidates =
+            properties::assignees::search(&mut tx, access, &head, row, property, name).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(candidates)
+    }
+
     async fn access_members(
         &self,
         access: DocumentAccess,

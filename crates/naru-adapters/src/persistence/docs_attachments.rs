@@ -100,7 +100,7 @@ impl PgDocsRepository {
             return self.apply_structure(access, change).await;
         }
         let doc = access.document_id;
-        pages::ensure_active(&mut tx, doc, access.page_id).await?;
+        pages::ensure_body_editable(&mut tx, doc, access.page_id).await?;
         let exists: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM docs_blocks WHERE document_id=$1 AND id=$2 AND page_id IS NOT DISTINCT FROM $3)",
         )

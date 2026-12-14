@@ -56,6 +56,12 @@ impl PageState {
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_property_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row_id: Option<Uuid>,
     #[serde(default)]
     pub state: PageState,
     #[serde(skip)]
@@ -203,6 +209,16 @@ pub struct FormatRange {
 #[derive(serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
+    CreateDatabase {
+        id: Uuid,
+        title: String,
+    },
+    CreateRow {
+        id: Uuid,
+        title: String,
+        #[serde(rename = "sourceId")]
+        source_id: Uuid,
+    },
     CreatePage {
         id: Uuid,
         title: String,

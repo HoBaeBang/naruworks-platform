@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight, Copy, FileText, FolderInput, PanelLeft, Pencil, Plus } from 'lucide-react';
+import { ChevronRight, Copy, Database, FileText, FolderInput, PanelLeft, Pencil, Plus } from 'lucide-react';
 import { Modal } from '../Common';
 import { PageActions } from './PageActions';
 import type { Page, PageControls } from './editor';
 import './pages.css';
 
-type Task = 'create' | 'duplicate' | 'rename' | 'move';
+type Task = 'create' | 'database' | 'row' | 'duplicate' | 'rename' | 'move';
 type Props = {
   documentId: string;
   title: string;
@@ -52,11 +52,22 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
     );
   }
   const current = selected;
+  const database = Boolean(current.titlePropertyId);
+  // 원본이나 행을 일반 페이지로 복제할 수 없으므로 상위 가지에서도 복제를 제외한다.
+  const linked = new Set<string>();
+  for (const page of [...view.pages].reverse()) {
+    if (page.sourceId || linked.has(page.id)) {
+      linked.add(page.id);
+      if (page.parentId) linked.add(page.parentId);
+    }
+  }
   const copy = copyId ? index.get(copyId) : undefined;
   const path = [current];
   while (path[0] !== root) path.unshift(index.get(path[0].parentId ?? root.id)!);
   const href = (page: Page) => '/docs/' + documentId + (page === root ? '' : '/pages/' + page.id);
   const actions = {
+    database: label('데이터베이스 만들기', 'Create database'),
+    row: label('행 추가', 'Add row'),
     create: label('하위 페이지 만들기', 'Add subpage'),
     duplicate: label('페이지 복제', 'Duplicate page'),
     rename: label('제목 변경', 'Rename page'),
@@ -102,6 +113,8 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
             >
               <ChevronRight size={15} />
             </button>
+          ) : page.titlePropertyId ? (
+            <Database size={15} aria-hidden />
           ) : (
             <FileText size={15} aria-hidden />
           )}
@@ -124,7 +137,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
   const destinations: { page: Page; depth: number }[] = [];
   function collect(page: Page, depth: number) {
     if (page === current || page.state === 'locked') return;
-    destinations.push({ page, depth });
+    if (!page.titlePropertyId) destinations.push({ page, depth });
     children.get(page.id)?.forEach((child) => collect(child, depth + 1));
   }
   if (task?.kind === 'move') collect(root, 0);
@@ -175,28 +188,45 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
                 >
                   <Pencil size={15} />
                 </button>
-                <button
-                  title={actions.duplicate}
-                  aria-label={actions.duplicate}
-                  disabled={!ready}
-                  onClick={() => begin('duplicate')}
-                >
-                  <Copy size={16} aria-hidden />
+                {!linked.has(current.id) && (
+                  <button
+                    title={actions.duplicate}
+                    aria-label={actions.duplicate}
+                    disabled={!ready}
+                    onClick={() => begin('duplicate')}
+                  >
+                    <Copy size={16} aria-hidden />
+                  </button>
+                )}
+                {!current.rowId && (
+                  <button
+                    title={actions.move}
+                    aria-label={actions.move}
+                    disabled={!ready}
+                    onClick={() => begin('move')}
+                  >
+                    <FolderInput size={16} />
+                  </button>
+                )}
+              </>
+            )}
+            {database ? (
+              <button disabled={!ready} onClick={() => begin('row')}>
+                <Plus size={16} />
+                {actions.row}
+              </button>
+            ) : (
+              <>
+                <button disabled={!ready} onClick={() => begin('create')}>
+                  <Plus size={16} />
+                  {actions.create}
                 </button>
-                <button
-                  title={actions.move}
-                  aria-label={actions.move}
-                  disabled={!ready}
-                  onClick={() => begin('move')}
-                >
-                  <FolderInput size={16} />
+                <button disabled={!ready} onClick={() => begin('database')}>
+                  <Database size={16} />
+                  {actions.database}
                 </button>
               </>
             )}
-            <button disabled={!ready} onClick={() => begin('create')}>
-              <Plus size={16} />
-              {actions.create}
-            </button>
           </div>
         )}
         {copy && (
@@ -215,25 +245,36 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
             onSubmit={(event) => {
               event.preventDefault();
               const id = crypto.randomUUID();
-              if (
-                task.seq !== view.headSeq ||
-                !view.run(
-                  task.kind === 'move'
-                    ? { action: 'movePage', parentId: parent === root.id ? null : parent, position }
-                    : task.kind === 'rename'
-                      ? { action: 'renamePage', title: name.trim() }
-                      : {
-                          action: task.kind === 'duplicate' ? 'duplicatePage' : 'createPage',
-                          title: name.trim(),
-                          id,
-                        },
-                )
-              ) {
+              const submit = () => {
+                const title = name.trim();
+                switch (task.kind) {
+                  case 'move':
+                    return view.run({
+                      action: 'movePage',
+                      parentId: parent === root.id ? null : parent,
+                      position,
+                    });
+                  case 'rename':
+                    return view.run({ action: 'renamePage', title });
+                  case 'row':
+                    return (
+                      current.sourceId &&
+                      view.run({ action: 'createRow', sourceId: current.sourceId, title, id })
+                    );
+                  case 'database':
+                    return view.run({ action: 'createDatabase', title, id });
+                  case 'duplicate':
+                    return view.run({ action: 'duplicatePage', title, id });
+                  case 'create':
+                    return view.run({ action: 'createPage', title, id });
+                }
+              };
+              if (task.seq !== view.headSeq || !submit()) {
                 fail(true);
                 return;
               }
               setCopyId(task.kind === 'duplicate' ? id : undefined);
-              if (task.kind === 'create' || task.kind === 'duplicate') {
+              if (['create', 'duplicate', 'database'].includes(task.kind)) {
                 const next = new Set(closed);
                 path.forEach((p) => next.delete(p.id));
                 fold(next);
@@ -243,6 +284,14 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
               start(undefined);
             }}
           >
+            {task.kind === 'database' && (
+              <p>
+                {label(
+                  '전체 페이지 데이터베이스를 만듭니다. 각 행을 페이지로 열어 본문을 쓸 수 있습니다.',
+                  'Create a full-page database. Open each row as a page to write its content.',
+                )}
+              </p>
+            )}
             {task.kind === 'duplicate' && (
               <p>
                 {label(
@@ -286,7 +335,11 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
               </>
             ) : (
               <label>
-                {label('페이지 제목', 'Page title')}
+                {task.kind === 'row'
+                  ? label('행 제목', 'Row title')
+                  : task.kind === 'database'
+                    ? label('데이터베이스 이름', 'Database name')
+                    : label('페이지 제목', 'Page title')}
                 <input
                   autoFocus
                   required

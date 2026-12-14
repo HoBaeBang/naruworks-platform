@@ -404,6 +404,16 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 
 ### 4.5 데이터베이스와 협업
 
+**4.4 첫 구현 · 전체 페이지 원본과 제목 속성**
+
+1. [페이지 메뉴](../web/src/docs/PageTree.tsx)의 ‘데이터베이스 만들기’는 일반 표 블록과 별개다. 편집자는 현재 페이지에서 `POST /api/v1/docs/documents/{id}/blocks`에 `pageId`(루트는 생략), `blockId`, `changeId`, `baseSeq`와 `operation={action:"createDatabase",id,title}`을 보낸다. `id`는 새 페이지 UUID다. [서버](../crates/naru-adapters/src/persistence/docs_pages.rs)는 페이지와 기준 문단, 원본과 제목 속성을 한 트랜잭션에서 생성하고 승인 순번 `seq`를 반환한다.
+2. `GET /api/v1/docs/documents/{id}?pageId={pageId}`의 `pages`에 원본 페이지는 `sourceId`와 `titlePropertyId`, 행 페이지는 `sourceId`와 `rowId`를 추가한다. [제목 열](../web/src/docs/DatabaseTable.tsx)은 해당 원본의 행을 페이지 순서대로 표시한다. 원본 페이지에서 같은 변경 경로로 `operation={action:"createRow",id,title,sourceId}`를 보내면 새 행 페이지와 빈 문단, 행 ID가 함께 생긴다. 제목은 1~200자 한 줄이다. 값은 `docs_pages.title` 하나로 유지하고 `renamePage`로 변경한다. 본문은 행의 페이지 ID로 기존 편집기와 이력을 사용한다.
+3. [원본 마이그레이션](../crates/naru-adapters/migrations/20261214000008_docs_databases.sql)은 `docs_databases`, `docs_properties`(`kind=title`), `docs_rows`에 독립 ID를 발급한다. 문서 ID를 포함한 복합 외래 키로 속성과 원본, 행과 원본 페이지, 행 페이지와 직속 부모를 검증한다. 같은 문서 잠금에서 드라이브 편집 권한과 페이지 상태, 기준 순번을 검사한다. 같은 회원의 동일 변경 ID 재전송은 최초 순번을 반환한다. 다른 요청에 ID를 재사용하거나 오래된 순번으로 생성하면 409다.
+4. 원본의 빈 문단은 페이지 명령의 기준으로만 쓴다. 원본 직접 본문 변경·첨부, 원본 아래 일반 페이지 생성·이동, 잘못된 원본으로 행 생성, 행 자체 이동, 행 또는 원본을 포함한 가지 복제는 422로 거부한다. 원본 페이지를 이동하면 행과 연결이 유지된다. 상위 잠금은 행까지 읽기 전용으로 만든다. 보관·휴지통은 기존 페이지 상태로 처리하며 원본에서 비활성 행을 숨긴다. 루트에서 복원하면 이전 ID와 본문을 다시 사용한다.
+5. 복원 ZIP의 `document.json`은 같은 순번의 전체 페이지에 위 연결 ID와 자체 상태를 담는다. 읽기용 Markdown·CSV에는 활성·잠금 페이지의 제목과 본문만 내보낸다. ZIP 재가져오기, 인라인 전환, 여러 원본·추가 속성·보기, 데이터 복제, 구조만 잠그는 기능과 행·열별 권한은 후속 범위다.
+
+**후속 설계**
+
 - **조회와 계산**　DB 원본·속성·행 페이지와 보기 설정을 분리한다. 동일 원본의 서로 다른 보기에서 같은 행 ID를 쓴다. 관계·수식·롤업의 의존성을 추적해 변경된 값만 다시 계산하고 순환·삭제된 대상을 오류로 표시한다. 지도 공급자나 공동 편집 엔진은 아직 선정하지 않았다.
 - **권한**　서버에서 드라이브 권한과 문서·행·열 규칙의 교집합을 적용한다. 댓글·제안은 보기 사용자에게 명시적으로 허용하는 별도 동작이다. 검색·역링크·집계·관계·동기화 블록·실시간 전송·이력·내보내기도 같은 제한을 따른다. 제한된 사용자는 전체 원본이나 복원 ZIP을 받지 않는다. 다운로드 금지 시 변환한 미디어만 재생하고 변환할 수 없으면 원본 대체를 금지한다.
 - **협업**　댓글·제안은 페이지·블록·텍스트 범위·속성 ID에 연결한다. 변경 후 위치를 재계산하고 사라진 대상은 기록으로 남긴다. 제안 수락·거절은 권한을 확인해 한 번만 반영한다. 접속자·커서는 일시 상태로 관리한다.
@@ -413,7 +423,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 
 ## 5. PostgreSQL 핵심 데이터 모델
 
-아래는 목표 모델이다. `docs_documents`·`docs_blocks`·`docs_changes`의 문단 저장 구조는 [추가 마이그레이션](../crates/naru-adapters/migrations/20261213000001_docs.sql)에 있다. 회원별 `docs_storage_folders`와 용량 조회 뷰 `docs_drive_entries`는 [첫 문서 마이그레이션](../crates/naru-adapters/migrations/20261213000003_docs_entry.sql)에 있다. 복원 버전의 `docs_packages`와 파일 정리 대기열 `docs_package_cleanup`은 [패키지 마이그레이션](../crates/naru-adapters/migrations/20261213000005_docs_packages.sql)에 있다. 나머지 나루닥스 테이블은 설계 후보다.
+아래는 목표 모델이다. `docs_documents`·`docs_blocks`·`docs_changes`의 문단 저장 구조는 [추가 마이그레이션](../crates/naru-adapters/migrations/20261213000001_docs.sql)에 있다. 회원별 `docs_storage_folders`와 용량 조회 뷰 `docs_drive_entries`는 [첫 문서 마이그레이션](../crates/naru-adapters/migrations/20261213000003_docs_entry.sql)에 있다. 복원 버전의 `docs_packages`와 파일 정리 대기열 `docs_package_cleanup`은 [패키지 마이그레이션](../crates/naru-adapters/migrations/20261213000005_docs_packages.sql)에 있다. 전체 페이지 원본·제목 속성·행은 [원본 마이그레이션](../crates/naru-adapters/migrations/20261214000008_docs_databases.sql)에 있다. 보기 등 후속 항목은 설계 후보다.
 
 | 그룹 | 테이블 | 핵심 역할 및 제약 |
 | --- | --- | --- |

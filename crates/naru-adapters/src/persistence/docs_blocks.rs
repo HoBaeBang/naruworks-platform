@@ -54,21 +54,27 @@ impl PgDocsRepository {
         if change.base_seq != head.head_seq {
             return Err(resync());
         }
-        if !matches!(change.operation, BlockOperation::SetPageState { .. }) {
-            pages::ensure_active(&mut tx, id, access.page_id).await?;
-        }
+
         let seq = head.head_seq + 1;
         let created_block_id;
         let mut previous = None;
         let body: String;
-        if matches!(
+        let page_command = matches!(
             change.operation,
-            BlockOperation::CreatePage { .. }
+            BlockOperation::CreateDatabase { .. }
+                | BlockOperation::CreateRow { .. }
+                | BlockOperation::CreatePage { .. }
                 | BlockOperation::SetPageState { .. }
                 | BlockOperation::DuplicatePage { .. }
                 | BlockOperation::RenamePage { .. }
                 | BlockOperation::MovePage { .. }
-        ) {
+        );
+        if !page_command {
+            pages::ensure_body_editable(&mut tx, id, access.page_id).await?;
+        } else if !matches!(change.operation, BlockOperation::SetPageState { .. }) {
+            pages::ensure_active(&mut tx, id, access.page_id).await?;
+        }
+        if page_command {
             pages::apply(&mut tx, access, seq, &change).await?;
             created_block_id = None;
             body = String::new();

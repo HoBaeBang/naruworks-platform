@@ -108,7 +108,7 @@ export function mountEditor(
   sessionId: string,
   onOpen: (snapshot: Snapshot) => void,
   report: (state: State) => void,
-  onRemote?: (target: number) => void,
+  onRemote?: (target: number | undefined) => void,
   dirtyTitle?: () => boolean,
   showHistory?: (state: HistoryControls) => void,
   showFind?: (state: FindControls) => void,
@@ -181,21 +181,26 @@ export function mountEditor(
     abort.signal,
   );
   let rejected: FindControls['result'];
+  // 클릭 직전에도 화면을 만든 순번과 가장 최근에 수신한 순번을 대조한다.
+  function viewReady(seq: number) {
+    return (
+      socket?.readyState === WebSocket.OPEN &&
+      seq === head &&
+      head >= target &&
+      !stopped &&
+      !conflict &&
+      !refresh &&
+      !undoAfterSave &&
+      !unsaved()
+    );
+  }
   function publishView(result?: FindControls['result']) {
     const seq = head;
     const rows = ordered();
     showPresentation?.({
       rows,
       path,
-      canStart: () =>
-        socket?.readyState === WebSocket.OPEN &&
-        seq === head &&
-        head >= target &&
-        !stopped &&
-        !conflict &&
-        !refresh &&
-        !undoAfterSave &&
-        !unsaved(),
+      canStart: () => viewReady(seq),
     });
     showFind?.({
       rows,
@@ -1017,6 +1022,7 @@ export function mountEditor(
     };
     ws.onclose = async () => {
       if (stopped || ws !== socket) return;
+      onRemote?.(undefined);
       // 0건 변경이라도 세션·권한을 재확인한다. 한글 조합 중에도 회수는 즉시 반영한다.
       try {
         const snapshot = await read(head);
@@ -1062,7 +1068,7 @@ export function mountEditor(
       headSeq: head,
       run: (operation) => {
         const first = ordered()[0];
-        return Boolean(first && snapshot.headSeq === head && !unsaved() && issue(first, operation));
+        return Boolean(first && viewReady(snapshot.headSeq) && issue(first, operation));
       },
     });
   }

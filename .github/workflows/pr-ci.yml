@@ -48,7 +48,9 @@ jobs:
       - name: Rust Clippy 검사
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: 미리보기용 Poppler와 FFmpeg 준비
-        run: (command -v pdftoppm && command -v pdfinfo && command -v ffmpeg) || (sudo apt-get update && sudo apt-get install -y poppler-utils ffmpeg)
+        run: |
+          bash .github/scripts/test-prepare-preview.sh
+          bash .github/scripts/prepare-preview.sh
       - name: Rust 워크스페이스 테스트
         run: cargo test --workspace
       - name: 나루닥스 연동 검사에 사용할 Node.js 준비

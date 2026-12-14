@@ -91,7 +91,7 @@ export async function pageState(page, guest, other, address, step, shot) {
   await output(guest, '보기 전용');
 }
 
-export async function pendingState(page, guest, address, file, member) {
+export async function pendingState(page, guest, address, file, member, originalText) {
   const api = new URL('/api/v1/', address).href;
   const session = await page.request.get(api + 'auth/session');
   const grant = await page.request.put(api + 'drive/files/' + file + '/shares/' + member, {
@@ -119,5 +119,5 @@ export async function pendingState(page, guest, address, file, member) {
   await output(guest, '저장 보류');
   await expect(text(guest)).toHaveText('회수 전 미승인 본문');
   await manage(page, '잠금 해제');
-  await expect(text(page)).toHaveText('미승인 관람 안내');
+  await expect(text(page)).toHaveText(originalText);
 }

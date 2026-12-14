@@ -123,6 +123,20 @@ pub(super) async fn apply(
                 .await
                 .map_err(db_error)?;
         }
+        BlockOperation::DuplicatePage { id, title: name } => {
+            if *id == doc || id.is_nil() {
+                return Err(invalid());
+            }
+            duplicate(
+                tx,
+                doc,
+                current.ok_or_else(invalid)?,
+                *id,
+                title(name)?,
+                seq,
+            )
+            .await?;
+        }
         BlockOperation::RenamePage { title: name } => {
             sqlx::query("UPDATE docs_pages SET title=$3 WHERE document_id=$1 AND id=$2")
                 .bind(doc)
@@ -225,5 +239,84 @@ pub(super) async fn ensure_active(
             message: "페이지 상태를 확인해 주세요.".into(),
         });
     }
+    Ok(())
+}
+
+// 문서 잠금 안에서 원본 바로 뒤에 자리를 만든다. 후속 삽입 실패 시 순서도 함께 롤백된다.
+async fn duplicate(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    source: Uuid,
+    copy: Uuid,
+    name: &str,
+    seq: i64,
+) -> Result<(), DomainError> {
+    // 원본의 상위 경로는 ensure_active에서 검사했다. 자손의 잠금이나 보관을
+    // 활성 사본으로 우회하지 못하도록 같은 문서 잠금 안에서 전체 가지를 확인한다.
+    let blocked: bool = sqlx::query_scalar(
+        "WITH RECURSIVE branch(id,state) AS (
+            SELECT id,state FROM docs_pages WHERE document_id=$1 AND id=$2
+            UNION ALL
+            SELECT p.id,p.state FROM docs_pages p JOIN branch b ON p.parent_id=b.id
+            WHERE p.document_id=$1
+         ) SELECT EXISTS(SELECT 1 FROM branch WHERE state<>'active')",
+    )
+    .bind(doc)
+    .bind(source)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    if blocked {
+        return Err(DomainError::Conflict {
+            code: "PAGE_NOT_EDITABLE",
+            message: "잠금·보관·휴지통 상태의 하위 페이지가 있어 복제할 수 없습니다.".into(),
+        });
+    }
+
+    sqlx::query(
+        "UPDATE docs_pages sibling SET position=sibling.position+1
+         FROM docs_pages src
+         WHERE src.document_id=$1 AND src.id=$2 AND sibling.document_id=$1
+           AND sibling.parent_id IS NOT DISTINCT FROM src.parent_id
+           AND sibling.position>src.position",
+    )
+    .bind(doc)
+    .bind(source)
+    .execute(&mut **tx)
+    .await
+    .map_err(db_error)?;
+
+    // 페이지와 블록의 새 ID를 각각 한 번만 만들어 부모를 다시 연결한다.
+    // 본문·표·서식·첨부 참조는 그대로 두고 변경 이력은 복제하지 않는다.
+    sqlx::query(
+        "WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
+            SELECT id,$3::uuid,parent_id,position+1,$4::text
+            FROM docs_pages WHERE document_id=$1 AND id=$2
+            UNION ALL
+            SELECT p.id,gen_random_uuid(),t.dst,p.position,p.title
+            FROM tree t JOIN docs_pages p ON p.parent_id=t.src AND p.document_id=$1
+         ), new_pages AS (
+            INSERT INTO docs_pages(document_id,id,parent_id,position,title)
+            SELECT $1,dst,parent_id,position,title FROM tree
+         ), ids AS MATERIALIZED (
+            SELECT b.id AS src,gen_random_uuid() AS dst,t.dst AS new_page
+            FROM docs_blocks b JOIN tree t ON b.page_id=t.src
+            WHERE b.document_id=$1
+         )
+         INSERT INTO docs_blocks(document_id,page_id,id,parent_id,position,body,kind,language,
+                                 checked,marks,cells,attachment_id,image,media,last_seq)
+         SELECT $1,i.new_page,i.dst,parent.dst,b.position,b.body,b.kind,b.language,
+                b.checked,b.marks,b.cells,b.attachment_id,b.image,b.media,$5
+         FROM ids i JOIN docs_blocks b ON b.document_id=$1 AND b.id=i.src
+         LEFT JOIN ids parent ON parent.src=b.parent_id AND parent.new_page=i.new_page",
+    )
+    .bind(doc)
+    .bind(source)
+    .bind(copy)
+    .bind(name)
+    .bind(seq)
+    .execute(&mut **tx)
+    .await
+    .map_err(entry_error)?;
     Ok(())
 }

@@ -116,6 +116,14 @@
 .doc-path button:disabled {
   opacity: 0.5;
 }
+.doc-path .page-copy-status {
+  flex-basis: 100%;
+  gap: 4px;
+}
+.page-copy-status a {
+  color: var(--nw-accent-text);
+  font-weight: 600;
+}
 .doc-page-title {
   max-width: 720px;
   margin: clamp(20px, 4vw, 48px) auto 16px;

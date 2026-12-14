@@ -1,5 +1,6 @@
 import { visibility } from './visibility.mjs';
 import { devices } from './devices.mjs';
+import { concurrency } from './concurrency.mjs';
 import { pages } from './pages.mjs';
 import { toc } from './toc.mjs';
 import { media } from './media.mjs';
@@ -66,9 +67,9 @@ async function open(cookie, readOnly = false, observe) {
     return page;
   }
   if (observe) page.on('request', observe);
-  if (readOnly) {
+  if (readOnly || input.concurrency) {
     await page.goto(url + '/docs/' + input.doc);
-    await expect(page.locator('output')).toHaveText('보기 전용');
+    await expect(page.locator('output')).toHaveText(readOnly ? '보기 전용' : '저장됨');
     return page;
   }
   await page.goto(url + '/tests/docs/live.html#' + input.doc);
@@ -338,6 +339,8 @@ try {
     });
   } else if (input.devices) {
     await devices(browser, url, input, sockets, step);
+  } else if (input.concurrency) {
+    await concurrency(await open(input.owner), await open(input.guest), input, step);
   } else if (input.pagesSuite) {
     await pages(
       await open(input.owner),
@@ -412,7 +415,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:visibility|public-links-live|drive-browser|member-sharing-live|devices|page-state|pages|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
+      /(?:visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

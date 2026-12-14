@@ -583,6 +583,10 @@ pub enum BlockCommand {
         #[schema(value_type = String)]
         state: PageState,
     },
+    DuplicatePage {
+        id: Uuid,
+        title: String,
+    },
     RenamePage {
         title: String,
     },
@@ -723,6 +727,7 @@ pub async fn edit_block(
     let operation = match req.operation {
         BlockCommand::CreatePage { id, title } => BlockOperation::CreatePage { id, title },
         BlockCommand::SetPageState { id, state } => BlockOperation::SetPageState { id, state },
+        BlockCommand::DuplicatePage { id, title } => BlockOperation::DuplicatePage { id, title },
         BlockCommand::RenamePage { title } => BlockOperation::RenamePage { title },
         BlockCommand::MovePage {
             parent_id,

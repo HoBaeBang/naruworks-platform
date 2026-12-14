@@ -924,3 +924,11 @@ mod page_state;
 async fn docs_page_lifecycle_preserves_subtrees() {
     isolated(page_state::verify).await;
 }
+
+#[path = "docs/page_copy.rs"]
+mod page_copy;
+
+#[tokio::test]
+async fn docs_page_copy_is_atomic_and_independent() {
+    isolated(page_copy::verify).await;
+}

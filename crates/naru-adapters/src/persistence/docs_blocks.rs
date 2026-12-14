@@ -65,6 +65,7 @@ impl PgDocsRepository {
             change.operation,
             BlockOperation::CreatePage { .. }
                 | BlockOperation::SetPageState { .. }
+                | BlockOperation::DuplicatePage { .. }
                 | BlockOperation::RenamePage { .. }
                 | BlockOperation::MovePage { .. }
         ) {

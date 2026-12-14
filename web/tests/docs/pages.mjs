@@ -8,11 +8,11 @@ export async function pages(page, address, step, reader, file, member, editor) {
   const saved = (tab = page) => expect(tab.locator('output')).toHaveText('저장됨');
   const dialog = page.getByRole('dialog');
   const body = page.locator('.ProseMirror').first();
-  const shot = async (name) => {
+  const shot = async (name, fullPage = true) => {
     if (process.env.DOCS_PAGE_SHOTS)
       await page.screenshot({
         path: process.env.DOCS_PAGE_SHOTS + '/' + name + '.png',
-        fullPage: true,
+        fullPage,
       });
   };
   const title = async (name, action = '하위 페이지 만들기', tab = page) => {
@@ -27,6 +27,7 @@ export async function pages(page, address, step, reader, file, member, editor) {
   await page.setViewportSize({ width: 1360, height: 860 });
   await page.goto(address);
   await saved();
+  await expect(button('페이지 복제')).toHaveCount(0);
   await page.getByLabel('문서 제목').fill('봄 전시 준비');
   await button('제목 저장').click();
   await expect(button('제목 저장')).toHaveCount(0);
@@ -76,6 +77,7 @@ export async function pages(page, address, step, reader, file, member, editor) {
   await link('관람 안내', guest).click();
   await expect(guest.locator('output')).toHaveText('보기 전용');
   await expect(button('페이지 이동', guest)).toHaveCount(0);
+  await expect(button('페이지 복제', guest)).toHaveCount(0);
   // 다른 기기의 변경은 동일 브라우저의 세션 저장 잠금을 공유하지 않는다.
   const other = await editor();
   await other.goto(address);
@@ -86,6 +88,7 @@ export async function pages(page, address, step, reader, file, member, editor) {
   });
   await body.fill('미승인 관람 안내');
   await expect.poll(() => Boolean(delayed)).toBe(true);
+  await expect(button('페이지 복제')).toBeDisabled();
   await link('봄 전시 준비').click();
   await expect(page).toHaveURL(child);
   await expect(page.getByRole('alert')).toContainText('저장한 뒤');
@@ -101,8 +104,108 @@ export async function pages(page, address, step, reader, file, member, editor) {
   await expect(link('방문 안내', other)).toBeVisible();
   await expect(other.locator('.ProseMirror').first()).toContainText('전시 안내');
   await expect(guest.locator('.doc-page-title')).toHaveText('방문 안내');
+  const guide = '입장권은 1층 안내 데스크에서 확인해 주세요.';
+  await body.fill(guide);
+  await saved();
+  step('오래된 복제 요청 거절과 최신 트리 재조회');
+  const duplicate = button('페이지 복제');
+  const copy = '방문 안내 (사본)';
+  let stale;
+  await page.route(
+    '**/blocks',
+    (route) => {
+      stale = route;
+    },
+    { times: 1 },
+  );
+  await duplicate.press('Enter');
+  await expect(dialog.getByLabel('페이지 제목')).toHaveValue(copy);
+  await dialog.getByLabel('페이지 제목').press('Enter');
+  await expect.poll(() => Boolean(stale)).toBe(true);
+  await other.locator('.ProseMirror').first().fill('다른 탭에서 저장한 본문');
+  await saved(other);
+  const rejected = await stale.fetch();
+  expect(rejected.status()).toBe(409);
+  await stale.fulfill({ response: rejected });
+  await saved();
+  await expect(page.getByRole('alert')).toContainText('최신 트리');
+  await expect(link(copy)).toHaveCount(0);
+
+  step('복제 승인 유실 후 동일한 요청을 재전송하고 사본과 자손 재열기');
+  const attempts = [];
+  await page.route('**/blocks', async (route) => {
+    attempts.push(route.request().postDataJSON());
+    if (attempts.length === 1) {
+      expect((await route.fetch()).status()).toBe(200);
+      await route.abort('failed');
+    } else await route.continue();
+  });
+  await duplicate.click();
+  await button('페이지 복제', dialog).click();
+  await saved();
+  await page.unroute('**/blocks');
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual(attempts[0]);
+  expect(attempts[0].operation).toMatchObject({ action: 'duplicatePage', title: copy });
+  await expect(page.locator('.doc-tree a')).toHaveText([
+    '봄 전시 준비',
+    '운영 일정',
+    '방문 안내',
+    '오시는 길',
+    copy,
+    '오시는 길',
+    '자주 묻는 질문',
+  ]);
+  await expect(link(copy, guest)).toBeVisible();
+  await link(copy, guest).click();
+  await expect(guest.locator('.doc-page-title')).toHaveText(copy);
+  await expect(button('페이지 복제', guest)).toHaveCount(0);
+  await shot('duplicate');
+  await page.getByRole('link', { name: '사본 열기' }).press('Enter');
+  await saved();
+  await expect(page).toHaveURL(child.replace(/[^/]+$/, attempts[0].operation.id));
+  await expect(body).toHaveText(guide);
+  await expect(button('실행 취소')).toBeDisabled();
+  await body.fill('사본의 입장 안내');
+  await saved();
+  await button('페이지 이동').click();
+  await dialog.getByLabel('순서').selectOption('0');
+  await button('페이지 이동', dialog).click();
+  await saved();
+  await expect(page.locator('.doc-tree a')).toHaveText([
+    '봄 전시 준비',
+    '운영 일정',
+    copy,
+    '오시는 길',
+    '방문 안내',
+    '오시는 길',
+    '자주 묻는 질문',
+  ]);
+  await link('오시는 길').first().click();
+  await saved();
+  await expect(page.locator('.doc-path a')).toHaveText([
+    '봄 전시 준비',
+    '운영 일정',
+    copy,
+    '오시는 길',
+  ]);
+  await expect(body).toContainText('지하철 3번 출구');
+  await body.fill('사본의 교통 안내');
+  await saved();
+  await page.reload();
+  await saved();
+  await expect(body).toHaveText('사본의 교통 안내');
+  await link('오시는 길').last().click();
+  await saved();
+  await expect(body).toContainText('지하철 3번 출구');
+  await link('방문 안내').click();
+  await saved();
+  await expect(page).toHaveURL(child);
+  await expect(body).toHaveText(guide);
+  await expect(guest.locator('.ProseMirror')).toHaveText('사본의 입장 안내');
+
   step('권한 회수 즉시 본문과 경로 제거');
-  await pendingState(page, guest, address, file, member);
+  await pendingState(page, guest, address, file, member, guide);
   const session = await page.request.get(new URL(address).origin + '/api/v1/auth/session');
   const res = await page.request.delete(
     new URL(address).origin + '/api/v1/drive/files/' + file + '/shares/' + member,
@@ -134,4 +237,11 @@ export async function pages(page, address, step, reader, file, member, editor) {
   await expect(button('Move to trash', dialog)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+  await button('Duplicate page').click();
+  await expect(dialog.getByLabel('Page title')).toHaveValue('방문 안내 (copy)');
+  await expect(dialog).toContainText('all its subpages');
+  await shot('duplicate-mobile', false);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(link('방문 안내 (copy)')).toHaveCount(0);
 }

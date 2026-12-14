@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight, FileText, FolderInput, PanelLeft, Pencil, Plus } from 'lucide-react';
+import { ChevronRight, Copy, FileText, FolderInput, PanelLeft, Pencil, Plus } from 'lucide-react';
 import { Modal } from '../Common';
 import { PageActions } from './PageActions';
 import type { Page, PageControls } from './editor';
 import './pages.css';
 
-type Task = 'create' | 'rename' | 'move';
+type Task = 'create' | 'duplicate' | 'rename' | 'move';
 type Props = {
   documentId: string;
   title: string;
@@ -22,6 +22,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
   const [open, toggle] = useState(() => !window.matchMedia('(max-width: 900px)').matches);
   const [closed, fold] = useState(new Set<string>());
   const [task, start] = useState<{ kind: Task; seq: number }>();
+  const [copyId, setCopyId] = useState<string>();
   const [name, setName] = useState('');
   const [parent, setParent] = useState('');
   const [position, setPosition] = useState(0);
@@ -51,11 +52,13 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
     );
   }
   const current = selected;
+  const copy = copyId ? index.get(copyId) : undefined;
   const path = [current];
   while (path[0] !== root) path.unshift(index.get(path[0].parentId ?? root.id)!);
   const href = (page: Page) => '/docs/' + documentId + (page === root ? '' : '/pages/' + page.id);
   const actions = {
     create: label('하위 페이지 만들기', 'Add subpage'),
+    duplicate: label('페이지 복제', 'Duplicate page'),
     rename: label('제목 변경', 'Rename page'),
     move: label('페이지 이동', 'Move page'),
   };
@@ -63,7 +66,15 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
     clearWarning();
     fail(false);
     start({ kind, seq: view.headSeq });
-    setName(kind === 'rename' ? current.title : '');
+    if (kind === 'duplicate') {
+      const suffix = label(' (사본)', ' (copy)');
+      setName(
+        Array.from(current.title)
+          .slice(0, 200 - suffix.length)
+          .join('')
+          .trimEnd() + suffix,
+      );
+    } else setName(kind === 'rename' ? current.title : '');
     setParent(current.parentId ?? root.id);
     setPosition(children.get(current.parentId ?? root.id)?.indexOf(current) ?? 0);
   }
@@ -165,6 +176,14 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
                   <Pencil size={15} />
                 </button>
                 <button
+                  title={actions.duplicate}
+                  aria-label={actions.duplicate}
+                  disabled={!ready}
+                  onClick={() => begin('duplicate')}
+                >
+                  <Copy size={16} aria-hidden />
+                </button>
+                <button
                   title={actions.move}
                   aria-label={actions.move}
                   disabled={!ready}
@@ -180,6 +199,14 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
             </button>
           </div>
         )}
+        {copy && (
+          <span role="status" className="page-copy-status">
+            {label('페이지를 복제했습니다.', 'Page duplicated.')}
+            <a data-page-link="" href={href(copy)} title={copy.title}>
+              {label('사본 열기', 'Open copy')}
+            </a>
+          </span>
+        )}
       </div>
       {task && (
         <Modal title={actions[task.kind]} close={() => start(undefined)}>
@@ -187,20 +214,26 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
             className="page-form"
             onSubmit={(event) => {
               event.preventDefault();
+              const id = crypto.randomUUID();
               if (
                 task.seq !== view.headSeq ||
                 !view.run(
                   task.kind === 'move'
                     ? { action: 'movePage', parentId: parent === root.id ? null : parent, position }
-                    : task.kind === 'create'
-                      ? { action: 'createPage', title: name.trim(), id: crypto.randomUUID() }
-                      : { action: 'renamePage', title: name.trim() },
+                    : task.kind === 'rename'
+                      ? { action: 'renamePage', title: name.trim() }
+                      : {
+                          action: task.kind === 'duplicate' ? 'duplicatePage' : 'createPage',
+                          title: name.trim(),
+                          id,
+                        },
                 )
               ) {
                 fail(true);
                 return;
               }
-              if (task.kind === 'create') {
+              setCopyId(task.kind === 'duplicate' ? id : undefined);
+              if (task.kind === 'create' || task.kind === 'duplicate') {
                 const next = new Set(closed);
                 path.forEach((p) => next.delete(p.id));
                 fold(next);
@@ -210,6 +243,14 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
               start(undefined);
             }}
           >
+            {task.kind === 'duplicate' && (
+              <p>
+                {label(
+                  '이 페이지와 모든 하위 페이지를 복제해 원본 바로 다음에 둡니다.',
+                  'This page and all its subpages will be copied next to the original.',
+                )}
+              </p>
+            )}
             {task.kind === 'move' ? (
               <>
                 <label>

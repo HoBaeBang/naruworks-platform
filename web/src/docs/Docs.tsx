@@ -515,10 +515,15 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
       <div className="doc-find-slot" ref={setSlot} />
       {doc && pages?.canEdit && history?.superseded && (
         <p className="history-notice" role="status">
-          {label(
-            '다른 변경이 먼저 저장되어 되돌리기를 중단했습니다. 최신 내용을 확인해 주세요.',
-            'Another edit was saved first. Review the latest document before trying again.',
-          )}
+          {history.superseded === 'block'
+            ? label(
+                '다른 변경이 먼저 저장되어 블록 이동 또는 삭제를 중단했습니다. 최신 내용을 확인해 주세요.',
+                'Another edit was saved first. Review the document before moving or deleting the block.',
+              )
+            : label(
+                '다른 변경이 먼저 저장되어 되돌리기를 중단했습니다. 최신 내용을 확인해 주세요.',
+                'Another edit was saved first. Review the latest document before trying again.',
+              )}
         </p>
       )}
       {pageId && pages && !inactive && (

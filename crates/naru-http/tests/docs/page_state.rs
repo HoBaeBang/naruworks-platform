@@ -126,6 +126,7 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         );
         for action in [
             json!({"action":"add"}),
+            json!({"action":"duplicatePage","id":Uuid::new_v4(),"title":"제한된 사본"}),
             json!({"action":"undo","targetSeq":1}),
             json!({"action":"renamePage","title":"변경"}),
             json!({"action":"movePage","parentId":null,"position":0}),
@@ -228,5 +229,40 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     check(&state(11, Some(parent), anchor, parent, "trashed"), 200).await;
     check(&state(12, None, a, parent, "active"), 200).await;
     assert_eq!(read(Some(child)).await["pageState"], "locked");
+    // 활성 부모를 복제해도 자손의 상태를 우회할 수 없다. 복원한 뒤에는 복제가 가능하다.
+    let copy = Uuid::new_v4();
+    let duplicate = |seq| {
+        op(
+            seq,
+            Some(parent),
+            anchor,
+            json!({"action":"duplicatePage","id":copy,"title":"상위 사본"}),
+        )
+    };
+    let mut seq = 13;
+    for status in ["locked", "archived", "trashed"] {
+        if status != "locked" {
+            check(&state(seq, Some(child), nested, child, status), 200).await;
+            seq += 1;
+        }
+        let before = read(None).await;
+        check(&duplicate(seq), 409).await;
+        assert_eq!(read(None).await, before);
+        let restore = if status == "locked" {
+            state(seq, Some(child), nested, child, "active")
+        } else {
+            state(seq, None, a, child, "active")
+        };
+        check(&restore, 200).await;
+        seq += 1;
+    }
+    let request = duplicate(seq);
+    check(&request, 200).await;
+    check(&request, 200).await;
+    let copied = read(Some(copy)).await;
+    assert_eq!(copied["pages"].as_array().unwrap().len(), 7);
+    assert_eq!(copied["headSeq"], seq + 1);
+    assert_eq!(copied["pages"][2]["id"], json!(copy));
+    assert_eq!(copied["pages"][3]["parentId"], json!(copy));
     std::fs::remove_dir_all(root).unwrap();
 }

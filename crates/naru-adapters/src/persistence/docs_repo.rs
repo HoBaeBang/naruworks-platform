@@ -166,7 +166,7 @@ impl PgDocsRepository {
         let rows = sqlx::query(
             "SELECT seq, previous_block_seq, applied_start, input_end - input_start AS removed, inserted_units
              FROM docs_changes WHERE document_id=$1 AND block_id=$2 AND seq>$3
-               AND (block_operation IS NULL OR block_operation::jsonb->>'action' NOT IN ('createPage','renamePage','movePage','setPageState'))
+               AND (block_operation IS NULL OR block_operation::jsonb->>'action' NOT IN ('createPage','duplicatePage','renamePage','movePage','setPageState'))
              ORDER BY seq LIMIT $4"
         )
         .bind(id)

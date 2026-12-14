@@ -6,6 +6,7 @@ import { stageNames, rowRecords } from './commands';
 import type { Page, PageControls, Property } from './editor';
 import { PropertyDialog, type Target } from './PropertyDialog';
 import { DatabaseAccess } from './ColumnAccess';
+import { PropertyOrder } from './PropertyOrder';
 import { StructureAccess } from './StructureAccess';
 import { StructureLock } from './StructureLock';
 import './database.css';
@@ -50,6 +51,9 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
       if (!source?.sourceId || !visible || !writable) open(undefined);
     }
   }
+  const order = canManage && source?.sourceId && properties.length > 1 && !current?.rowReadOnly && (
+    <PropertyOrder key={source.sourceId} sourceId={source.sourceId} properties={properties} view={view} ready={ready} />
+  );
   const rows = source
     ? view.pages.filter(
         (page) => page.rowId && page.sourceId === source.sourceId && page.parentId === source.id,
@@ -158,8 +162,8 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
           <span>
             {view.canEdit
               ? label(
-                  '속성 추가·이름 변경·삭제가 제한됩니다. 행은 편집할 수 있습니다.',
-                  'Properties cannot be added, renamed or deleted. Rows remain editable.',
+                  '속성 추가·이름 변경·순서 변경·삭제가 제한됩니다. 행은 편집할 수 있습니다.',
+                  'Properties cannot be added, renamed, reordered or deleted. Rows remain editable.',
                 )
               : label(
                   '속성 변경이 제한되며 현재 페이지는 읽기 전용입니다.',
@@ -169,14 +173,17 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
         </div>
       )}
       {!current ? null : current.rowId ? (
-        <dl>
-          {properties.map((prop) => (
-            <div key={prop.id}>
-              <dt>{header(prop)}</dt>
-              <dd>{cell(current, prop)}</dd>
-            </div>
-          ))}
-        </dl>
+        <>
+          {order && <div className="db-heading">{order}</div>}
+          <dl>
+            {properties.map((prop) => (
+              <div key={prop.id}>
+                <dt>{header(prop)}</dt>
+                <dd>{cell(current, prop)}</dd>
+              </div>
+            ))}
+          </dl>
+        </>
       ) : (
         <>
           <div className="db-heading">
@@ -222,14 +229,17 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
               />
             )}
             {canManage && (
-              <button
-                className="drive-btn"
-                disabled={!ready}
-                onClick={() => open({ mode: 'create' })}
-              >
-                <Plus size={16} aria-hidden />
-                {label('속성 추가', 'Add property')}
-              </button>
+              <div className="db-property-actions">
+                {order}
+                <button
+                  className="drive-btn"
+                  disabled={!ready}
+                  onClick={() => open({ mode: 'create' })}
+                >
+                  <Plus size={16} aria-hidden />
+                  {label('속성 추가', 'Add property')}
+                </button>
+              </div>
             )}
           </div>
           <div className="db-scroll">

@@ -143,6 +143,10 @@ pub enum DatabaseChange {
         #[serde(skip_serializing_if = "Option::is_none")]
         options: Option<Vec<OptionDraft>>,
     },
+    MoveProperty {
+        property_id: Uuid,
+        position: i32,
+    },
     DeleteProperty {
         property_id: Uuid,
         confirm: bool,

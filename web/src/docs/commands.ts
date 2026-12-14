@@ -38,6 +38,7 @@ export type DatabaseChange =
   | { action: 'setStructureLock'; locked: boolean }
   | { action: 'createProperty'; kind: PropertyKind; name: string; options?: OptionDraft[] }
   | { action: 'renameProperty'; propertyId: string; name: string; options?: OptionDraft[] }
+  | { action: 'moveProperty'; propertyId: string; position: number }
   | { action: 'deleteProperty'; propertyId: string; confirm: true }
   | { action: 'setValue'; propertyId: string; rowId: string; value: PropertyValue }
   | { action: 'clearValue'; propertyId: string; rowId: string };

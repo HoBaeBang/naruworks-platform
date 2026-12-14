@@ -67,6 +67,10 @@ impl PgDocsRepository {
             // 승인 응답이 유실된 사이 권한이 줄어들었을 수 있다.
             if let BlockOperation::Database {source_id,change} = &change.operation {
                 columns::authorize(&mut tx,access.document_id,*source_id,access.member_id,change,&head).await?;
+                if matches!(change, DatabaseChange::MoveProperty { .. }) {
+                    pages::ensure_active(&mut tx, id, access.page_id).await?;
+                    properties::order::authorize(&mut tx, id, *source_id, access.page_id.ok_or_else(invalid)?, head.is_owner).await?;
+                }
             }
             if head.rows.seq>0 {
                 rows::check_replay(&mut tx,access,&head,&change.operation).await?;

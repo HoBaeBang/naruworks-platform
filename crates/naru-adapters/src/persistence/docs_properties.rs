@@ -1,6 +1,8 @@
 use super::*;
 use naru_core::application::docs::{DatabaseChange, Page, Property, PropertyValue};
 use std::collections::HashMap;
+#[path = "docs_assignees.rs"]
+pub(super) mod assignees;
 #[path = "docs_fields.rs"]
 mod fields;
 #[path = "docs_options.rs"]
@@ -151,6 +153,11 @@ pub(crate) async fn load(
             SELECT document_id,source_id,row_id,property_id,value FROM docs_property_values
             WHERE document_id=$1 AND source_id=ANY($2) AND row_id=ANY($3)
             UNION ALL
+            SELECT a.document_id,a.source_id,a.row_id,a.property_id,to_jsonb(coalesce(m.label,'지정 불가'))
+            FROM docs_assignees a LEFT JOIN LATERAL docs_assignee_choices(a.document_id,a.source_id,a.row_id,a.property_id) m
+                ON m.member_id=a.member_id
+            WHERE a.document_id=$1 AND a.source_id=ANY($2) AND a.row_id=ANY($3)
+            UNION ALL
             SELECT s.document_id,s.source_id,s.row_id,s.property_id,jsonb_agg(s.option_id ORDER BY o.position)
             FROM docs_option_values s JOIN docs_property_options o ON o.document_id=s.document_id AND o.id=s.option_id
             WHERE s.document_id=$1 AND s.source_id=ANY($2) AND s.row_id=ANY($3)
@@ -232,7 +239,9 @@ pub(super) async fn apply(
         if records::computed(&kind) {
             return Err(invalid());
         }
-        let changed = if options::selectable(&kind) {
+        let changed = if kind == "assignee" {
+            assignees::set(tx, doc, source, *row_id, *property_id, change).await?
+        } else if options::selectable(&kind) {
             options::set(tx, doc, source, *property_id, *row_id, &kind, change).await?
         } else if let SetValue { value, .. } = change {
             if !valid(&kind, value) {
@@ -369,7 +378,7 @@ pub(super) async fn apply(
             name: raw,
             options,
         } => {
-            if !(matches!(kind.as_str(), "text" | "number" | "checkbox")
+            if !(matches!(kind.as_str(), "text" | "number" | "checkbox" | "assignee")
                 || records::computed(kind)
                 || fields::supported(kind)
                 || options::selectable(kind))
@@ -423,6 +432,8 @@ pub(super) async fn apply(
             let blocked: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM (
                     SELECT document_id,source_id,property_id,row_id FROM docs_property_values
+                    UNION ALL
+                    SELECT document_id,source_id,property_id,row_id FROM docs_assignees
                     UNION ALL
                     SELECT document_id,source_id,property_id,row_id FROM docs_option_values
                  ) v JOIN docs_rows r ON r.document_id=v.document_id AND r.id=v.row_id

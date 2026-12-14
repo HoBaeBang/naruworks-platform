@@ -1092,3 +1092,11 @@ async fn docs_database_record_migration() {
 async fn docs_database_row_records() {
     isolated(database_records::verify).await;
 }
+
+#[path = "docs/database_assignees.rs"]
+mod database_assignees;
+
+#[tokio::test]
+async fn docs_database_assignees_and_visibility() {
+    isolated(database_assignees::verify).await;
+}

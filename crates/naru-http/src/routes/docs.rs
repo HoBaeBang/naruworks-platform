@@ -321,6 +321,58 @@ pub async fn mention_targets(
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)).into_response())
 }
 
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AssigneeQuery {
+    row_id: Uuid,
+    property_id: Uuid,
+    name: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AssigneeItem {
+    label: String,
+    choice: String,
+}
+
+#[utoipa::path(post,path="/api/v1/docs/documents/{id}/pages/{page}/assignees",tag="docs",
+    params(("id"=Uuid,Path),("page"=Uuid,Path)),request_body=AssigneeQuery,
+    responses((status=200,body=[AssigneeItem],description="해당 셀에서 지정 가능한 본인 또는 표시 이름 일치 후보"),
+        (status=403,description="편집 권한 필요"),(status=422,description="잘못된 대상 또는 검색어")))]
+pub async fn assignees(
+    State(state): State<AppState>,
+    session: CsrfVerifiedSession,
+    Path((id, page)): Path<(Uuid, Uuid)>,
+    input: Result<Json<AssigneeQuery>, axum::extract::rejection::JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(query) = input.map_err(|error| ApiError {
+        status: error.status(),
+        code: "INVALID_ASSIGNEE",
+        message: "담당자 요청 형식을 확인해 주세요.".into(),
+        request_id: session.request_id.clone(),
+    })?;
+    let candidates = repository(state, &session.request_id)?
+        .assignees(
+            DocumentAccess {
+                page_id: Some(page),
+                ..access(id, &session.context)
+            },
+            query.row_id,
+            query.property_id,
+            query.name.as_deref(),
+        )
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    let items: Vec<_> = candidates
+        .into_iter()
+        .map(|c| AssigneeItem {
+            label: c.label,
+            choice: c.choice,
+        })
+        .collect();
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(items)).into_response())
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct ColumnMemberInfo {
     id: Uuid,

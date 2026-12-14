@@ -447,6 +447,14 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 5. 전체·증분 조회의 `properties`에 `readOnly=true`를 제공한다. [서버](../crates/naru-adapters/src/persistence/docs_records.rs)는 허용된 행·열에 한해 `values`에 십진 정수 문자열, UTC 시각 문자열 또는 회원 표시 이름을 담는다. 회원 ID·이메일은 보내지 않는다. 탈퇴자는 ‘탈퇴 회원’, 근거가 없거나 안전하게 표시할 수 없는 이름은 ‘미확인’으로 표시한다. 마지막으로 바뀐 열인 `edited_property_id`가 숨김이거나 이미 삭제됐으면 공유 회원에게 수정자와 수정 시각도 미확인으로 표시한다. 소유자와 복원 ZIP은 이 제한을 적용하지 않는다.
 6. [복제](../crates/naru-adapters/src/persistence/docs_duplicate.sql)는 원본별 독립 카운터를 만든다. 구조만 복제하면 첫 번호는 1이다. 데이터 포함 사본은 원본 행 번호 순으로 1부터 다시 발급하고 복제 승인 순번을 생성·수정 순번으로 쓴다. 소유자 복원 ZIP의 `document.json`에는 추가된 속성의 값만 담는다. 내부 승인 순번과 회원 ID를 별도 필드로 내보내지 않는다.
 
+**4.4 담당자**
+
+1. [마이그레이션](../crates/naru-adapters/migrations/20261215000009_docs_assignees.sql)은 `docs_properties.kind`에 `assignee`를 허용한다. `docs_assignees`는 문서·원본·행·속성 유형을 복합 외래 키로 확인하고 셀마다 한 회원만 연결한다. `docs_databases.assignee_scope`는 원본별 구분 코드를 만드는 데 쓴다. 내부 회원 ID와 원본의 구분 코드 생성값은 응답이나 ZIP에 싣지 않는다.
+2. [편집창](../web/src/docs/AssigneePicker.tsx)은 `POST /api/v1/docs/documents/{id}/pages/{page}/assignees` 본문으로 `rowId`, `propertyId`, `name`을 보낸다. `name`이 null이면 본인만, 문자열이면 공백을 정리한 표시 이름과 정확히 일치하는 후보만 조회한다. 검색어는 URL에 넣지 않는다. [서버](../crates/naru-adapters/src/persistence/docs_assignees.rs)는 세션과 CSRF, 원본 또는 해당 행 페이지, 편집 권한과 행·열 제한을 확인한다. 조회 전용 사용자와 변경이 금지된 셀에는 후보를 제공하지 않는다.
+3. 후보는 소유자 또는 해당 파일의 활성 공유 회원 중 문서를 열 수 있고 상위 행과 대상 행·열을 볼 수 있는 사람이다. 읽기 전용도 지정 대상이 될 수 있다. 정지·탈퇴·접근 회수 회원과 안전하게 표시할 수 없는 이름은 제외한다. 결과는 표시 이름과 원본별 구분 코드가 든 `label`, 해당 셀에서만 사용하는 `choice` 쌍의 배열이다. 공유 역할·제한·연락처는 포함하지 않는다.
+4. 기존 `POST /api/v1/docs/documents/{id}/blocks`의 `database` 명령으로 속성을 추가·개명·삭제한다. `setValue`의 `value`에는 선택한 `choice`만 받는다. 소유자도 임의 회원 ID를 넣을 수 없다. 승인 전 회원과 공유 상태를 다시 확인한다. 다른 셀의 참조, 이름 변경이나 공유 해제 후 재생성으로 무효화된 참조는 422로 거부한다. `clearValue`는 연결만 지운다. 실제 변경만 행 수정 기록에 반영한다. 지정과 해제는 공유나 알림을 만들지 않는다.
+5. 전체·증분 조회와 소유자 ZIP은 현재 권한을 다시 확인해 행 값에 표시용 문자열만 담는다. 접근 불가 상태의 연결은 ‘지정 불가’로 남기고 교체·해제를 허용한다. 같은 회원이 접근 권한을 되찾으면 기존 연결에 표시 이름이 다시 보인다. [복제](../crates/naru-adapters/src/persistence/docs_duplicate.sql)는 데이터 포함 사본에만 연결을 옮기고 새 원본에서 구분 코드를 다시 만든다.
+
 **4.4 원본별 구조 잠금**
 
 1. [구조 잠금 마이그레이션](../crates/naru-adapters/migrations/20261215000002_docs_database_structure.sql)은 `docs_databases.structure_locked`를 추가한다. 기존 원본과 새 원본 모두 기본값은 `false`다. 문서 조회의 `pages`와 복원 ZIP의 `document.json`은 원본 페이지에만 `structureLocked`를 담는다. 행은 부모 원본의 상태를 사용한다. 이 필드가 없는 이전 자료는 잠금 해제로 해석한다.

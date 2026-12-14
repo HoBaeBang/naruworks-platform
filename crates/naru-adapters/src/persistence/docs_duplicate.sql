@@ -57,6 +57,11 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
     SELECT $1,r.source_id,r.dst,o.property_id,o.kind,o.dst
     FROM row_ids r JOIN docs_option_values v ON v.document_id=$1 AND v.row_id=r.src
     JOIN option_ids o ON o.src=v.option_id AND o.source_id=r.source_id
+), new_assignees AS (
+    INSERT INTO docs_assignees(document_id,source_id,row_id,property_id,member_id)
+    SELECT $1,r.source_id,r.dst,p.dst,a.member_id FROM row_ids r
+    JOIN docs_assignees a ON a.document_id=$1 AND a.row_id=r.src
+    JOIN properties p ON p.src=a.property_id AND p.source_id=r.source_id
 ), new_values AS (
     INSERT INTO docs_property_values(document_id,source_id,row_id,property_id,kind,value)
     SELECT $1,r.source_id,r.dst,p.dst,v.kind,v.value

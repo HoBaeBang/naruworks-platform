@@ -150,6 +150,32 @@
   min-width: 0;
   font-size: 16px;
 }
+.page-copy-options {
+  word-break: keep-all;
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.page-copy-options p {
+  margin: 4px 0;
+  color: var(--nw-text-secondary);
+  font-size: 14px;
+}
+.page-copy-options label {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  padding: 12px;
+  border: 1px solid var(--nw-border-strong);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.page-copy-options strong {
+  display: block;
+  margin-bottom: 4px;
+}
 .page-form .drive-controls {
   justify-content: flex-end;
 }

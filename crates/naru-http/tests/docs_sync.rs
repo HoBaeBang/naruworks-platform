@@ -1021,3 +1021,11 @@ mod structure;
 async fn docs_database_structure_lock_and_rows() {
     isolated(structure::verify).await;
 }
+
+#[path = "docs/database_copy.rs"]
+mod database_copy;
+
+#[tokio::test]
+async fn docs_database_copy_modes_and_atomicity() {
+    isolated(database_copy::verify).await;
+}

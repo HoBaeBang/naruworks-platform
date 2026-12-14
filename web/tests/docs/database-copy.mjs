@@ -1,0 +1,125 @@
+import { expect } from '@playwright/test';
+
+export async function databaseCopy(page, address, step, reader, editor) {
+  const saved = (scope = page) => expect(scope.locator('output')).toHaveText('저장됨');
+  const button = (name, scope = page) => scope.getByRole('button', { name, exact: true });
+  const link = (name, scope = page) => scope.getByRole('link', { name, exact: true });
+  const tree = page.locator('.doc-tree');
+  const table = page.getByRole('table', { name: '데이터베이스' });
+  const dialog = page.getByRole('dialog');
+  const submit = async (action, field, title) => {
+    await button(action).press('Enter');
+    await dialog.getByLabel(field).fill(title);
+    await button(action, dialog).click();
+    await saved();
+  };
+  const shot = async (name) => {
+    if (process.env.DOCS_PAGE_SHOTS)
+      await page.screenshot({ path: process.env.DOCS_PAGE_SHOTS + '/' + name + '.png' });
+  };
+  step('상위 페이지와 구조가 잠긴 DB 준비');
+  await page.setViewportSize({ width: 1380, height: 840 });
+  await page.goto(address);
+  await saved();
+  await submit('하위 페이지 만들기', '페이지 제목', '전시 기획');
+  await link('전시 기획', tree).click();
+  await saved();
+  const folder = page.url();
+  await submit('데이터베이스 만들기', '데이터베이스 이름', '봄 전시');
+  await link('봄 전시', tree).click();
+  await saved();
+  const source = page.url();
+  await button('속성 추가').click();
+  await dialog.getByLabel('속성 이름').fill('장소');
+  await button('저장', dialog).click();
+  await saved();
+  await button('구조 잠금').click();
+  await button('구조 잠금', dialog).click();
+  await saved();
+  await submit('행 추가', '행 제목', '개막 행사');
+  await button('개막 행사 · 장소 · 비어 있음').click();
+  await dialog.getByLabel('장소').fill('본관');
+  await button('저장', dialog).click();
+  await expect(table).toContainText('본관');
+  await link('개막 행사', table).click();
+  await saved();
+  await expect(button('페이지 복제')).toHaveCount(0);
+  const row = page.url();
+  const body = page.locator('.ProseMirror').first();
+  await body.fill('오전 10시에 시작합니다.');
+  await saved();
+  const other = await editor();
+  await other.goto(row);
+  await saved(other);
+  await page.goto(source);
+  await saved();
+  step('키보드로 명시적 선택 후 응답 유실과 재전송');
+  const attempts = [];
+  await page.route('**/blocks', async (route) => {
+    attempts.push(route.request().postDataJSON());
+    if (attempts.length === 1) {
+      expect((await route.fetch()).ok()).toBe(true);
+      await route.abort('failed');
+    } else await route.continue();
+  });
+  const confirm = button('페이지 복제', dialog);
+  await button('페이지 복제').press('Enter');
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel('페이지 제목').fill('여름 전시');
+  await dialog.getByRole('radio', { name: /데이터 포함/ }).press('Space');
+  await shot('options');
+  await confirm.press('Enter');
+  await saved();
+  await page.unroute('**/blocks');
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual(attempts[0]);
+  expect(attempts[0].operation.includeData).toBe(true);
+  await link('사본 열기').click();
+  await saved();
+  await expect(page.getByText('DB 구조 잠김', { exact: true })).toBeVisible();
+  await expect(table).toContainText('본관');
+  await shot('copy');
+  step('사본 편집과 원본 독립성');
+  await link('개막 행사', table).click();
+  await saved();
+  await expect(body).toHaveText('오전 10시에 시작합니다.');
+  await expect(button('실행 취소')).toBeDisabled();
+  await body.fill('오후 2시에 시작합니다.');
+  await saved();
+  await button('개막 행사 · 장소 · 본관').click();
+  await dialog.getByLabel('장소').fill('별관');
+  await button('저장', dialog).click();
+  await saved();
+  await submit('제목 변경', '페이지 제목', '여름 개막 행사');
+  await page.reload();
+  await saved();
+  await expect(body).toHaveText('오후 2시에 시작합니다.');
+  await expect(button('여름 개막 행사 · 장소 · 별관')).toBeVisible();
+  await other.reload();
+  await saved(other);
+  await expect(other.locator('.ProseMirror').first()).toHaveText('오전 10시에 시작합니다.');
+  await expect(button('개막 행사 · 장소 · 본관', other)).toBeVisible();
+  const guest = await reader();
+  await guest.goto(source);
+  await expect(guest.locator('output')).toHaveText('보기 전용');
+  await expect(button('페이지 복제', guest)).toHaveCount(0);
+  step('모바일에서 두 원본을 포함하는 상위 페이지의 구조만 복제');
+  await page.setViewportSize({ width: 390, height: 820 });
+  await page.goto(folder);
+  await saved();
+  await button('페이지 복제').click();
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole('radio', { name: /구조만/ }).check();
+  await shot('mobile');
+  await confirm.click();
+  await saved();
+  await expect(tree.locator('a')).toHaveText([
+    '문서', '전시 기획', '봄 전시', '개막 행사', '여름 전시', '여름 개막 행사',
+    '전시 기획 (사본)', '봄 전시', '여름 전시',
+  ]);
+  await link('여름 전시', tree).last().click();
+  await saved();
+  await expect(table).toContainText('장소');
+  await expect(table.getByRole('link')).toHaveCount(0);
+  await expect(button('구조 잠금 해제')).toBeVisible();
+}

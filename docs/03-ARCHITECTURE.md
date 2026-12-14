@@ -236,7 +236,7 @@ export PATH="$PWD/target/ff-tools/bin:$PATH"
 3. `POST /api/v1/docs/documents/{id}/changes`와 `/blocks`는 JSON 본문, `/attachments` 업로드는 쿼리에 선택 값 `pageId`를 받는다. [페이지 명령](../crates/naru-adapters/src/persistence/docs_pages.rs)은 `/blocks`에 현재 페이지의 기준 블록 ID·변경 ID·기준 순번과 함께 보낸다. `createPage`는 클라이언트가 만든 UUID인 `id`와 `title`로 마지막 자식과 빈 첫 문단을 함께 만든다. `renamePage`는 한 줄 제목 1~200자를 받는다. `movePage`는 대상 `parentId`(루트는 null)와 이동 후 0부터 세는 `position`을 받는다. 루트 이동·개명, 잘못된 부모와 자기·자손 아래로의 이동은 422다. 루트 개명에는 기존 소유자 전용 문서 PATCH를 쓴다.
 4. 변경은 문서 잠금과 원문·편집 권한을 확인하고 같은 `headSeq`와 변경 ID 공간을 쓴다. 동일 재전송에 최초 승인 순번을 반환하며 다른 페이지로 같은 변경 ID를 보내거나 오래된 순번의 구조 명령을 보내면 409다. 페이지 명령은 본문 실행 취소 내역에 섞지 않는다. 문서 WebSocket으로 순번을 알리면 트리와 열린 페이지를 다시 읽는다. 일괄 선택·이동·찾기와 바꾸기·이력 복원은 한 페이지로 한정한다.
 5. [복원 ZIP](../crates/naru-adapters/src/persistence/docs_packages.rs)은 같은 문서 잠금 안에서 트리·블록·첨부 참조를 읽는다. `schemaVersion=1`에서 하위 페이지가 없으면 이전 형식을 유지한다. 하위 페이지가 있으면 `document.json`에 `pages`를 추가하고 하위 블록에만 `pageId`를 쓴다. 두 필드가 없는 이전 자료는 루트 한 장으로 읽는다. JSON·Markdown·CSV는 루트 다음으로 부모와 자식을 형제 순서대로 깊이 우선 나열한다. Markdown은 페이지별 제목과 ID·부모·순서 주석, CSV는 페이지 ID·부모·순서·제목 열을 추가한다. 첨부 원본은 한 번씩 담는다. ZIP 재가져오기는 후속 범위다.
-6. `duplicatePage`는 현재 하위 페이지와 자손 전체를 같은 부모 아래 원본 바로 다음에 복제한다. 클라이언트는 복제본 첫 페이지의 새 UUID인 `id`와 한 줄 제목 `title`(1~200자)을 보낸다. 루트 복제는 422다. 원본·상위 페이지·자손 중 하나라도 잠금·보관·휴지통 상태이면 전체 복제를 409로 거절한다. 서버는 한 트랜잭션과 승인 순번으로 자손 페이지·블록에 새 ID를 발급하고 부모 참조를 다시 연결한다. 본문·서식·표·첨부 참조와 문서 권한은 유지하며 편집 이력은 복제하지 않는다.
+6. `duplicatePage`는 현재 하위 페이지와 선택한 범위의 자손을 같은 부모 아래 원본 바로 다음에 복제한다. 클라이언트는 복제본 첫 페이지의 새 UUID인 `id`와 한 줄 제목 `title`(1~200자)을 보낸다. DB가 없는 가지는 이 두 필드만 쓴다. DB가 있으면 4.4의 복제 범위도 지정한다. 루트와 행 단독 복제는 422다. 원본·상위 페이지·자손 중 하나라도 잠금·보관·휴지통 상태이면 전체 복제를 409로 거절한다. 서버는 한 트랜잭션과 승인 순번으로 자손 페이지·블록에 새 ID를 발급하고 부모 참조를 다시 연결한다. 본문·서식·표·첨부 참조와 문서 권한은 유지하며 편집 이력은 복제하지 않는다.
 
 **하위 페이지 잠금·보관·휴지통**
 
@@ -409,8 +409,8 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 1. [페이지 메뉴](../web/src/docs/PageTree.tsx)의 ‘데이터베이스 만들기’는 일반 표 블록과 별개다. 편집자는 현재 페이지에서 `POST /api/v1/docs/documents/{id}/blocks`에 `pageId`(루트는 생략), `blockId`, `changeId`, `baseSeq`와 `operation={action:"createDatabase",id,title}`을 보낸다. `id`는 새 페이지 UUID다. [서버](../crates/naru-adapters/src/persistence/docs_pages.rs)는 페이지와 기준 문단, 원본과 제목 속성을 한 트랜잭션에서 생성하고 승인 순번 `seq`를 반환한다.
 2. `GET /api/v1/docs/documents/{id}?pageId={pageId}`의 `pages`에 원본 페이지는 `sourceId`와 `titlePropertyId`, 행 페이지는 `sourceId`와 `rowId`를 추가한다. [제목 열](../web/src/docs/DatabaseTable.tsx)은 해당 원본의 행을 페이지 순서대로 표시한다. 원본 페이지에서 같은 변경 경로로 `operation={action:"createRow",id,title,sourceId}`를 보내면 새 행 페이지와 빈 문단, 행 ID가 함께 생긴다. 제목은 1~200자 한 줄이다. 값은 `docs_pages.title` 하나로 유지하고 `renamePage`로 변경한다. 본문은 행의 페이지 ID로 기존 편집기와 이력을 사용한다.
 3. [원본 마이그레이션](../crates/naru-adapters/migrations/20261214000008_docs_databases.sql)은 `docs_databases`, `docs_properties`(`kind=title`), `docs_rows`에 독립 ID를 발급한다. 문서 ID를 포함한 복합 외래 키로 속성과 원본, 행과 원본 페이지, 행 페이지와 직속 부모를 검증한다. 같은 문서 잠금에서 드라이브 편집 권한과 페이지 상태, 기준 순번을 검사한다. 같은 회원의 동일 변경 ID 재전송은 최초 순번을 반환한다. 다른 요청에 ID를 재사용하거나 오래된 순번으로 생성하면 409다.
-4. 원본의 빈 문단은 페이지 명령의 기준으로만 쓴다. 원본 직접 본문 변경·첨부, 원본 아래 일반 페이지 생성·이동, 잘못된 원본으로 행 생성, 행 자체 이동, 행 또는 원본을 포함한 가지 복제는 422로 거부한다. 원본 페이지를 이동하면 행과 연결이 유지된다. 상위 잠금은 행까지 읽기 전용으로 만든다. 보관·휴지통은 기존 페이지 상태로 처리하며 원본에서 비활성 행을 숨긴다. 루트에서 복원하면 이전 ID와 본문을 다시 사용한다.
-5. 복원 ZIP의 `document.json`은 같은 순번의 전체 페이지에 위 연결 ID와 자체 상태를 담는다. 읽기용 Markdown·CSV에는 활성·잠금 페이지의 제목과 본문만 내보낸다. ZIP 재가져오기, 인라인 전환, 여러 원본·추가 보기, 데이터 복제와 행·열별 권한은 후속 범위다.
+4. 원본의 빈 문단은 페이지 명령의 기준으로만 쓴다. 원본 직접 본문 변경·첨부, 원본 아래 일반 페이지 생성·이동, 잘못된 원본으로 행 생성, 행 자체 이동·단독 복제는 422로 거부한다. 원본 페이지를 이동하면 행과 연결이 유지된다. 상위 잠금은 행까지 읽기 전용으로 만든다. 보관·휴지통은 기존 페이지 상태로 처리하며 원본에서 비활성 행을 숨긴다. 루트에서 복원하면 이전 ID와 본문을 다시 사용한다.
+5. 복원 ZIP의 `document.json`은 같은 순번의 전체 페이지에 위 연결 ID와 자체 상태를 담는다. 읽기용 Markdown·CSV에는 활성·잠금 페이지의 제목과 본문만 내보낸다. ZIP 재가져오기, 인라인 전환, 여러 원본·추가 보기, 행·열별 권한은 후속 범위다.
 
 **4.4 기본 속성과 행 값**
 
@@ -426,6 +426,13 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 2. 원본 편집자는 `POST /api/v1/docs/documents/{id}/blocks`에 원본 페이지 ID와 기준 블록·변경 ID·기준 순번을 지정하고 `operation={action:"database",sourceId,change:{action:"setStructureLock",locked:true}}`를 보낸다. 해제는 `locked:false`다. [서버](../crates/naru-adapters/src/persistence/docs_properties.rs)는 기존 문서 잠금 안에서 드라이브 편집 권한과 페이지 상태를 확인한 뒤 현재 문서·원본·페이지의 일치를 검사한다. 다른 원본이나 행에서 요청하면 422다.
 3. 승인 순번과 구조 상태를 같은 트랜잭션에 기록한다. 같은 요청을 재전송하면 최초 승인 순번만 돌려준다. 다른 요청이 먼저 승인되거나 다른 변경 ID로 이미 적용된 상태를 다시 요구하면 409다. 잠금 상태의 `createProperty`, `renameProperty`, `deleteProperty`는 409 `DATABASE_STRUCTURE_LOCKED`로 거절한다. 열린 [속성 편집창](../web/src/docs/PropertyDialog.tsx)은 입력을 유지하고, 해제 뒤 최신 내용을 확인하기 전에는 재제출하지 않는다.
 4. 구조 잠금은 편집자의 실수를 막는 기능이다. 기존 편집자는 행 추가와 제목·본문·값 변경을 계속할 수 있다. 행 잠금은 해당 행의 수정을 막는다. 원본이나 그 상위 페이지의 잠금·보관·휴지통은 구조 잠금 변경과 행 수정을 모두 막으며, 페이지를 복원하거나 페이지 잠금을 해제해도 원본의 구조 잠금은 유지된다. 행·열별 권한은 별도 범위다.
+
+**4.4 DB가 포함된 페이지 복제**
+
+1. 편집자는 현재 DB 원본이나 상위 페이지에서 `POST /api/v1/docs/documents/{id}/blocks`로 페이지·기준 블록·변경 ID와 기준 순번, `operation={action:"duplicatePage",id,title,includeData:true}`를 보낸다. `true`는 데이터 포함, `false`는 구조만 복제한다. 이 선택은 해당 가지의 모든 DB에 적용한다. DB가 있는데 선택을 생략하거나 DB가 없는 가지에 선택을 지정하면 422다. 기존 일반 페이지 요청과 승인 기록은 그대로 사용한다.
+2. [페이지 명령](../crates/naru-adapters/src/persistence/docs_pages.rs)은 드라이브 편집 권한과 기준 순번을 확인하고 상위 경로부터 전체 자손까지 잠금·보관·휴지통 상태를 검사한다. 구조만 선택해도 제외될 행과 그 자손까지 검사한다. 원본의 구조 잠금은 복제를 막지 않으며 사본에도 유지한다.
+3. [재귀 복제](../crates/naru-adapters/src/persistence/docs_duplicate.sql)는 같은 문서에서 페이지·블록·원본·속성·행의 새 ID를 각각 발급하고 부모와 원본 참조, 행 값의 속성 참조를 새 ID에 연결한다. 제목 속성도 새로 만들며 일반 속성은 기존 표시 순서대로 삽입한다. 구조만 복제할 때는 행 페이지부터 순회를 중단하므로 그 아래의 본문과 중첩 DB도 제외된다. 행 밖의 일반 페이지와 본문은 두 방식 모두 유지한다.
+4. 형제 순서 조정부터 사본 생성과 승인 기록까지 같은 문서 잠금과 트랜잭션에서 처리한다. 실패하면 모두 취소한다. 성공하면 `seq`를 반환하고 권한을 유지한 동일 회원의 같은 요청 재전송에는 최초 순번만 돌려준다. 같은 변경 ID로 선택을 바꾸거나 오래된 순번으로 새 복제를 요청하면 409다. 복원 ZIP의 `document.json`은 원본과 사본의 연결과 값을 구별한다. 첨부 바이트는 기존 참조 하나를 공유한다.
 
 **후속 설계**
 

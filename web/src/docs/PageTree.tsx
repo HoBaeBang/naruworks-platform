@@ -23,6 +23,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
   const [closed, fold] = useState(new Set<string>());
   const [task, start] = useState<{ kind: Task; seq: number }>();
   const [copyId, setCopyId] = useState<string>();
+  const [includeData, setIncludeData] = useState<boolean>();
   const [name, setName] = useState('');
   const [parent, setParent] = useState('');
   const [position, setPosition] = useState(0);
@@ -53,14 +54,15 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
   }
   const current = selected;
   const database = Boolean(current.titlePropertyId);
-  // 원본이나 행을 일반 페이지로 복제할 수 없으므로 상위 가지에서도 복제를 제외한다.
-  const linked = new Set<string>();
+  // 페이지 목록에서 부모가 자식보다 먼저 나오므로 역순으로 DB가 속한 가지를 표시한다.
+  const branches = new Set<string>();
   for (const page of [...view.pages].reverse()) {
-    if (page.sourceId || linked.has(page.id)) {
-      linked.add(page.id);
-      if (page.parentId) linked.add(page.parentId);
+    if (page.titlePropertyId || branches.has(page.id)) {
+      branches.add(page.id);
+      if (page.parentId) branches.add(page.parentId);
     }
   }
+  const copyDatabase = task?.kind === 'duplicate' && branches.has(current.id);
   const copy = copyId ? index.get(copyId) : undefined;
   const path = [current];
   while (path[0] !== root) path.unshift(index.get(path[0].parentId ?? root.id)!);
@@ -78,6 +80,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
     fail(false);
     start({ kind, seq: view.headSeq });
     if (kind === 'duplicate') {
+      setIncludeData(undefined);
       const suffix = label(' (사본)', ' (copy)');
       setName(
         Array.from(current.title)
@@ -188,7 +191,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
                 >
                   <Pencil size={15} />
                 </button>
-                {!linked.has(current.id) && (
+                {!current.rowId && (
                   <button
                     title={actions.duplicate}
                     aria-label={actions.duplicate}
@@ -264,7 +267,11 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
                   case 'database':
                     return view.run({ action: 'createDatabase', title, id });
                   case 'duplicate':
-                    return view.run({ action: 'duplicatePage', title, id });
+                    if (copyDatabase && includeData === undefined) return false;
+                    return view.run({
+                      action: 'duplicatePage', title, id,
+                      ...(copyDatabase && { includeData }),
+                    });
                   case 'create':
                     return view.run({ action: 'createPage', title, id });
                 }
@@ -292,7 +299,37 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
                 )}
               </p>
             )}
-            {task.kind === 'duplicate' && (
+            {copyDatabase && (
+              <fieldset className="page-copy-options">
+                <legend>{label('데이터베이스 복제 범위', 'Database copy options')}</legend>
+                <p>
+                  {label(
+                    '이 페이지와 하위 페이지의 모든 DB에서 속성, 순서, 구조 잠금을 유지합니다.',
+                    'All databases in this branch keep their properties, order and structure lock.',
+                  )}
+                </p>
+                {[true, false].map((include) => (
+                  <label key={String(include)}>
+                    <input
+                      type="radio"
+                      name="includeData"
+                      required
+                      checked={includeData === include}
+                      onChange={() => setIncludeData(include)}
+                    />
+                    <span>
+                      <strong>
+                        {include ? label('데이터 포함', 'Include data') : label('구조만', 'Structure only')}
+                      </strong>
+                      {include
+                        ? label('행과 값, 본문, 하위 페이지를 함께 복제합니다.', 'Copy rows, values, content and subpages.')
+                        : label('행과 그 아래의 모든 내용을 제외합니다.', 'Skip rows and everything under them.')}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            {task.kind === 'duplicate' && !copyDatabase && (
               <p>
                 {label(
                   '이 페이지와 모든 하위 페이지를 복제해 원본 바로 다음에 둡니다.',
@@ -363,7 +400,11 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
               </button>
               <button
                 className="drive-btn primary"
-                disabled={!ready || (task.kind !== 'move' && !name.trim())}
+                disabled={
+                  !ready ||
+                  (task.kind !== 'move' && !name.trim()) ||
+                  (copyDatabase && includeData === undefined)
+                }
               >
                 {actions[task.kind]}
               </button>

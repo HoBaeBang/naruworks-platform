@@ -720,6 +720,8 @@ pub enum BlockCommand {
     DuplicatePage {
         id: Uuid,
         title: String,
+        #[serde(rename = "includeData")]
+        include_data: Option<bool>,
     },
     RenamePage {
         title: String,
@@ -875,7 +877,15 @@ pub async fn edit_block(
         },
         BlockCommand::CreatePage { id, title } => BlockOperation::CreatePage { id, title },
         BlockCommand::SetPageState { id, state } => BlockOperation::SetPageState { id, state },
-        BlockCommand::DuplicatePage { id, title } => BlockOperation::DuplicatePage { id, title },
+        BlockCommand::DuplicatePage {
+            id,
+            title,
+            include_data,
+        } => BlockOperation::DuplicatePage {
+            id,
+            title,
+            include_data,
+        },
         BlockCommand::RenamePage { title } => BlockOperation::RenamePage { title },
         BlockCommand::MovePage {
             parent_id,

@@ -26,7 +26,8 @@ export type PageOperation =
   | { action: 'database'; sourceId: string; change: DatabaseChange }
   | { action: 'setPageState'; id: string; state: PageState }
   | { action: 'createRow'; id: string; sourceId: string; title: string }
-  | { action: 'createPage' | 'createDatabase' | 'duplicatePage'; id: string; title: string }
+  | { action: 'createPage' | 'createDatabase'; id: string; title: string }
+  | { action: 'duplicatePage'; id: string; title: string; includeData?: boolean }
   | { action: 'renamePage'; title: string }
   | { action: 'movePage'; parentId: string | null; position: number };
 export type Operation =

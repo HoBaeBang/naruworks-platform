@@ -410,7 +410,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 2. `GET /api/v1/docs/documents/{id}?pageId={pageId}`의 `pages`에 원본 페이지는 `sourceId`와 `titlePropertyId`, 행 페이지는 `sourceId`와 `rowId`를 추가한다. [제목 열](../web/src/docs/DatabaseTable.tsx)은 해당 원본의 행을 페이지 순서대로 표시한다. 원본 페이지에서 같은 변경 경로로 `operation={action:"createRow",id,title,sourceId}`를 보내면 새 행 페이지와 빈 문단, 행 ID가 함께 생긴다. 제목은 1~200자 한 줄이다. 값은 `docs_pages.title` 하나로 유지하고 `renamePage`로 변경한다. 본문은 행의 페이지 ID로 기존 편집기와 이력을 사용한다.
 3. [원본 마이그레이션](../crates/naru-adapters/migrations/20261214000008_docs_databases.sql)은 `docs_databases`, `docs_properties`(`kind=title`), `docs_rows`에 독립 ID를 발급한다. 문서 ID를 포함한 복합 외래 키로 속성과 원본, 행과 원본 페이지, 행 페이지와 직속 부모를 검증한다. 같은 문서 잠금에서 드라이브 편집 권한과 페이지 상태, 기준 순번을 검사한다. 같은 회원의 동일 변경 ID 재전송은 최초 순번을 반환한다. 다른 요청에 ID를 재사용하거나 오래된 순번으로 생성하면 409다.
 4. 원본의 빈 문단은 페이지 명령의 기준으로만 쓴다. 원본 직접 본문 변경·첨부, 원본 아래 일반 페이지 생성·이동, 잘못된 원본으로 행 생성, 행 자체 이동·단독 복제는 422로 거부한다. 원본 페이지를 이동하면 행과 연결이 유지된다. 상위 잠금은 행까지 읽기 전용으로 만든다. 보관·휴지통은 기존 페이지 상태로 처리하며 원본에서 비활성 행을 숨긴다. 루트에서 복원하면 이전 ID와 본문을 다시 사용한다.
-5. 복원 ZIP의 `document.json`은 같은 순번의 전체 페이지에 위 연결 ID와 자체 상태를 담는다. 읽기용 Markdown·CSV에는 활성·잠금 페이지의 제목과 본문만 내보낸다. ZIP 재가져오기, 인라인 전환, 여러 원본·추가 보기, 행·열별 권한은 후속 범위다.
+5. 복원 ZIP의 `document.json`은 같은 순번의 전체 페이지에 위 연결 ID와 자체 상태를 담는다. 읽기용 Markdown·CSV에는 활성·잠금 페이지의 제목과 본문만 내보낸다. ZIP 재가져오기, 인라인 전환, 여러 원본·추가 보기, 행별 권한은 후속 범위다.
 
 **4.4 기본 속성과 행 값**
 
@@ -440,7 +440,16 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 2. 소유자가 활성 원본에서 `POST /api/v1/docs/documents/{id}/blocks`에 현재 페이지·기준 블록·변경 ID와 기준 순번, `operation={action:"database",sourceId,change:{action:"setSharedStructure",editable:false}}`를 보낸다. `false`는 해당 원본의 모든 공유 편집자에게 내용만, `true`는 구조도 허용한다. [서버](../crates/naru-adapters/src/persistence/docs_repo.rs)가 문서와 드라이브 항목을 잠그고 소유 여부와 편집 권한을 확인한다. 클라이언트의 권한 표시는 인가에 사용하지 않는다.
 3. [권한 변경](../crates/naru-adapters/src/persistence/docs_properties.rs)은 드라이브 편집 권한, 문서 순번과 상위 페이지 상태, 원본과 페이지의 일치 여부를 먼저 확인한다. 다른 원본·행에서의 설정은 422, 공유 편집자의 설정은 403이다. 소유자는 구조가 잠긴 동안에도 공유 편집 권한을 회수하거나 복구할 수 있으며 구조 잠금도 직접 해제할 수 있다. 속성 정의 변경은 소유자도 구조 잠금을 해제해야 가능하다.
 4. 내용만 편집할 수 있으면 행 추가와 행 제목·본문·값 변경은 유지한다. 속성 추가·개명·삭제, 구조 잠금 변경, 원본 개명과 원본 또는 상위 가지의 이동·복제·상태 변경, 직속 행의 상태 변경은 403 `DATABASE_STRUCTURE_FORBIDDEN`이다. [페이지 검사](../crates/naru-adapters/src/persistence/docs_pages.rs)는 보관·휴지통 자손까지 포함한다. 공유 편집자에게는 관리가 제한된 가지의 `protectedBranch:true`를 전달하고 복구 목록에서 제한 항목을 제외한다. 이 표시는 ZIP에 넣지 않는다. 소유자는 기존 상위 페이지 잠금 해제와 루트 복구 경로를 계속 사용한다.
-5. 승인 응답은 기존 `seq`다. 같은 회원의 동일 요청은 권한 확인 뒤 최초 승인 순번을 반환한다. 다른 요청에 같은 변경 ID를 쓰거나 기준 순번이 오래됐거나 이미 적용된 상태를 새로 요청하면 409다. 다른 기기는 기존 문서 갱신으로 최신 권한을 읽는다. 구조 권한 변경 시 [편집기](../web/src/docs/editor.ts)는 미승인 입력을 남긴다. 드라이브 공유가 해제되거나 편집 권한이 사라지면 문서와 입력을 지운다. 회원별·행별·열별 제한은 별도 범위다.
+5. 승인 응답은 기존 `seq`다. 같은 회원의 동일 요청은 권한 확인 뒤 최초 승인 순번을 반환한다. 다른 요청에 같은 변경 ID를 쓰거나 기준 순번이 오래됐거나 이미 적용된 상태를 새로 요청하면 409다. 다른 기기는 기존 문서 갱신으로 최신 권한을 읽는다. 구조 권한 변경 시 [편집기](../web/src/docs/editor.ts)는 미승인 입력을 남긴다. 드라이브 공유가 해제되거나 편집 권한이 사라지면 문서와 입력을 지운다. 회원별 열 제한은 다음 절에서 다룬다. 행별 제한은 후속 범위다.
+
+**4.4 공유 회원별 열 제한**
+
+1. [마이그레이션](../crates/naru-adapters/migrations/20261215000004_docs_column_limits.sql)은 `docs_column_limits`에 문서·회원·원본·속성 ID 조합별로 `readOnly` 또는 `hidden`과 변경 순번을 기록한다. 기록이 없으면 기본 권한을 상속한다. 속성 유형을 포함한 복합 외래 키와 제약으로 제목 열을 제외한다. 개명은 속성 ID를 유지하고 삭제는 제한을 함께 지운다. 회원 공유를 해제해도 제한은 남는다. 이 테이블은 문서 접근 권한을 부여하지 않는다.
+2. 소유자가 활성 원본의 설정창을 열 때만 `GET /api/v1/docs/documents/{id}/pages/{page}/column-access/{source}`를 호출한다. [서버](../crates/naru-adapters/src/persistence/docs_columns.rs)는 현재 공유 회원의 ID, 표시 이름, 역할, 해당 원본의 속성별 제한 목록을 반환한다. 응답은 저장하지 않도록 지시하고 이메일 주소를 제외한다. 공유 편집자와 열람자의 목록 요청은 403이다.
+3. 소유자는 기존 `POST /api/v1/docs/documents/{id}/blocks`에 원본 페이지·기준 블록·변경 ID와 기준 순번, `operation={action:"database",sourceId,change:{action:"setColumnAccess",memberId,propertyId,mode}}`를 보낸다. `mode`는 상속 복원 `inherit`, 읽기 전용 `readOnly`, 숨김 `hidden`이다. 동일 문서 잠금에서 드라이브·페이지 상태와 원본, 현재 공유 회원, 대상 속성을 확인한다. 잘못된 연결이나 제목 열은 422, 변경 ID 재사용·오래된 순번·같은 상태의 새 요청은 409다. 동일 요청 재전송은 권한을 다시 확인한 뒤 최초 승인 순번을 반환한다.
+4. [조회](../crates/naru-adapters/src/persistence/docs_properties.rs)는 원본·행의 전체 및 증분 응답 모두에서 숨긴 속성의 이름과 ID, 값을 SQL 단계에서 제외한다. 읽기 전용은 정의에 `readOnly:true`를 표시한다. 두 모드 모두 값 변경과 지우기를 403으로 거부한다. 제한된 사용자에게만 원본에 `columnsLimited:true`를 표시한다. 해당 원본의 속성 관리와 구조 잠금·개명, 원본과 상위 가지의 이동·복제·상태 변경 및 행 상태 변경도 차단한다. 드라이브·페이지 상태와 원본별 구조 권한은 독립적으로 적용한다.
+5. 실시간 알림은 문서 순번 외에 해당 회원에게 적용되는 최신 제한 순번 `columnSeq`만 추가한다. 이름·속성 ID·값·회원 식별자는 전송하지 않는다. [편집기](../web/src/docs/editor.ts)는 새 제한을 확인하면 기존 열과 입력을 먼저 숨기고, 쓰기 대기 중에도 별도 조회로 권한을 확인한다. 과거 응답으로 숨긴 값을 다시 표시하지 않는다. 대상 셀 편집이 계속 허용될 때만 검토 후 재시도를 제공한다. 블록 실행 취소·다시 실행 이력에는 열 변경이나 값이 포함되지 않는다.
+6. 복제할 권한이 있는 사용자가 데이터 포함 또는 구조만 복제하면 새 원본과 속성에 기존 회원별 제한도 다시 연결한다. 현재 공유가 해제된 회원의 제한도 포함한다. [복원 ZIP](../crates/naru-adapters/src/persistence/docs_packages.rs)은 소유자만 받을 수 있고 전체 속성·값은 포함하지만 회원별 제한이나 공유 허가, 회원 식별자는 담지 않는다. 공유 회원은 드라이브 다운로드나 버전 조회로 패키지를 가져올 수 없다.
 
 **후속 설계**
 

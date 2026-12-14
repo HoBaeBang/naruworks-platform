@@ -19,6 +19,7 @@ fn title(text: &str) -> Result<&str, DomainError> {
 pub(crate) async fn list(
     tx: &mut Transaction<'_, Postgres>,
     document: Uuid,
+    limited_sources: &[Uuid],
 ) -> Result<Vec<Page>, DomainError> {
     let rows = sqlx::query(
         "SELECT p.id,p.parent_id,p.position,p.title,to_jsonb(p.state) AS state,
@@ -44,6 +45,10 @@ pub(crate) async fn list(
             properties: Vec::new(),
             values: Default::default(),
             shared_structure_editable: row.get("shared_structure_editable"),
+            columns_limited: row.get::<Option<Uuid>, _>("title_property_id").is_some()
+                && row
+                    .get::<Option<Uuid>, _>("source_id")
+                    .is_some_and(|source| limited_sources.contains(&source)),
             protected_branch: false,
             structure_locked: row.get("structure_locked"),
             source_id: row.get("source_id"),
@@ -74,7 +79,7 @@ pub(crate) async fn list(
     // 숨은 자손을 걸러내기 전에 제한 원본과 모든 상위 가지, 각 원본의 직속 행을 표시한다.
     let restricted: std::collections::HashSet<_> = pages
         .iter()
-        .filter(|page| page.shared_structure_editable == Some(false))
+        .filter(|page| page.shared_structure_editable == Some(false) || page.columns_limited)
         .map(|page| page.id)
         .collect();
     if !restricted.is_empty() {
@@ -139,7 +144,7 @@ pub(super) async fn ensure_body_editable(
 pub(super) async fn apply(
     tx: &mut Transaction<'_, Postgres>,
     access: DocumentAccess,
-    head: DocumentHead,
+    head: &DocumentHead,
     change: &BlockChange,
 ) -> Result<(), DomainError> {
     let doc = access.document_id;
@@ -154,7 +159,8 @@ pub(super) async fn apply(
                 current.ok_or_else(invalid)?,
                 *source_id,
                 change,
-                head.is_owner,
+                access.member_id,
+                head,
             )
             .await?;
         }
@@ -217,7 +223,7 @@ pub(super) async fn apply(
             }
         }
         BlockOperation::SetPageState { id, state } => {
-            let pages = list(tx, doc).await?;
+            let pages = list(tx, doc, &head.limited_sources).await?;
             let target = pages.iter().find(|p| p.id == *id).ok_or_else(invalid)?;
             // 비활성 페이지는 본문을 열지 않고 루트의 관리 목록에서만 복구한다.
             let origin = if target.state.inactive() {
@@ -263,8 +269,8 @@ pub(super) async fn apply(
         }
         BlockOperation::RenamePage { title: name } => {
             if !head.is_owner && sqlx::query_scalar::<_,bool>(
-                "SELECT EXISTS(SELECT 1 FROM docs_databases WHERE document_id=$1 AND page_id=$2 AND NOT shared_structure_editable)",
-            ).bind(doc).bind(current).fetch_one(&mut **tx).await.map_err(db_error)? {
+                "SELECT EXISTS(SELECT 1 FROM docs_databases WHERE document_id=$1 AND page_id=$2 AND (NOT shared_structure_editable OR id=ANY($3)))",
+            ).bind(doc).bind(current).bind(&head.limited_sources).fetch_one(&mut **tx).await.map_err(db_error)? {
                 return Err(structure_forbidden());
             }
             sqlx::query("UPDATE docs_pages SET title=$3 WHERE document_id=$1 AND id=$2")
@@ -281,7 +287,7 @@ pub(super) async fn apply(
         } => {
             let id = current.ok_or_else(invalid)?;
             ensure_active(tx, doc, *parent_id).await?;
-            let pages = list(tx, doc).await?;
+            let pages = list(tx, doc, &head.limited_sources).await?;
             let index: std::collections::HashMap<_, _> = pages.iter().map(|p| (p.id, p)).collect();
             if !head.is_owner && index.get(&id).is_some_and(|p| p.protected_branch) {
                 return Err(structure_forbidden());
@@ -388,7 +394,7 @@ async fn duplicate(
     source: Uuid,
     copy: Uuid,
     name: &str,
-    head: DocumentHead,
+    head: &DocumentHead,
     include_data: Option<bool>,
 ) -> Result<(), DomainError> {
     // 원본의 상위 경로는 ensure_active에서 검사했다. 자손의 잠금이나 보관을
@@ -403,10 +409,11 @@ async fn duplicate(
                   EXISTS(SELECT 1 FROM branch b JOIN docs_databases d ON d.page_id=b.id AND d.document_id=$1),
                   EXISTS(SELECT 1 FROM docs_rows WHERE document_id=$1 AND page_id=$2),
                   EXISTS(SELECT 1 FROM branch b JOIN docs_databases d ON d.page_id=b.id
-                         WHERE d.document_id=$1 AND NOT d.shared_structure_editable)",
+                         WHERE d.document_id=$1 AND (NOT d.shared_structure_editable OR d.id=ANY($3)))",
     )
     .bind(doc)
     .bind(source)
+    .bind(&head.limited_sources)
     .fetch_one(&mut **tx)
     .await
     .map_err(db_error)?;

@@ -127,6 +127,7 @@ pub struct HistoryTarget {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    column_seq: i64,
     can_manage_pages: bool,
     #[schema(value_type = String)]
     page_state: PageState,
@@ -148,6 +149,8 @@ pub struct Snapshot {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PropertyInfo {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    read_only: bool,
     id: Uuid,
     kind: String,
     name: String,
@@ -163,6 +166,8 @@ pub enum PropertyInput {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PageInfo {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    columns_limited: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     shared_structure_editable: Option<bool>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -281,6 +286,46 @@ pub async fn mention_targets(
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)).into_response())
 }
 
+#[derive(Serialize, ToSchema)]
+pub struct ColumnMemberInfo {
+    id: Uuid,
+    name: String,
+    role: String,
+    limits: std::collections::BTreeMap<Uuid, String>,
+}
+
+#[utoipa::path(get, path="/api/v1/docs/documents/{id}/pages/{page}/column-access/{source}", tag="docs",
+    params(("id"=Uuid,Path),("page"=Uuid,Path),("source"=Uuid,Path)),
+    responses((status=200,body=[ColumnMemberInfo],description="현재 공유 회원과 원본의 열 제한"),
+              (status=403,description="문서 소유자만 조회 가능")))]
+pub async fn column_access(
+    State(state): State<AppState>,
+    Path((id, page, source)): Path<(Uuid, Uuid, Uuid)>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let (context, request_id) = read_session(&state, request, false).await?;
+    let members = repository(state, &request_id)?
+        .column_members(
+            DocumentAccess {
+                page_id: Some(page),
+                ..access(id, &context)
+            },
+            source,
+        )
+        .await
+        .map_err(|e| ApiError::from_domain(e, request_id))?;
+    let body: Vec<_> = members
+        .into_iter()
+        .map(|m| ColumnMemberInfo {
+            id: m.id,
+            name: m.name,
+            role: m.role,
+            limits: m.limits,
+        })
+        .collect();
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response())
+}
+
 #[utoipa::path(get, path="/api/v1/docs/documents/{id}", tag="docs",
     params(("id" = Uuid, Path, description = "문서 ID"),
            ("pageId" = Option<Uuid>, Query, description = "생략 시 루트"),
@@ -307,12 +352,14 @@ pub async fn get_document(
         .map_err(|e| ApiError::from_domain(e, request_id))?;
     let page_info = |p: naru_core::application::docs::Page| PageInfo {
         shared_structure_editable: p.shared_structure_editable,
+        columns_limited: p.columns_limited,
         protected_branch: doc.head.can_edit && !doc.head.is_owner && p.protected_branch,
         structure_locked: p.structure_locked,
         properties: p
             .properties
             .into_iter()
             .map(|prop| PropertyInfo {
+                read_only: prop.read_only,
                 id: prop.id,
                 kind: prop.kind,
                 name: prop.name,
@@ -348,6 +395,7 @@ pub async fn get_document(
         is_owner: doc.head.is_owner,
         schema_version: 1,
         can_edit: doc.head.can_edit && doc.page_state == PageState::Active,
+        column_seq: doc.head.column_seq,
         head_seq: doc.head.head_seq,
         blocks: doc.blocks.into_iter().map(Block::from).collect(),
     };
@@ -447,7 +495,11 @@ async fn subscribe(
                 let Ok(head) = repo.head(access).await else { break };
                 if can_edit != head.can_edit { break; }
                 if sent == Some(head.head_seq) { continue; }
-                let event = serde_json::json!({"headSeq":head.head_seq}).to_string();
+                let mut update = serde_json::json!({"headSeq":head.head_seq});
+                if head.column_seq>0 {
+                    update["columnSeq"]=serde_json::json!(head.column_seq);
+                }
+                let event = update.to_string();
                 if !matches!(timeout(Duration::from_secs(2), socket.send(Message::Text(event.into()))).await, Ok(Ok(()))) {
                     break;
                 }
@@ -622,6 +674,13 @@ pub struct FormatRange {
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum DatabaseCommand {
+    SetColumnAccess {
+        #[serde(rename = "propertyId")]
+        property_id: Uuid,
+        #[serde(rename = "memberId")]
+        member_id: Uuid,
+        mode: String,
+    },
     SetSharedStructure {
         editable: bool,
     },
@@ -660,6 +719,15 @@ pub enum DatabaseCommand {
 impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
     fn from(command: DatabaseCommand) -> Self {
         match command {
+            DatabaseCommand::SetColumnAccess {
+                property_id,
+                member_id,
+                mode,
+            } => Self::SetColumnAccess {
+                property_id,
+                member_id,
+                mode,
+            },
             DatabaseCommand::SetSharedStructure { editable } => {
                 Self::SetSharedStructure { editable }
             }

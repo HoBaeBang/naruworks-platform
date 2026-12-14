@@ -26,13 +26,14 @@ use crate::routes::catalog::{
     LegalDocumentResponse, ServiceDto, ServiceListResponse,
 };
 use crate::routes::docs::{
-    __path_apply_change, __path_create_document, __path_document_templates,
+    __path_apply_change, __path_column_access, __path_create_document, __path_document_templates,
     __path_download_attachment, __path_edit_block, __path_get_document, __path_live_document,
     __path_mention_targets, __path_preview_image, __path_preview_pdf, __path_rename_document,
     __path_set_storage_folder, __path_storage_folder, __path_upload_attachment, Approval,
-    AttachmentInfo, BatchCommand, Block, BlockCommand, Change, CreatedDocument, DocumentTemplate,
-    DocumentTitle, EditBlock, EditRange, EditedBlock, FolderChoice, FormatRange, HistoryTarget,
-    ImageInfo, Mark, MediaInfo, MentionItem, NewDocument, RenameDocument, SelectFolder, Snapshot,
+    AttachmentInfo, BatchCommand, Block, BlockCommand, Change, ColumnMemberInfo, CreatedDocument,
+    DocumentTemplate, DocumentTitle, EditBlock, EditRange, EditedBlock, FolderChoice, FormatRange,
+    HistoryTarget, ImageInfo, Mark, MediaInfo, MentionItem, NewDocument, RenameDocument,
+    SelectFolder, Snapshot,
 };
 use crate::routes::drive::{
     __path_abort_upload_session, __path_complete_upload_session, __path_create_folder,
@@ -82,7 +83,7 @@ use crate::routes::trash::{
         list_categories,
         list_services,
         get_legal_document,
-        storage_folder, set_storage_folder, document_templates, create_document, rename_document, get_document, mention_targets, upload_attachment, download_attachment, preview_image, preview_pdf, edit_block, apply_change, live_document,
+        storage_folder, set_storage_folder, document_templates, create_document, rename_document, get_document, column_access, mention_targets, upload_attachment, download_attachment, preview_image, preview_pdf, edit_block, apply_change, live_document,
         list_drive_items,
         create_folder,
         update_folder,
@@ -125,7 +126,7 @@ use crate::routes::trash::{
         list_admin_audit_logs
     ),
     components(schemas(
-        FolderChoice, SelectFolder, DocumentTemplate, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, HistoryTarget, Block, AttachmentInfo, ImageInfo, MediaInfo, MentionItem, Mark, BlockCommand,BatchCommand,EditBlock,EditedBlock,Change, EditRange, FormatRange, Approval,
+        FolderChoice, SelectFolder, DocumentTemplate, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, ColumnMemberInfo, HistoryTarget, Block, AttachmentInfo, ImageInfo, MediaInfo, MentionItem, Mark, BlockCommand,BatchCommand,EditBlock,EditedBlock,Change, EditRange, FormatRange, Approval,
         HealthResponse,
         ErrorBody,
         SessionResponse,

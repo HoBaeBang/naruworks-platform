@@ -45,6 +45,10 @@ impl PgDocsRepository {
                     message: "다른 요청에 사용한 변경 ID입니다.".into(),
                 });
             }
+            // 승인 응답이 유실된 사이 권한이 줄어들었을 수 있다.
+            if let BlockOperation::Database {source_id,change} = &change.operation {
+                columns::authorize(&mut tx,access.document_id,*source_id,access.member_id,change,&head).await?;
+            }
             tx.commit().await.map_err(db_error)?;
             return Ok(BlockApproval {
                 seq: row.get("seq"),
@@ -76,7 +80,7 @@ impl PgDocsRepository {
             pages::ensure_active(&mut tx, id, access.page_id).await?;
         }
         if page_command {
-            pages::apply(&mut tx, access, head, &change).await?;
+            pages::apply(&mut tx, access, &head, &change).await?;
             created_block_id = None;
             body = String::new();
         } else if let BlockOperation::Undo { target_seq } | BlockOperation::Redo { target_seq } =

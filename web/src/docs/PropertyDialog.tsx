@@ -49,7 +49,7 @@ export function PropertyDialog({
   const [error, fail] = useState('');
   const stale = view.headSeq !== base;
   const unavailable = !sourceId || (target.mode !== 'create' && !prop) || (cell && !row);
-  const locked = !view.canEdit || (row && row.state !== 'active');
+  const locked = !view.canEdit || (cell && prop && prop.readOnly) || (row && row.state !== 'active');
   const structureBlocked = !cell && (restricted || structureLocked);
   const blocked = structureBlocked || saving || stale || !ready || Boolean(locked) || unavailable;
   const numberError =
@@ -66,6 +66,8 @@ export function PropertyDialog({
     window.addEventListener('beforeunload', guard);
     return () => window.removeEventListener('beforeunload', guard);
   }, []);
+  // 새 권한을 확인하기 전에는 이전 이름과 값은 물론 저장 전 입력도 렌더링하지 않는다.
+  if (view.checkingColumns) return null;
   function send(change: DatabaseChange) {
     if (blocked || !sourceId) return;
     fail('');

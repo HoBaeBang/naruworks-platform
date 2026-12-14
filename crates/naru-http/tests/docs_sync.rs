@@ -1037,3 +1037,11 @@ mod database_access;
 async fn docs_database_owner_controls_structure_access() {
     isolated(database_access::verify).await;
 }
+
+#[path = "docs/database_columns.rs"]
+mod database_columns;
+
+#[tokio::test]
+async fn docs_database_member_column_limits() {
+    isolated(database_columns::verify).await;
+}

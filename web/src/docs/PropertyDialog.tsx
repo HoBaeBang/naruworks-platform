@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Modal } from '../Common';
-import type { DatabaseChange, PropertyKind } from './commands';
+import { mergeDefinition } from './optionMerge';
+import { OptionEditor, OptionPicker } from './PropertyOptions';
+import { stageNames, type DatabaseChange, type PropertyKind, type OptionDraft, type PropertyValue } from './commands';
 import type { Page, PageControls, Property } from './editor';
 
 export type Target =
@@ -34,14 +36,20 @@ export function PropertyDialog({
 }: Props) {
   const { i18n } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
+  const stages = stageNames[i18n.language === 'en' ? 'en' : 'ko'];
   const cell = target.mode === 'cell';
   const prop = target.mode !== 'create' && properties.find((p) => p.id === target.propertyId);
   const row = cell && rows.find((r) => r.rowId === target.rowId);
   const value = row && prop ? row.values?.[prop.id] : undefined;
   const [base, review] = useState(view.headSeq);
   const [kind, choose] = useState<PropertyKind>(prop ? prop.kind : 'text');
-  const [draft, edit] = useState(
-    cell ? (value ?? (kind === 'checkbox' ? false : '')) : prop ? prop.name : '',
+  const selectable = kind === 'select' || kind === 'multiSelect' || kind === 'status';
+  const current = prop ? prop.options ?? [] : [];
+  const definition = { name: prop ? prop.name : '', options: current };
+  const [original, remember] = useState(definition);
+  const [options, update] = useState<OptionDraft[]>(current);
+  const [draft, edit] = useState<PropertyValue>(
+    cell ? (value ?? (selectable ? [] : kind === 'checkbox' ? false : '')) : prop ? prop.name : '',
   );
   const [changed, markChanged] = useState(false);
   const [saving, pending] = useState(false);
@@ -54,6 +62,9 @@ export function PropertyDialog({
   const blocked = structureBlocked || saving || stale || !ready || Boolean(locked) || unavailable;
   const numberError =
     cell && kind === 'number' && draft !== '' && !/^-?[0-9]+(?:\.[0-9]+)?$/.test(String(draft));
+  const names = options.map((o) => o.name.trim().toLowerCase());
+  const duplicate = names.some((name, i) => name && names.indexOf(name) !== i);
+  const invalidOptions = selectable && !cell && (duplicate || names.includes(''));
   const title = deleting
     ? label('속성 삭제', 'Delete property')
     : cell
@@ -85,15 +96,22 @@ export function PropertyDialog({
     }
   }
   function submit() {
+    if (!deleting && (invalidOptions || numberError || !String(draft).trim())) return;
+    const definition = selectable ? { options } : {};
     if (target.mode === 'cell')
       send({ action: 'setValue', propertyId: target.propertyId, rowId: target.rowId, value: draft });
     else if (target.mode === 'create')
-      send({ action: 'createProperty', kind, name: String(draft).trim() });
+      send({ action: 'createProperty', ...definition, kind, name: String(draft).trim() });
     else if (deleting)
       send({ action: 'deleteProperty', propertyId: target.propertyId, confirm: true });
-    else send({ action: 'renameProperty', propertyId: target.propertyId, name: String(draft).trim() });
+    else send({ action: 'renameProperty', ...definition, propertyId: target.propertyId, name: String(draft).trim() });
   }
   const message = () => {
+    if (error === 'OPTION_IN_USE')
+      return label(
+        '사용 중인 선택지입니다. 보관함과 휴지통을 포함해 모든 행에서 이 값을 지운 뒤 삭제해 주세요.',
+        'Clear this option in every row, including archived and trashed rows, before deleting it.',
+      );
     if (error === 'PROPERTY_PROTECTED')
       return label(
         '잠금·보관·휴지통 상태의 행에 값이 있습니다. 해당 행을 복원하거나 잠금을 해제해 주세요.',
@@ -104,13 +122,35 @@ export function PropertyDialog({
       return label('속성 이름과 입력값을 확인해 주세요.', 'Check the property name and value.');
     return label('최신 내용을 불러온 뒤 다시 시도해 주세요.', 'Wait for updates and try again.');
   };
+  const local = { name: String(draft), options };
+  const merged = stale && target.mode === 'manage' && selectable
+    ? mergeDefinition(original, local, definition, true)
+    : undefined;
+  function keepDraft(preferLocal: boolean) {
+    if (Array.isArray(draft)) {
+      edit(draft.filter((id) => current.some((o) => o.id === id)));
+    } else if (merged) {
+      const result = preferLocal ? merged : mergeDefinition(original, local, definition, false);
+      edit(result.name);
+      update(result.options);
+      remember(definition);
+    }
+    review(view.headSeq);
+    fail('');
+    confirmDelete(false);
+  }
   const latest = cell
-    ? typeof value === 'boolean'
+    ? Array.isArray(value)
+      ? current.filter((o) => value.includes(o.id)).map((o) => o.name).join(', ')
+      : typeof value === 'boolean'
       ? value
         ? label('선택됨', 'Checked')
         : label('해제됨', 'Unchecked')
       : value ?? label('비어 있음', 'Empty')
-    : prop && prop.name;
+    : prop && [
+        prop.name,
+        ...current.map((o) => o.stage ? o.name + ' (' + stages[o.stage] + ')' : o.name),
+      ].join(' · ');
   return createPortal(
     <Modal title={title} close={() => !saving && close()}>
       <form
@@ -140,11 +180,22 @@ export function PropertyDialog({
                 <select
                   value={kind}
                   disabled={saving}
-                  onChange={(e) => choose(e.target.value as PropertyKind)}
+                  onChange={(e) => {
+                    const next = e.target.value as PropertyKind;
+                    choose(next);
+                    update(next === 'status' ? [
+                      { name: label('시작 전', 'Not started'), stage: 'todo' },
+                      { name: label('진행 중', 'In progress'), stage: 'inProgress' },
+                      { name: label('완료', 'Done'), stage: 'done' },
+                    ] : next === 'select' || next === 'multiSelect' ? [{ name: '' }] : []);
+                  }}
                 >
                   <option value="text">{label('텍스트', 'Text')}</option>
                   <option value="number">{label('숫자', 'Number')}</option>
                   <option value="checkbox">{label('체크박스', 'Checkbox')}</option>
+                  <option value="select">{label('단일 선택', 'Single select')}</option>
+                  <option value="multiSelect">{label('다중 선택', 'Multi-select')}</option>
+                  <option value="status">{label('상태', 'Status')}</option>
                 </select>
               </label>
             )}
@@ -158,34 +209,50 @@ export function PropertyDialog({
             ) : (
               <>
                 {row && <strong>{row.title}</strong>}
-                <label>
-                  {cell && prop ? prop.name : label('속성 이름', 'Property name')}
-                  {typeof draft === 'boolean' ? (
-                    <span>
+                {cell && prop && Array.isArray(draft) ? (
+                  <OptionPicker
+                    property={prop}
+                    selected={draft}
+                    disabled={saving || Boolean(locked)}
+                    update={edit}
+                  />
+                ) : (
+                  <label>
+                    {cell && prop ? prop.name : label('속성 이름', 'Property name')}
+                    {typeof draft === 'boolean' ? (
+                      <span>
+                        <input
+                          autoFocus
+                          type="checkbox"
+                          disabled={saving}
+                          checked={draft}
+                          onChange={(e) => edit(e.target.checked)}
+                        />
+                        {draft ? label('선택됨', 'Checked') : label('해제됨', 'Unchecked')}
+                      </span>
+                    ) : (
                       <input
                         autoFocus
-                        type="checkbox"
+                        required
                         disabled={saving}
-                        checked={draft}
-                        onChange={(e) => edit(e.target.checked)}
+                        inputMode={cell && kind === 'number' ? 'decimal' : 'text'}
+                        maxLength={cell ? (kind === 'number' ? 128 : 2048) : 80}
+                        value={draft}
+                        onChange={(e) => {
+                          markChanged(true);
+                          edit(e.target.value);
+                        }}
                       />
-                      {draft ? label('선택됨', 'Checked') : label('해제됨', 'Unchecked')}
-                    </span>
-                  ) : (
-                    <input
-                      autoFocus
-                      required
-                      disabled={saving}
-                      inputMode={cell && kind === 'number' ? 'decimal' : 'text'}
-                      maxLength={cell ? (kind === 'number' ? 128 : 2048) : 80}
-                      value={draft}
-                      onChange={(e) => {
-                        markChanged(true);
-                        edit(e.target.value);
-                      }}
-                    />
-                  )}
-                </label>
+                    )}
+                  </label>
+                )}
+                {!cell && selectable && (
+                  <OptionEditor items={options} status={kind === 'status'} disabled={saving}
+                    update={(next) => { update(next); fail(''); }} />
+                )}
+                {duplicate && (
+                  <p role="alert">{label('선택지 이름이 중복됩니다.', 'Option names must be unique.')}</p>
+                )}
                 {numberError && (
                   <p role="alert">
                     {label('정수 또는 소수를 입력해 주세요.', 'Enter an integer or decimal.')}
@@ -214,19 +281,31 @@ export function PropertyDialog({
                 <p role="alert">
                   {label('문서가 변경되었습니다.', 'The document changed.')}
                   {latest && label(' 현재 내용은 ', ' Current content is ') + latest}
+                  {merged?.conflict && label(
+                    ' 같은 항목을 수정했습니다. 내 변경을 적용하면 상대가 삭제한 항목은 새 선택지로 추가됩니다.',
+                    ' Both editors changed the same item. Keeping your edits restores deleted items as new options.',
+                  )}
                 </p>
                 <button
                   type="button"
                   className="drive-btn"
                   disabled={!ready || saving}
-                  onClick={() => {
-                    review(view.headSeq);
-                    fail('');
-                    confirmDelete(false);
-                  }}
+                  onClick={() => keepDraft(true)}
                 >
-                  {label('최신 내용 확인 후 입력 유지', 'Keep draft after review')}
+                  {merged?.conflict
+                    ? label('충돌한 항목에 내 변경 적용', 'Use my changes for conflicts')
+                    : label('최신 내용 확인 후 입력 유지', 'Keep draft after review')}
                 </button>
+                {merged?.conflict && (
+                  <button
+                    type="button"
+                    className="drive-btn"
+                    disabled={!ready || saving}
+                    onClick={() => keepDraft(false)}
+                  >
+                    {label('충돌한 항목에 최신 변경 적용', 'Use latest changes for conflicts')}
+                  </button>
+                )}
               </>
             ) : error ? (
               <p role="alert">{message()}</p>
@@ -265,7 +344,7 @@ export function PropertyDialog({
               <button
                 type="submit"
                 className={'drive-btn ' + (deleting ? 'danger' : 'primary')}
-                disabled={blocked || (!deleting && (numberError || !String(draft).trim()))}
+                disabled={blocked || (!deleting && (invalidOptions || numberError || !String(draft).trim()))}
               >
                 {deleting ? label('삭제 확인', 'Confirm deletion') : label('저장', 'Save')}
               </button>

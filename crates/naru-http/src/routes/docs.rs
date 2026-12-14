@@ -149,7 +149,36 @@ pub struct Snapshot {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct OptionInfo {
+    id: Uuid,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stage: Option<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OptionInput {
+    id: Option<Uuid>,
+    name: String,
+    stage: Option<String>,
+}
+
+impl From<OptionInput> for naru_core::application::docs::OptionDraft {
+    fn from(input: OptionInput) -> Self {
+        Self {
+            id: input.id,
+            name: input.name,
+            stage: input.stage,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct PropertyInfo {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    options: Vec<OptionInfo>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     read_only: bool,
     id: Uuid,
@@ -162,6 +191,7 @@ pub struct PropertyInfo {
 pub enum PropertyInput {
     Text(String),
     Checked(bool),
+    Options(Vec<Uuid>),
 }
 
 #[derive(Serialize, ToSchema)]
@@ -387,6 +417,15 @@ pub async fn get_document(
             .properties
             .into_iter()
             .map(|prop| PropertyInfo {
+                options: prop
+                    .options
+                    .into_iter()
+                    .map(|o| OptionInfo {
+                        id: o.id,
+                        name: o.name,
+                        stage: o.stage,
+                    })
+                    .collect(),
                 read_only: prop.read_only,
                 id: prop.id,
                 kind: prop.kind,
@@ -731,11 +770,13 @@ pub enum DatabaseCommand {
     CreateProperty {
         kind: String,
         name: String,
+        options: Option<Vec<OptionInput>>,
     },
     RenameProperty {
         #[serde(rename = "propertyId")]
         property_id: Uuid,
         name: String,
+        options: Option<Vec<OptionInput>>,
     },
     DeleteProperty {
         #[serde(rename = "propertyId")]
@@ -782,10 +823,24 @@ impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
                 Self::SetSharedStructure { editable }
             }
             DatabaseCommand::SetStructureLock { locked } => Self::SetStructureLock { locked },
-            DatabaseCommand::CreateProperty { kind, name } => Self::CreateProperty { kind, name },
-            DatabaseCommand::RenameProperty { property_id, name } => {
-                Self::RenameProperty { property_id, name }
-            }
+            DatabaseCommand::CreateProperty {
+                kind,
+                name,
+                options,
+            } => Self::CreateProperty {
+                kind,
+                name,
+                options: options.map(|list| list.into_iter().map(Into::into).collect()),
+            },
+            DatabaseCommand::RenameProperty {
+                property_id,
+                name,
+                options,
+            } => Self::RenameProperty {
+                property_id,
+                name,
+                options: options.map(|list| list.into_iter().map(Into::into).collect()),
+            },
             DatabaseCommand::DeleteProperty {
                 property_id,
                 confirm,
@@ -801,6 +856,9 @@ impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
                 property_id,
                 row_id,
                 value: match value {
+                    PropertyInput::Options(ids) => {
+                        naru_core::application::docs::PropertyValue::Options(ids)
+                    }
                     PropertyInput::Text(text) => {
                         naru_core::application::docs::PropertyValue::Text(text)
                     }

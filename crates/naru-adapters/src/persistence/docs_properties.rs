@@ -1,6 +1,8 @@
 use super::*;
 use naru_core::application::docs::{DatabaseChange, Page, Property, PropertyValue};
 use std::collections::HashMap;
+#[path = "docs_options.rs"]
+mod options;
 
 fn invalid() -> DomainError {
     DomainError::Unprocessable {
@@ -87,7 +89,10 @@ pub(crate) async fn load(
     }
     let mut index: HashMap<_, _> = pages.iter_mut().map(|p| (p.id, p)).collect();
     let props = sqlx::query(
-        "SELECT d.page_id,p.id,p.kind,p.name,c.mode IS NOT NULL AS read_only FROM docs_properties p
+        "SELECT d.page_id,p.id,p.kind,p.name,c.mode IS NOT NULL AS read_only,
+             (SELECT jsonb_agg(jsonb_build_object('id',o.id,'name',o.name,'stage',o.stage) ORDER BY o.position)
+              FROM docs_property_options o WHERE o.document_id=p.document_id AND o.property_id=p.id) AS options
+         FROM docs_properties p
          JOIN docs_databases d ON d.document_id=p.document_id AND d.id=p.source_id
          LEFT JOIN docs_column_limits c ON c.document_id=p.document_id AND c.source_id=p.source_id
              AND c.property_id=p.id AND c.member_id=$3
@@ -105,6 +110,11 @@ pub(crate) async fn load(
             .ok_or_else(invalid)?
             .properties
             .push(Property {
+                options: prop
+                    .try_get::<Option<Json<_>>, _>("options")
+                    .map_err(db_error)?
+                    .map(|j| j.0)
+                    .unwrap_or_default(),
                 read_only: prop.get("read_only"),
                 id: prop.get("id"),
                 kind: prop.get("kind"),
@@ -115,10 +125,17 @@ pub(crate) async fn load(
         return Ok(());
     }
     let values = sqlx::query(
-        "SELECT r.page_id,v.property_id,v.value FROM docs_property_values v
+        "SELECT r.page_id,v.property_id,v.value FROM (
+            SELECT document_id,source_id,row_id,property_id,value FROM docs_property_values
+            WHERE document_id=$1 AND source_id=ANY($2) AND row_id=ANY($3)
+            UNION ALL
+            SELECT s.document_id,s.source_id,s.row_id,s.property_id,jsonb_agg(s.option_id ORDER BY o.position)
+            FROM docs_option_values s JOIN docs_property_options o ON o.document_id=s.document_id AND o.id=s.option_id
+            WHERE s.document_id=$1 AND s.source_id=ANY($2) AND s.row_id=ANY($3)
+            GROUP BY s.document_id,s.source_id,s.row_id,s.property_id
+         ) v
          JOIN docs_rows r ON r.document_id=v.document_id AND r.id=v.row_id
-         WHERE v.document_id=$1 AND v.source_id=ANY($2) AND v.row_id=ANY($3)
-           AND NOT EXISTS (SELECT 1 FROM docs_column_limits c WHERE c.document_id=v.document_id
+         WHERE NOT EXISTS (SELECT 1 FROM docs_column_limits c WHERE c.document_id=v.document_id
                AND c.source_id=v.source_id AND c.property_id=v.property_id AND c.member_id=$4 AND c.mode='hidden')",
     )
     .bind(doc)
@@ -189,6 +206,9 @@ pub(super) async fn apply(
                 code: "PAGE_NOT_EDITABLE",
                 message: "행의 페이지 상태를 확인해 주세요.".into(),
             });
+        }
+        if options::selectable(&kind) {
+            return options::set(tx, doc, source, *property_id, *row_id, &kind, change).await;
         }
         if let SetValue { value, .. } = change {
             if !valid(&kind, value) {
@@ -313,34 +333,54 @@ pub(super) async fn apply(
         });
     }
     let result = match change {
-        CreateProperty { kind, name: raw }
-            if matches!(kind.as_str(), "text" | "number" | "checkbox") =>
-        {
-            sqlx::query(
+        CreateProperty {
+            kind,
+            name: raw,
+            options,
+        } => {
+            if !(matches!(kind.as_str(), "text" | "number" | "checkbox")
+                || options::selectable(kind))
+                || options::selectable(kind) != options.is_some()
+            {
+                return Err(invalid());
+            }
+            let id = sqlx::query_scalar(
                 "INSERT INTO docs_properties(document_id,source_id,kind,name)
-                 VALUES ($1,$2,$3,$4)",
+                 VALUES ($1,$2,$3,$4) RETURNING id",
             )
             .bind(doc)
             .bind(source)
             .bind(kind)
             .bind(name(raw)?)
-            .execute(&mut **tx)
+            .fetch_one(&mut **tx)
             .await
+            .map_err(entry_error)?;
+            if let Some(options) = options {
+                options::define(tx, doc, source, id, kind, options).await?;
+            }
+            return Ok(());
         }
         RenameProperty {
             property_id,
             name: raw,
+            options,
         } => {
-            sqlx::query(
+            let kind: String = sqlx::query_scalar(
                 "UPDATE docs_properties SET name=$4
-                 WHERE document_id=$1 AND source_id=$2 AND id=$3 AND kind<>'title'",
+                 WHERE document_id=$1 AND source_id=$2 AND id=$3 AND kind<>'title' RETURNING kind",
             )
             .bind(doc)
             .bind(source)
             .bind(property_id)
             .bind(name(raw)?)
-            .execute(&mut **tx)
+            .fetch_optional(&mut **tx)
             .await
+            .map_err(entry_error)?
+            .ok_or_else(invalid)?;
+            if let Some(options) = options {
+                options::define(tx, doc, source, *property_id, &kind, options).await?;
+            }
+            return Ok(());
         }
         DeleteProperty {
             property_id,
@@ -348,8 +388,11 @@ pub(super) async fn apply(
         } => {
             // 보관·휴지통·잠금 행의 값은 연쇄 삭제로도 바꿀 수 없다.
             let blocked: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM docs_property_values v
-                 JOIN docs_rows r ON r.document_id=v.document_id AND r.id=v.row_id
+                "SELECT EXISTS(SELECT 1 FROM (
+                    SELECT document_id,source_id,property_id,row_id FROM docs_property_values
+                    UNION ALL
+                    SELECT document_id,source_id,property_id,row_id FROM docs_option_values
+                 ) v JOIN docs_rows r ON r.document_id=v.document_id AND r.id=v.row_id
                  JOIN docs_pages p ON p.document_id=r.document_id AND p.id=r.page_id
                  WHERE v.document_id=$1 AND v.source_id=$2 AND v.property_id=$3
                    AND p.state<>'active')",

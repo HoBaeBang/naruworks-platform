@@ -74,7 +74,25 @@ impl PageState {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct PropertyOption {
+    pub id: Uuid,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+pub struct OptionDraft {
+    pub id: Option<Uuid>,
+    pub name: String,
+    pub stage: Option<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct Property {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<PropertyOption>,
     #[serde(skip)]
     pub read_only: bool,
     pub id: Uuid,
@@ -87,6 +105,7 @@ pub struct Property {
 pub enum PropertyValue {
     Text(String),
     Checked(bool),
+    Options(Vec<Uuid>),
 }
 
 #[derive(serde::Serialize)]
@@ -115,10 +134,14 @@ pub enum DatabaseChange {
     CreateProperty {
         kind: String,
         name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        options: Option<Vec<OptionDraft>>,
     },
     RenameProperty {
         property_id: Uuid,
         name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        options: Option<Vec<OptionDraft>>,
     },
     DeleteProperty {
         property_id: Uuid,

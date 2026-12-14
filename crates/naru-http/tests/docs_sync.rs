@@ -1053,3 +1053,11 @@ mod database_rows;
 async fn docs_database_member_row_limits() {
     isolated(database_rows::verify).await;
 }
+
+#[path = "docs/database_options.rs"]
+mod database_options;
+
+#[tokio::test]
+async fn docs_database_property_options() {
+    isolated(database_options::verify).await;
+}

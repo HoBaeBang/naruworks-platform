@@ -14,17 +14,24 @@ export type Replace = {
   sources: boolean;
 };
 export type PageState = 'active' | 'locked' | 'archived' | 'trashed';
-export type PropertyKind = 'text' | 'number' | 'checkbox';
+export type PropertyKind = 'text' | 'number' | 'checkbox' | 'select' | 'multiSelect' | 'status';
+export const stageNames = {
+  ko: { todo: '준비', inProgress: '진행', done: '완료' },
+  en: { todo: 'To do', inProgress: 'In progress', done: 'Done' },
+};
+export type Stage = keyof typeof stageNames.ko;
+export type OptionDraft = { id?: string; name: string; stage?: Stage };
+export type PropertyValue = string | boolean | string[];
 export type AccessMode = 'inherit' | 'readOnly' | 'hidden';
 export type DatabaseChange =
   | { action: 'setRowAccess'; rowId: string; memberId: string; mode: AccessMode }
   | { action: 'setColumnAccess'; propertyId: string; memberId: string; mode: AccessMode }
   | { action: 'setSharedStructure'; editable: boolean }
   | { action: 'setStructureLock'; locked: boolean }
-  | { action: 'createProperty'; kind: PropertyKind; name: string }
-  | { action: 'renameProperty'; propertyId: string; name: string }
+  | { action: 'createProperty'; kind: PropertyKind; name: string; options?: OptionDraft[] }
+  | { action: 'renameProperty'; propertyId: string; name: string; options?: OptionDraft[] }
   | { action: 'deleteProperty'; propertyId: string; confirm: true }
-  | { action: 'setValue'; propertyId: string; rowId: string; value: string | boolean }
+  | { action: 'setValue'; propertyId: string; rowId: string; value: PropertyValue }
   | { action: 'clearValue'; propertyId: string; rowId: string };
 export type PageOperation =
   | { action: 'database'; sourceId: string; change: DatabaseChange }

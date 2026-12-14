@@ -1,3 +1,6 @@
+#[path = "public_expiry.rs"]
+mod public_expiry;
+
 use super::{Client, Fixture, LocalObjectStore, Uuid, router_with_admin};
 use serde_json::json;
 use sqlx::PgPool;
@@ -180,6 +183,15 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         store.clone(),
         (visibility || sessions).then_some(guest.member),
     );
+    let app = if public_links {
+        app.merge(public_expiry::router(
+            pool.clone(),
+            store.clone(),
+            owner.member,
+        ))
+    } else {
+        app
+    };
     let worker_pool = pool.clone();
     let worker = tokio::spawn(async move {
         loop {

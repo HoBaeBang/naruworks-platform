@@ -21,8 +21,9 @@ use crate::routes::auth::{
     __path_refresh_session, __path_start_google_login, SessionResponse,
 };
 use crate::routes::catalog::{
-    __path_get_legal_document, __path_list_categories, __path_list_services, CategoryDto,
-    CategoryListResponse, LegalDocumentResponse, ServiceDto, ServiceListResponse,
+    __path_catalog_revision, __path_get_legal_document, __path_list_categories,
+    __path_list_services, CatalogRevision, CategoryDto, CategoryListResponse,
+    LegalDocumentResponse, ServiceDto, ServiceListResponse,
 };
 use crate::routes::docs::{
     __path_apply_change, __path_create_document, __path_document_templates,
@@ -77,6 +78,7 @@ use crate::routes::trash::{
         get_profile,
         update_profile,
         withdraw_account,
+        catalog_revision,
         list_categories,
         list_services,
         get_legal_document,
@@ -129,6 +131,7 @@ use crate::routes::trash::{
         SessionResponse,
         ProfileResponse,
         UpdateProfileRequest,
+        CatalogRevision,
         CategoryDto,
         CategoryListResponse,
         ServiceDto,

@@ -72,6 +72,9 @@ export async function devices(browser, url, input, sockets, step) {
   expect(tab.connections[0].isClosed()).toBe(false);
 
   step('회원 메뉴 로그아웃 후 동일 기기 편집 종료, 다른 기기 유지');
+  // 문서 구독 자체의 차단을 먼저 검증한 뒤 카탈로그의 401 처리도 확인한다.
+  const revision = '**/catalog/revision';
+  await tab.page.route(revision, (route) => route.abort());
   const logout = a.page.waitForResponse((res) => res.url() === api + '/auth/logout');
   await a.page.getByRole('button', { name: '회원 메뉴' }).click();
   await a.page.getByRole('button', { name: '로그아웃' }).click();
@@ -79,6 +82,9 @@ export async function devices(browser, url, input, sockets, step) {
   await expect(a.page).toHaveURL(url + '/login');
   await expect(a.page.locator('.ProseMirror')).toHaveCount(0);
   await denied(tab.page);
+  await tab.page.unroute(revision);
+  await expect(tab.page.getByText(/세션이 만료/)).toBeVisible();
+  await expect(tab.page.locator('header .service, .ProseMirror')).toHaveCount(0);
   await expect.poll(() => a.connections.every((ws) => ws.isClosed())).toBe(true);
   expect(tab.connections[0].isClosed()).toBe(true);
   expect((await first.request.get(api + '/auth/session')).status()).toBe(401);
@@ -95,8 +101,11 @@ export async function devices(browser, url, input, sockets, step) {
   }
   step('관리자 서비스 숨김과 재노출 후 기존 문서 보존');
   const visibility = 'services/' + input.devices.service + '/visibility';
+  await b.page.route(revision, (route) => route.abort());
   await manage(visibility, { visible: false });
   await denied(b.page);
+  await b.page.unroute(revision);
+  await expect(b.page.getByText('접근 권한이 없습니다.')).toBeVisible();
   expect((await second.request.get(document)).status()).toBe(404);
   await manage(visibility, { visible: true });
   await b.page.reload();

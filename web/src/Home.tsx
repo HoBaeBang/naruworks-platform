@@ -1,9 +1,9 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ChevronDown, LogOut, Menu, Shield, UserRound, Boxes } from 'lucide-react';
-import { ApiError, catalog, type Action, type Category, type Service, type Session } from './api';
+import { ApiError, catalog, type Action, type Catalog, type Category, type Service, type Session } from './api';
 import { Brand, Feedback, LanguageSwitch, Modal } from './Common';
 
 import { Profile, Settings } from './Profile';
@@ -185,6 +185,20 @@ function Today() {
   );
 }
 
+// 숨김을 확인한 주소는 사용자가 다시 이동할 때까지 차단한다.
+// 재노출 알림만으로 문서를 새로 열면 사용자 활동으로 잘못 기록된다.
+function DocumentRoute({ visible, ...props }: ComponentProps<typeof Docs> & { visible: boolean }) {
+  const { t } = useTranslation();
+  const [denied, setDenied] = useState(!visible);
+  if (!visible && !denied) setDenied(true);
+  if (denied || !visible) return <Feedback text={t('denied')} />;
+  return (
+    <Suspense fallback={<Feedback text={t('loading')} />}>
+      <Docs {...props} />
+    </Suspense>
+  );
+}
+
 export function Home({ session, change, busy, expire }: AccountProps & { expire: () => void }) {
   const { t } = useTranslation();
   const location = useLocation();
@@ -192,9 +206,27 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
   const [restore, setRestore] = useState(
     () => session.dataRestored && sessionStorage.getItem('naru.restoreSeen') !== 'yes',
   );
+  const client = useQueryClient();
+  const queryKey = ['catalog', session.sessionId];
   const query = useQuery({
-    queryKey: ['catalog', session.sessionId],
-    queryFn: ({ signal }) => catalog(signal),
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const cached = client.getQueryState<Catalog | null>(queryKey);
+      // TanStack Query는 백그라운드 오류에도 isInvalidated를 설정한다.
+      // 알림 경로가 실패해도 다음 주기에 전체 목록을 반복 요청하지 않는다.
+      const manual = cached?.isInvalidated && !cached.error;
+      const automatic = !manual && Boolean(cached?.dataUpdatedAt || cached?.errorUpdatedAt);
+      try {
+        return await catalog(session.sessionId, signal, manual ? undefined : cached?.data, automatic);
+      } catch (error) {
+        // 권한 거절은 빈 캐시로 확정한다. 이후 통신 오류로 이전 목록이 되살아나지 않는다.
+        if (error instanceof ApiError && error.status === 403) return null;
+        throw error;
+      }
+    },
+    // 관리자 저장·메뉴 열기는 즉시 다시 읽고 자동 조회는 버전만 대조한다.
+    refetchInterval: 2000,
+    refetchIntervalInBackground: true,
     retry: false,
     gcTime: 0,
   });
@@ -202,7 +234,9 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
   useEffect(() => {
     if (unauthorized) expire();
   }, [unauthorized, expire]);
-  const services = query.isError ? [] : (query.data?.services ?? []);
+  const forbidden = query.data === null;
+  const unavailable = forbidden || unauthorized || (query.isError && !query.data);
+  const services = unavailable ? [] : (query.data?.services ?? []);
   const categories =
     query.data?.categories.filter((c) => services.some((s) => s.categoryId === c.id)) ?? [];
   const selected = categories.find(
@@ -226,7 +260,7 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
         <Brand />
         <Disclosure
           label={t('switcher')}
-          onOpen={() => void query.refetch()}
+          onOpen={() => void client.invalidateQueries({ queryKey })}
           trigger={
             <>
               <Menu className="compact" size={20} />
@@ -262,13 +296,9 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
           <Settings scope={{ sessionId: session.sessionId, expire }} />
         ) : query.isPending ? (
           <Feedback text={t('loading')} />
-        ) : query.isError ? (
+        ) : unavailable ? (
           <Feedback
-            text={t(
-              query.error instanceof ApiError && query.error.status === 403
-                ? 'denied'
-                : 'catalogError',
-            )}
+            text={t(forbidden ? 'denied' : 'catalogError')}
             retry={() => void query.refetch()}
           />
         ) : atHome ? (
@@ -290,19 +320,14 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
             )}
           </section>
         ) : docs ? (
-          services.some((s) => s.slug === 'naru-docs') ? (
-            <Suspense fallback={<Feedback text={t('loading')} />}>
-              <Docs
-                key={location.pathname}
-                id={docs[1]}
-                pageId={docs[2]?.toLowerCase()}
-                sessionId={session.sessionId}
-                expire={expire}
-              />
-            </Suspense>
-          ) : (
-            <Feedback text={t('denied')} />
-          )
+          <DocumentRoute
+            key={location.key}
+            visible={services.some((s) => s.slug === 'naru-docs')}
+            id={docs[1]}
+            pageId={docs[2]?.toLowerCase()}
+            sessionId={session.sessionId}
+            expire={expire}
+          />
         ) : showDrive ? (
           <Drive
             key={location.search}

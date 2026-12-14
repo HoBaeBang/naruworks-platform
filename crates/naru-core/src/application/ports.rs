@@ -223,8 +223,9 @@ pub trait AccountRepository: Send + Sync {
 /// 카탈로그 영속 포트.
 #[async_trait]
 pub trait CatalogRepository: Send + Sync {
-    async fn list_categories(&self) -> Result<Vec<Category>, DomainError>;
-    async fn list_visible_services(&self) -> Result<Vec<ServiceItem>, DomainError>;
+    async fn revision(&self) -> Result<Uuid, DomainError>;
+    async fn list_categories(&self) -> Result<(Uuid, Vec<Category>), DomainError>;
+    async fn list_visible_services(&self) -> Result<(Uuid, Vec<ServiceItem>), DomainError>;
 }
 
 #[derive(Debug, Clone)]

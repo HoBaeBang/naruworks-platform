@@ -41,7 +41,7 @@
 | S-05S 공유받은 파일 | 웹 반영 | `/drive/shared-with-me`의 `effectiveRole`·`canEdit`·`downloadAllowed`에 따라 보기·편집·다운로드를 나눈다. 일반 텍스트는 `/edit-content`와 `/revisions`로 연결한다. 나루닥스는 별도 변경 경로를 사용한다. |
 | S-06 휴지통 | 웹 반영 | `DELETE /drive/items/{itemId}`, `/drive/trash`, `/drive/trash/{itemId}/restore`를 사용한다. 남은 날짜와 원래 위치는 서버 값을 쓴다. 만료 배치는 아래 Slice 2 검사로 확인한다. |
 | S-07 회원 공유 | 웹 반영 | 파일별 `/share-recipient-lookup`·`/shares`로 대상 확인, 목록 조회, 권한 변경과 회수를 처리한다. 변경 후 화면을 유지하고 목록을 다시 읽는다. |
-| S-08 비회원 링크 | 웹 반영 | 소유자의 파일별 `/link`와 비회원의 `/public/links/{linkKey}`·`/view`·`/download`를 분리한다. [#159](https://github.com/HoBaeBang/naruworks-platform/pull/159)에서 다운로드 제한과 같은 탭의 로그인 복귀를 검증했다. 파일 영구 삭제 후 안내는 확인이 남았다. |
+| S-08 비회원 링크 | 웹 반영 | 소유자의 파일별 `/link`와 비회원의 `/public/links/{linkKey}`·`/view`·`/download`를 분리한다. [#159](https://github.com/HoBaeBang/naruworks-platform/pull/159)에서 다운로드 제한과 같은 탭의 로그인 복귀를 검증했다. [#166](https://github.com/HoBaeBang/naruworks-platform/pull/166)에서 휴지통과 탈퇴 보관 만료 뒤 같은 열람 불가 안내를 확인했다. |
 | S-09 탈퇴 확인 | 웹 반영 | `DELETE /account` 후 로그인으로 이동한다. 재가입 시 복구 안내는 S-02에 표시한다. 30일 만료와 재가입은 아래 Slice 1 검사로 확인한다. |
 | S-10 로그인 차단 | 웹 반영 | [#148](https://github.com/HoBaeBang/naruworks-platform/pull/148)의 정지 회원 Google 콜백은 브라우저 이동 시 `/login/blocked`로 연결하고 API에는 `403 MEMBER_SUSPENDED`를 반환한다. |
 | S-11 관리 탐색 | 웹 반영 | 세션의 `isAdmin`으로 메뉴를 분기하고 각 관리 API의 권한 거부도 처리한다. 별도 통계 API는 필요하지 않다. |
@@ -179,7 +179,7 @@
 - [x] 소유자와 비회원의 Chromium 세션을 분리해 주소 복사, 다운로드 허용 전환, 만료·비밀번호 설정 없는 읽기 전용 화면과 편집 차단, 다운로드 제한 이미지·PDF 표시를 확인했다.
   - [공개 링크 연동 시험](../web/tests/public-links-live.mjs)은 위 시험 환경에 Poppler의 `pdftoppm`을 준비하고 `cargo test -p naru-http --test docs_sync browser_live_public_links -- --ignored --test-threads=1`로 실행한다. 소유자의 복사 결과는 시험 페이지 메모리에서만 보관한다. 세션이 없는 별도 Chromium 컨텍스트로 열어 이미지 축소본, [PDF 쪽 이동](assets/public-links/visitor-header.png), 다운로드 금지·허용·재차단과 편집 차단을 확인한다.
 - [x] 공개 링크 끄기·파일의 휴지통 이동·링크 삭제 시 비회원에게 같은 열람 불가 안내가 표시됐다.
-- [ ] 파일 영구 삭제와 소유자 탈퇴에 따른 데이터 삭제 후에도 동일한 열람 불가 안내가 표시되는지 확인한다.
+- [x] [#166](https://github.com/HoBaeBang/naruworks-platform/pull/166)의 [공개 링크 연동 시험](../web/tests/public-links-live.mjs)에서 파일 영구 삭제와 탈퇴 보관 만료 후 기존 주소에 같은 열람 불가 안내가 표시됐다. 조회·보기·다운로드는 모두 404를 반환했고 탈퇴 보관 중에는 보기만 가능했다. [만료 처리 시험](../crates/naru-http/tests/docs/public_expiry.rs)은 실제 처리기에 서울 자정 직전과 정각을 전달해 30일 경계, 삭제 원장과 저장 객체 회수를 확인했다.
 - [x] 비회원 링크 헤더에 로그인 버튼 표시, 로고·카테고리·서비스 전환 클릭 시 로그인 화면 이동 확인
   - [좁은 화면](assets/public-links/visitor-mobile.png)에서 한영 전환과 헤더 네 경로의 로그인 화면 이동을 확인했다. 실제 Google 계정은 사용하지 않았다.
   - [공개 링크 로그인 복귀 검사](../web/tests/public-login.spec.ts)는 `web/`에서 `npx playwright test public-login.spec.ts`로 실행한다. 모의 로그인 성공 후 같은 탭에서 원래 링크로 한 번만 돌아가며 계정 언어를 우선 적용하는지 확인한다. 로그인 요청·쿼리·영구 저장소에 공유 키가 남지 않는지, 인증 취소·계정 정지·다른 탭·5분 만료·손상·불일치 시 복귀가 차단되는지 확인한다.

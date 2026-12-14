@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use uuid::Uuid;
 
 use crate::application::ports::CatalogRepository;
 use crate::domain::auth::Language;
@@ -14,11 +15,15 @@ impl CatalogService {
         Self { catalog_repo }
     }
 
-    pub async fn list_categories(&self) -> Result<Vec<Category>, DomainError> {
+    pub async fn revision(&self) -> Result<Uuid, DomainError> {
+        self.catalog_repo.revision().await
+    }
+
+    pub async fn list_categories(&self) -> Result<(Uuid, Vec<Category>), DomainError> {
         self.catalog_repo.list_categories().await
     }
 
-    pub async fn list_visible_services(&self) -> Result<Vec<ServiceItem>, DomainError> {
+    pub async fn list_visible_services(&self) -> Result<(Uuid, Vec<ServiceItem>), DomainError> {
         self.catalog_repo.list_visible_services().await
     }
 

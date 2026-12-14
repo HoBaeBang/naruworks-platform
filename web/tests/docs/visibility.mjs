@@ -53,50 +53,77 @@ export async function visibility(browser, url, input, step) {
   const create = await member.context().newPage();
   await create.goto(url + '/docs');
   await create.getByRole('textbox', { name: '문서 제목' }).fill('숨김 후 생성 불가');
-  const home = await member.context().newPage();
-  await home.goto(url + '/');
-  await expect(docs(home)).toHaveCount(1);
+  // 버전 알림을 놓친 생성 화면에서도 서버가 먼저 접근을 차단해야 한다.
+  await create.route('**/catalog/revision', (route) => route.abort());
+  const home = await signIn(input.watcher, '/');
+  const tiles = home.locator('.tiles');
+  const header = home.locator('header');
+  const menu = home.getByRole('button', { name: '서비스 전환' });
+  await expect(docs(tiles)).toHaveCount(1);
+  await menu.click();
+  await expect(docs(header)).toBeVisible();
+  const retry = await signIn(input.owner, '/drive');
+  await retry.getByText('새 폴더').click();
+  const draft = retry.getByRole('textbox');
+  await draft.fill('편집 중인 폴더');
+  await retry.context().setOffline(true);
 
-  step('관리자 숨김 직후 열린 홈에서 기존 타일로 진입 거부');
+  step('숨김 직후 열린 홈·메뉴·드라이브 자동 갱신과 기존 문서 직접 진입 차단');
   await setVisible(false);
-  // 이미 그린 타일은 다음 조회까지 남을 수 있다. 클릭해도 새 문서 화면은 열리지 않아야 한다.
-  if (await docs(home).count()) {
-    const updated = home.waitForResponse((res) => res.url().endsWith('/catalog/services'));
-    await docs(home).click();
-    expect((await updated).status()).toBe(200);
-  } else await home.goto(url + '/docs');
-  await expect(home.getByText('접근 권한이 없습니다.')).toBeVisible();
-  await expect(home.getByRole('textbox', { name: '문서 제목' })).toHaveCount(0);
-
   step('숨김 전에 열어 둔 생성 화면에서 저장 거부');
-  const refused = create.waitForResponse((res) => res.url().endsWith('/docs/documents'));
-  await create.getByRole('button', { name: '문서 만들기', exact: true }).click();
-  expect((await refused).status()).toBe(404);
+  await expect(create.getByRole('textbox', { name: '문서 제목' })).toHaveValue('숨김 후 생성 불가');
+  const [refused] = await Promise.all([
+    create.waitForResponse((res) => res.url().endsWith('/docs/documents'), { timeout: 5000 }),
+    create.getByRole('button', { name: '문서 만들기', exact: true }).click(),
+  ]);
+  expect(refused.status()).toBe(404);
+  await create.unroute('**/catalog/revision');
   await expect(create.getByText('접근 권한이 없습니다.')).toBeVisible();
-
-  step('서비스 메뉴 재조회와 새 홈, 직접 주소 및 기존 파일 진입 차단');
-  await switcher(member, false);
+  step('숨김 후 열린 홈·메뉴와 사이드바의 자동 갱신');
+  expect((await member.request.get(url + '/api/v1/docs/documents/' + address.split('/').pop())).status()).toBe(404);
+  await expect(docs(tiles)).toHaveCount(0);
+  await expect(docs(header)).toHaveCount(0);
+  await expect(menu).toHaveAttribute('aria-expanded', 'true');
   await expect(docs(sidebar)).toHaveCount(0);
-  await home.locator('header .brand').click();
-  await expect(link(home, '나루 드라이브')).toBeVisible();
-  await expect(docs(home)).toHaveCount(0);
-  await home.goto(address);
-  await expect(home.getByText('접근 권한이 없습니다.')).toBeVisible();
-  await expect(home.locator('.ProseMirror')).toHaveCount(0);
-  await member.reload();
   await expect(link(member, title)).toHaveAttribute('href', new URL(address).pathname);
-  await expect(docs(sidebar)).toHaveCount(0);
+  await expect(link(header, '나루 드라이브')).toBeVisible();
+
+  step('통신 복구 후 한쪽 목록의 첫 응답 실패와 다음 주기 재시도 중 입력 보존');
+  const failed = retry.waitForResponse(
+    (res) => res.url().endsWith('/catalog/services?poll=true') && res.status() === 503,
+  );
+  await retry.route('**/catalog/services?poll=true', (route) => route.fulfill({ status: 503 }), {
+    times: 1,
+  });
+  await retry.context().setOffline(false);
+  await failed;
+  await expect(draft).toHaveValue('편집 중인 폴더');
+  await expect(retry.locator('.drive-sidebar a[href="/docs"]')).toHaveCount(0);
+  await expect(draft).toHaveValue('편집 중인 폴더');
+
+  step('숨긴 서비스의 직접 주소와 드라이브 파일 진입 차단');
+  const direct = await member.context().newPage();
+  await direct.goto(address);
+  await expect(direct.getByText('접근 권한이 없습니다.')).toBeVisible();
+  await expect(direct.locator('.ProseMirror')).toHaveCount(0);
   await link(member, title).click();
   await expect(member.getByText('접근 권한이 없습니다.')).toBeVisible();
   await expect(body).toHaveCount(0);
+  await member.goBack();
+  await expect(link(member, title)).toBeVisible();
 
-  step('재노출 후 홈과 서비스 메뉴, 드라이브에서 원래 문서 복구');
+  step('재노출 후 별도 조작 없이 홈과 메뉴, 드라이브 복구');
   await setVisible(true);
-  await switcher(home, true);
-  await home.goto(url + '/');
-  await expect(docs(home)).toHaveCount(1);
+  await expect(docs(tiles)).toBeVisible();
+  await expect(docs(header)).toBeVisible();
+  await expect(docs(sidebar)).toBeVisible();
+  await expect(retry.locator('.drive-sidebar a[href="/docs"]')).toHaveCount(1);
+  await expect(draft).toHaveValue('편집 중인 폴더');
+  await expect(direct.locator('.ProseMirror')).toHaveCount(0);
+  await direct.close();
+  await retry.context().close();
+  await switcher(member, true);
   await member.goto(url + '/drive');
-  await expect(docs(sidebar)).toHaveCount(1);
   await link(member, 'naru-docs').click();
   await expect(link(member, '숨김 후 생성 불가')).toHaveCount(0);
   await link(member, title).click();
@@ -104,8 +131,17 @@ export async function visibility(browser, url, input, step) {
   await expect(body).toHaveText(text);
   await expect(member.locator('output')).toHaveText('저장됨');
 
-  await categories(admin, home, step);
-  await home.close();
+  const filter = await signIn(input.owner, '/');
+  await filter.getByRole('button', { name: '서비스 전환' }).click();
+  await categories(admin, filter, step);
+  await filter.context().close();
+  await expect(body).toHaveText(text);
+  step('다른 회원의 세션으로 교체 시 기존 화면과 열린 메뉴 제거');
+  const [name, value] = input.guest.split('=');
+  await home.context().addCookies([{ name, value, url, httpOnly: true, sameSite: 'Lax' }]);
+  await expect(home.getByText(/세션이 만료/)).toBeVisible();
+  await expect(home.locator('.tiles, .popover')).toHaveCount(0);
+  await home.context().close();
   await create.close();
   await suspension(admin, member, address, text, step);
 }
@@ -147,11 +183,23 @@ async function categories(admin, member, step) {
   const original = await choice.inputValue();
   await click('카테고리 추가');
   await saveName('작업실');
-  await click('작업실 이름 변경');
-  await saveName(title);
-  const added = await choice.getByRole('option', { name: title }).getAttribute('value');
+  const added = await choice.getByRole('option', { name: '작업실' }).getAttribute('value');
   expect(added).toBeTruthy();
   await assign(added);
+  const header = member.locator('header');
+  const category = (name) => header.getByRole('link', { name, exact: true });
+  await expect(category('작업실')).toBeVisible();
+  await expect(category('문서')).toHaveCount(0);
+  await category('작업실').click();
+  await expect(member.locator('.filter')).toContainText('작업실');
+  await member.getByRole('button', { name: '서비스 전환' }).click();
+  await click('작업실 이름 변경');
+  await saveName(title);
+  await expect(category(title)).toBeVisible();
+  await expect(category('작업실')).toHaveCount(0);
+  await expect(member.locator('.filter')).toContainText(title);
+  await expect(member.locator('.tiles .service')).toHaveCount(1);
+  await expect(member.locator('.tiles').getByRole('link', { name: '나루닥스' })).toBeVisible();
 
   step('배정된 카테고리 삭제 차단 대화상자와 서버의 원본 유지');
   await click(remove);
@@ -161,10 +209,9 @@ async function categories(admin, member, step) {
   await expect(choice).toHaveValue(added);
   await expect(admin.getByRole('button', { name: remove })).toBeVisible();
 
-  step('관리자와 다시 조회한 회원의 헤더와 홈 필터 비교');
+  step('관리자의 헤더와 홈 필터 비교');
   await checkHome(admin, title, '문서');
-  await member.reload();
-  await checkHome(member, title, '문서');
+
 
   step('기존 카테고리로 복귀 후 삭제하고 두 화면의 서비스 배정 확인');
   await Promise.all([
@@ -182,8 +229,10 @@ async function categories(admin, member, step) {
   await expect(dialog).toHaveCount(0);
   await expect(choice.getByRole('option', { name: title })).toHaveCount(0);
   await checkHome(admin, '문서', title);
-  await member.reload();
-  await checkHome(member, '문서', title);
+  await expect(category('문서')).toBeVisible();
+  await expect(category(title)).toHaveCount(0);
+  await expect(member.locator('.filter')).toHaveCount(0);
+  await expect(member.locator('.tiles .service')).toHaveCount(2);
 }
 
 async function suspension(admin, member, address, text, step) {

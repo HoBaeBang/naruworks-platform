@@ -43,14 +43,43 @@ export function legal(kind: LegalKind, lang: string, signal: AbortSignal) {
   return get<LegalDocument>(`/legal/${kind}?lang=${encodeURIComponent(lang)}`, signal);
 }
 
-export async function catalog(signal: AbortSignal) {
+export type Catalog = { categories: Category[]; services: Service[]; revision: string };
+type CatalogVersion = { sessionId: string; revision: string };
+type CatalogList<T> = CatalogVersion & { items: T[] };
+
+export async function catalog(
+  sessionId: string,
+  cancel: AbortSignal,
+  previous: Catalog | null | undefined,
+  automatic: boolean,
+): Promise<Catalog> {
+  const signal = AbortSignal.any([cancel, AbortSignal.timeout(8000)]);
+  function checkSession(version: CatalogVersion) {
+    if (!version.revision || !version.sessionId) throw new ApiError(503, 'INVALID_CATALOG');
+    if (version.sessionId !== sessionId)
+      throw new ApiError(401, 'SESSION_CHANGED');
+  }
+  if (previous !== undefined) {
+    const version = await get<CatalogVersion>('/catalog/revision', signal);
+    checkSession(version);
+    if (previous?.revision === version.revision) return previous;
+  }
+  const suffix = automatic ? '?poll=true' : '';
   const [categories, services] = await Promise.all([
-    get<{ items: Category[] }>('/catalog/categories', signal),
-    get<{ items: Service[] }>('/catalog/services', signal),
+    get<CatalogList<Category>>('/catalog/categories' + suffix, signal),
+    get<CatalogList<Service>>('/catalog/services' + suffix, signal),
   ]);
+  checkSession(categories);
+  checkSession(services);
+  // 두 목록 사이에 변경이 커밋되면 이전 캐시를 유지하고 다음 주기에 다시 읽는다.
+  if (!Array.isArray(categories.items) || !Array.isArray(services.items))
+    throw new ApiError(503, 'INVALID_CATALOG');
+  if (categories.revision !== services.revision)
+    throw new ApiError(409, 'CATALOG_CHANGED');
   return {
     categories: categories.items.sort((a, b) => a.sortOrder - b.sortOrder),
     services: services.items,
+    revision: categories.revision,
   };
 }
 

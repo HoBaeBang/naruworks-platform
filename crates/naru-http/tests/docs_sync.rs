@@ -182,6 +182,71 @@ fn router_with_admin(
 }
 
 #[tokio::test]
+async fn catalog_revision_tracks_committed_changes_without_extending_idle_deadline() {
+    isolated(verify_catalog_revision).await;
+}
+
+async fn verify_catalog_revision(pool: &PgPool, fixture: Fixture) {
+    let app = router(pool, &fixture.key);
+    let owner = fixture.owner;
+    let revision = "/api/v1/catalog/revision";
+    let categories = "/api/v1/catalog/categories?poll=true";
+    let services = "/api/v1/catalog/services?poll=true";
+    let (id, idle): (Uuid, chrono::DateTime<chrono::Utc>) = sqlx::query_as(
+        "UPDATE sessions SET login_started_at=now()-interval '8 days',
+         last_activity_at=now()-interval '6 days' WHERE member_id=$1 RETURNING id,last_activity_at",
+    )
+    .bind(owner.member)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let (status, before) = owner.request(&app, revision, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(before.as_object().unwrap().len(), 2);
+    assert!(before["sessionId"] == json!(id));
+    assert!(before["revision"].is_string());
+    run_migrations(pool).await.unwrap();
+    assert!(owner.request(&app, revision, None).await.1 == before);
+
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("UPDATE services SET visible = NOT visible WHERE slug='naru-docs'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert!(owner.request(&app, revision, None).await.1 == before);
+    tx.rollback().await.unwrap();
+    assert!(owner.request(&app, revision, None).await.1 == before);
+    sqlx::query("UPDATE categories SET sort_order=sort_order+1")
+        .execute(pool)
+        .await
+        .unwrap();
+    let (_, current) = owner.request(&app, revision, None).await;
+    assert_ne!(current["revision"], before["revision"]);
+    for path in [categories, services] {
+        let (status, list) = owner.request(&app, path, None).await;
+        assert_eq!(status, 200);
+        assert!(list["sessionId"] == current["sessionId"]);
+        assert_eq!(list["revision"], current["revision"]);
+        assert!(list["items"].is_array());
+    }
+    let after: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT last_activity_at FROM sessions WHERE id=$1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(after, idle);
+    sqlx::query("UPDATE sessions SET last_activity_at=now()-interval '7 days' WHERE id=$1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    for path in [revision, categories, services] {
+        assert_eq!(owner.request(&app, path, None).await.0, 401);
+    }
+}
+
+#[tokio::test]
 async fn document_polling_preserves_idle_deadline() {
     isolated(verify_document_activity).await;
 }

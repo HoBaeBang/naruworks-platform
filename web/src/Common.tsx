@@ -1,14 +1,20 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { X } from 'lucide-react';
 import { legal, type Language, type LegalKind } from './api';
 
-export function Brand({ to = '/' }: { to?: string }) {
+export function Brand({
+  to = '/',
+  onClick,
+}: {
+  to?: string;
+  onClick?: MouseEventHandler<HTMLAnchorElement>;
+}) {
   const { t } = useTranslation();
   return (
-    <Link className="brand" to={to} aria-label={`NaruWorks ${t('home')}`}>
+    <Link className="brand" to={to} onClick={onClick} aria-label={`NaruWorks ${t('home')}`}>
       <img src="/brand/paperboat.svg" alt="" />
       NaruWorks
     </Link>

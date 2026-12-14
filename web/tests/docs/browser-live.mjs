@@ -60,6 +60,10 @@ async function open(cookie, readOnly = false, observe) {
   await context.addCookies([{ name, value, url, httpOnly: true, sameSite: 'Lax' }]);
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
+  if (input.recipient || input.publicLinks) {
+    await page.goto(url + '/drive');
+    return page;
+  }
   if (observe) page.on('request', observe);
   if (readOnly) {
     await page.goto(url + '/docs/' + input.doc);
@@ -318,7 +322,18 @@ try {
   };
   const address = url + '/docs/' + input.doc;
   const reader = (track) => open(input.guest, true, track);
-  if (input.devices) {
+  if (input.publicLinks) {
+    const { publicLinks } = await import('../public-links-live.mjs');
+    const visitor = await browser.newContext({ locale: 'ko-KR' });
+    await publicLinks(await open(input.owner), await visitor.newPage(), (label) => {
+      stage = label;
+    });
+  } else if (input.recipient) {
+    const { memberSharing } = await import('../member-sharing-live.mjs');
+    await memberSharing(await open(input.owner), await open(input.guest), input.recipient, (label) => {
+      stage = label;
+    });
+  } else if (input.devices) {
     await devices(browser, url, input, sockets, step);
   } else if (input.pagesSuite) {
     await pages(await open(input.owner), address, step, () => open(input.guest, true), input.file, input.member, () => open(input.owner));
@@ -386,7 +401,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:devices|pages|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
+      /(?:public-links-live|drive-browser|member-sharing-live|devices|pages|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

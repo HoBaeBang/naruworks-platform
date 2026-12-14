@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
 // Chromium으로 실제 두 쪽짜리 첨부를 만든다. 외부 파일이나 네트워크는 사용하지 않는다.
-async function sample(page) {
+export async function sample(page) {
   const print = await page.context().newPage();
   const slides = [
     ['주간 방문자', '1,840명', '지난주보다 12% 증가', [39, 58, 47, 68, 78, 62, 85]],

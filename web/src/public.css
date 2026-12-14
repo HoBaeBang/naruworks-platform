@@ -49,10 +49,14 @@
 .public-shell header {
   background: var(--nw-bg-surface);
 }
+.public-nav {
+  display: flex;
+  gap: 16px;
+  margin-right: auto;
+}
 .public-apps {
   font-size: 14px;
   color: var(--nw-text-secondary);
-  margin-right: auto;
   min-height: 44px;
 }
 .public-shell main {
@@ -129,6 +133,9 @@
   .public-shell .brand img {
     width: 23px;
   }
+  .public-nav {
+    gap: 4px;
+  }
   .public-apps {
     justify-content: center;
     min-width: 32px;
@@ -157,5 +164,11 @@
   }
   .link-options .grant-search input {
     min-width: 115px;
+  }
+}
+@media (max-width: 390px) {
+  .public-shell .brand {
+    font-size: 0;
+    gap: 0;
   }
 }

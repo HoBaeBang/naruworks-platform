@@ -55,7 +55,10 @@ export async function catalog(signal: AbortSignal) {
 }
 
 export function googleStart(path: string) {
-  const dest = path.startsWith('/') && !path.startsWith('//') && !path.includes('\\') ? path : '/';
+  const dest =
+    !path.includes('#') && path.startsWith('/') && !path.startsWith('//') && !path.includes('\\')
+      ? path
+      : '/';
   return '/api/v1/auth/google/start?' + new URLSearchParams({ returnTo: dest });
 }
 

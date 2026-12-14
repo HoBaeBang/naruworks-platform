@@ -6,29 +6,41 @@
 
 ---
 
+## 2026-12-14 통합 검증 결과
+
+**검증 기준**　[#146](https://github.com/HoBaeBang/naruworks-platform/pull/146)부터 [#160](https://github.com/HoBaeBang/naruworks-platform/pull/160)까지 15개 PR을 순서대로 머지한 [`develop`의 `59863a3`](https://github.com/HoBaeBang/naruworks-platform/commit/59863a30f94d40cc5b716f5ed28997f222a8e0d6)이다. [머지 후 CI](https://github.com/HoBaeBang/naruworks-platform/actions/runs/49187555173)에서 백엔드, 웹, PostgreSQL 마이그레이션, Docker 빌드가 모두 통과했다.
+
+| 검증 범위 | 통과 결과 | 환경과 근거 |
+| --- | --- | --- |
+| Rust | 기본 시험 79건, 포맷·Clippy | 격리 PostgreSQL 16, 임시 저장소 |
+| 웹 | Chromium 61건, 린트·타입 검사·빌드 | [웹 시험](../web/tests)에서 모의 API로 화면과 예외 동작 확인 |
+| 기본 실행에서 제외된 Rust 시험 | 14건 별도 실행 | [실서버 브라우저](../crates/naru-http/tests/docs/browser.rs) 11묶음, [Linux 한글 입력기](../web/tests/docs/ime/check.mjs), [업로드 경계](../crates/naru-http/tests/drive/check-boundaries.sh), [썸네일 응답 시간](../crates/naru-http/tests/slice3/thumbnail_latency.rs) 각 1건 |
+
+로컬 통합 검증에 사용한 [최종 후보 `819abd0`](https://github.com/HoBaeBang/naruworks-platform/actions/runs/49186787277)과 머지 결과의 Git 트리는 동일하다. 실서버 시험은 합성 회원과 격리된 Chromium 세션으로 Axum·Vite를 호출했다. 실제 Google 인증과 운영 HTTPS·Cloudflare, 실기기, 배포·복구 검증은 아래에서 별도로 추적한다.
+
 ## 화면별 준비 상태
 
-`develop`의 [#145](https://github.com/HoBaeBang/naruworks-platform/pull/145) 반영 시점(`229ee57`)을 기준으로 [실행 서버](../crates/naru-api/src/main.rs), [등록된 라우트](../crates/naru-http/src/lib.rs), [웹 화면](../web/src/App.tsx)을 구분한다. **웹 반영**은 해당 화면이 머지된 상태, **연결 가능**은 필요한 API가 있는 상태다. 실서비스 검증과 신규 나루닥스 작업은 아래에서 별도로 추적한다.
+[실행 서버](../crates/naru-api/src/main.rs), [등록된 라우트](../crates/naru-http/src/lib.rs), [웹 화면](../web/src/App.tsx)을 대조했다. **웹 반영**은 화면 코드가 머지됐다는 뜻이다. **검증 환경 연결**은 기본 숨김인 나루닥스를 시험 환경에서 활성화해 확인했다는 뜻이다.
 
 경로는 `/api/v1` 기준이다. `S-05S`는 `S-05`에 딸린 별도 보기다.
 
 | 화면 | 판정 | API와 남은 작업 |
 | --- | --- | --- |
 | S-01 로그인 | 웹 반영 | `/auth/google/start`와 `/auth/google/callback`은 브라우저 이동으로 처리한다. `/auth/session`으로 상태를 확인한다. 실 Google 인증과 보호 주소 복귀를 검증해야 한다. |
-| S-02 홈·공통 탐색 | 웹 반영 | `/auth/session`의 `effectiveName`·`language`·`theme`·`isAdmin`·`dataRestored`와 `/catalog/categories`·`/catalog/services`를 사용한다. 숨김과 카테고리 변경을 모든 메뉴에 반영한다. |
+| S-02 홈·공통 탐색 | 웹 반영 | `/auth/session`의 `effectiveName`·`language`·`theme`·`isAdmin`·`dataRestored`와 `/catalog/categories`·`/catalog/services`를 사용한다. 서버는 숨김 즉시 진입을 차단한다. 다른 회원이 열어 둔 메뉴는 다음 조회 때 갱신된다. |
 | 공통 법적 문서 | 웹 반영 | `/legal/{document}`에서 `terms`·`privacy`·`licenses`를 한·영으로 조회한다. 출시 문안 확정은 별도다. |
-| S-03 저장 폴더 선택 | 검증 환경 연결 | `/docs/storage-folder`와 드라이브 폴더 조회·생성을 연결했다. |
-| S-04 나루닥스 | 검증 환경 연결 | 기본 숨김이다. 활성화하면 첫 문서 편집, 드라이브 재열기와 복원 ZIP을 사용할 수 있다. 블록 편집·다중 선택·중첩에 이어 [#130](https://github.com/HoBaeBang/naruworks-platform/pull/130)에서 실행 취소와 다시 실행을 반영했다. [#131](https://github.com/HoBaeBang/naruworks-platform/pull/131)에서 체크리스트·토글·콜아웃·구분선·번호 목록을 추가했고 [#132](https://github.com/HoBaeBang/naruworks-platform/pull/132)에서 문단 내 글자 서식·색상·링크를 반영했다. [#133](https://github.com/HoBaeBang/naruworks-platform/pull/133)에서 날짜·페이지 멘션과 문서 검색을 추가했다. [#134](https://github.com/HoBaeBang/naruworks-platform/pull/134)에서 일반 표 편집과 내보내기를 반영했다. [#135](https://github.com/HoBaeBang/naruworks-platform/pull/135)에서 코드·수식·Mermaid 원문과 미리보기를 추가했다. [#136](https://github.com/HoBaeBang/naruworks-platform/pull/136)에서 여러 문단의 선택 서식과 일괄 실행 취소를 반영했다. [#137](https://github.com/HoBaeBang/naruworks-platform/pull/137)에서 블록·인라인 마크다운 자동 변환을 추가했다. [#138](https://github.com/HoBaeBang/naruworks-platform/pull/138)에서 외부 서식 붙여넣기와 선택 영역 복원을 반영했다. [#139](https://github.com/HoBaeBang/naruworks-platform/pull/139)에서 파일 드롭·첨부 다운로드와 복원 ZIP 원본 보존을 추가했다. [#140](https://github.com/HoBaeBang/naruworks-platform/pull/140)에서 본문·표 찾기와 단건·전체 바꾸기를 반영했다. [#141](https://github.com/HoBaeBang/naruworks-platform/pull/141)에서 한글 조합 확정 시 중복 문단 분할을 수정했다. [#142](https://github.com/HoBaeBang/naruworks-platform/pull/142)에서 이미지 미리보기와 캡션·대체 텍스트 편집을 반영했다. [#143](https://github.com/HoBaeBang/naruworks-platform/pull/143)에서 PDF 미리보기와 쪽 이동을 추가했다. [#144](https://github.com/HoBaeBang/naruworks-platform/pull/144)에서 슬래시 명령 검색을, [#145](https://github.com/HoBaeBang/naruworks-platform/pull/145)에서 웹 북마크를 반영했다. |
+| S-03 저장 폴더·템플릿 선택 | 검증 환경 연결 | `/docs/storage-folder`와 드라이브 폴더 조회·생성을 연결했다. [#156](https://github.com/HoBaeBang/naruworks-platform/pull/156)에서 `/docs/templates` 검색·미리보기와 선택 폴더에 독립 사본 만들기를 검증했다. |
+| S-04 나루닥스 | 검증 환경 연결 | 블록 편집·검색, 드라이브 재열기와 복원 ZIP을 지원한다. [#146](https://github.com/HoBaeBang/naruworks-platform/pull/146) 미디어, [#147](https://github.com/HoBaeBang/naruworks-platform/pull/147) 목차, [#152](https://github.com/HoBaeBang/naruworks-platform/pull/152) 하위 페이지, [#155](https://github.com/HoBaeBang/naruworks-platform/pull/155) 발표 모드의 검증 범위는 4.3에 기록했다. |
 | S-04D DB와 업무 | 신규 개발 | 4.4~4.5에서 원본·속성·보기·권한·워크플로를 구현한다. |
-| S-04C 협업과 기록 | 신규 개발 | 실시간 병합은 4.1에서 검증하고 4.6에서 댓글·제안·권한·복원과 통합한다. |
+| S-04C 협업과 기록 | 일부 검증 | [#154](https://github.com/HoBaeBang/naruworks-platform/pull/154)에서 기기별 연결 종료와 자동 조회를 검증했다. 동시 편집 예외는 4.1, 댓글·제안·권한·복원은 4.6에서 추적한다. |
 | S-04F 폼 응답 | 신규 개발 | 4.5에서 폼 제출 전용 경로와 응답자 접근 범위를 검증한다. |
-| S-05 내 드라이브 | 웹 일부 반영 | `/drive/items`의 `breadcrumbs`·`items`·`nextCursor`로 목록을 구성한다. 폴더 생성·수정·이동과 선택 파일 `/view`는 웹 2차에 반영했다. 업로드·다운로드와 휴지통은 웹 3차에서 연결했다. 나루닥스는 `documentId`로 연다. 호버용 `/thumbnail`은 Slice 2에서 검증 중이다. |
+| S-05 내 드라이브 | 웹 반영 | `/drive/items`의 `breadcrumbs`·`items`·`nextCursor`로 목록을 구성한다. 폴더 생성·수정·이동과 선택 파일 `/view`는 웹 2차에 반영했다. 업로드·다운로드와 휴지통은 웹 3차에서 연결했다. 나루닥스는 `documentId`로 연다. [#150](https://github.com/HoBaeBang/naruworks-platform/pull/150) 업로드 경계와 [#151](https://github.com/HoBaeBang/naruworks-platform/pull/151) 호버용 `/thumbnail`을 검증했다. |
 | S-05S 공유받은 파일 | 웹 반영 | `/drive/shared-with-me`의 `effectiveRole`·`canEdit`·`downloadAllowed`에 따라 보기·편집·다운로드를 나눈다. 일반 텍스트는 `/edit-content`와 `/revisions`로 연결한다. 나루닥스는 별도 변경 경로를 사용한다. |
 | S-06 휴지통 | 웹 반영 | `DELETE /drive/items/{itemId}`, `/drive/trash`, `/drive/trash/{itemId}/restore`를 사용한다. 남은 날짜와 원래 위치는 서버 값을 쓴다. 만료 배치는 아래 Slice 2 검사로 확인한다. |
 | S-07 회원 공유 | 웹 반영 | 파일별 `/share-recipient-lookup`·`/shares`로 대상 확인, 목록 조회, 권한 변경과 회수를 처리한다. 변경 후 화면을 유지하고 목록을 다시 읽는다. |
-| S-08 비회원 링크 | 웹 반영 | 소유자의 파일별 `/link`와 비회원의 `/public/links/{linkKey}`·`/view`·`/download`를 분리한다. 원본 다운로드 금지와 동일한 열람 불가 안내를 확인한다. |
+| S-08 비회원 링크 | 웹 반영 | 소유자의 파일별 `/link`와 비회원의 `/public/links/{linkKey}`·`/view`·`/download`를 분리한다. [#159](https://github.com/HoBaeBang/naruworks-platform/pull/159)에서 다운로드 제한과 같은 탭의 로그인 복귀를 검증했다. 파일 영구 삭제 후 안내는 확인이 남았다. |
 | S-09 탈퇴 확인 | 웹 반영 | `DELETE /account` 후 로그인으로 이동한다. 재가입 시 복구 안내는 S-02에 표시한다. 30일 만료와 재가입은 아래 Slice 1 검사로 확인한다. |
-| S-10 로그인 차단 | 반영 대기 | 정지 회원의 Google 콜백에서 브라우저 문서 이동은 `/login/blocked`로 연결하고 API에는 `403 MEMBER_SUSPENDED`를 반환한다. |
+| S-10 로그인 차단 | 웹 반영 | [#148](https://github.com/HoBaeBang/naruworks-platform/pull/148)의 정지 회원 Google 콜백은 브라우저 이동 시 `/login/blocked`로 연결하고 API에는 `403 MEMBER_SUSPENDED`를 반환한다. |
 | S-11 관리 탐색 | 웹 반영 | 세션의 `isAdmin`으로 메뉴를 분기하고 각 관리 API의 권한 거부도 처리한다. 별도 통계 API는 필요하지 않다. |
 | S-12 회원 관리 | 웹 반영 | `/admin/members`와 회원별 `/suspension`으로 20명 단위 조회와 정지·해제를 처리한다. |
 | S-13 서비스 노출 관리 | 웹 반영 | `/admin/services`에서 나루닥스·오픈소스 노출과 감사를 처리한다. 드라이브는 제외하며 기존 `/admin/open-sources`는 오픈소스 전용이다. |
@@ -36,16 +48,16 @@
 | S-15 프로필 | 웹 반영 | `GET/PATCH /account/profile`로 읽기 전용 계정 정보, 표시 이름, 언어, 테마와 `driveUsedBytes`를 표시한다. |
 | S-16 계정 설정 | 웹 반영 | S-15에서만 진입하며 S-09로 이어진다. 추가 조회 API 없이 구성할 수 있다. |
 
-### 연동을 시작할 때 확인할 사항
+### 연동 검증 기준
 
 - [인증](../crates/naru-http/src/routes/auth.rs)과 [카탈로그](../crates/naru-http/src/routes/catalog.rs)의 연결을 유지한다. 로그인은 전체 페이지 이동으로 시작하고 세션 조회·갱신 응답의 `X-CSRF-Token`은 메모리에서만 관리한다. 세션 만료와 정지, 일시적인 통신 오류를 구분한다.
 - [드라이브](../crates/naru-http/src/routes/drive.rs)에서 선택한 파일은 [보기 응답](../crates/naru-http/src/routes/sharing.rs)의 `renderMode`에 따라 표시한다. `metadata_only`는 파일 정보만 제공한다. 목록을 읽는 동안 모든 파일의 미리보기를 미리 요청하지 않는다.
 - [워커](../crates/naru-worker/src/main.rs)는 현재 DB 상태를 주기적으로 확인한다. 썸네일은 실제 변환 결과와 회원 API 응답으로 검증한다. 만료된 항목의 복원 차단과 영구 삭제는 따로 확인한다.
 - 검증 기준은 [Slice 1](../crates/naru-http/tests/slice1_integration.rs), [Slice 2](../crates/naru-http/tests/slice2_drive_integration.rs), [Slice 3](../crates/naru-http/tests/slice3_sharing_admin_integration.rs)의 PostgreSQL 통합 테스트다. 실제 Google 로그인, HTTPS 쿠키, 파일 크기 경계, 브라우저별 화면 검증은 아래 체크리스트에 따로 기록한다.
 
-### 다음 웹 작업의 PR 구분
+### 웹 1~7차 반영 이력
 
-아래 번호는 권장 작업 순서다. 각 행을 독립된 `feature/* → develop` PR로 검토한다. 첫 PR 이후 계정과 관리자 작업은 드라이브 완료를 기다리지 않아도 된다.
+아래 표는 초기 화면을 연결한 PR과 당시의 검증 범위다. 이후 실제 서버와 연결해 확인한 결과는 각 슬라이스에 기록했다.
 
 | 순서 | 화면과 범위 | PR별 브라우저 검증 |
 | --- | --- | --- |
@@ -55,9 +67,9 @@
 | 4 · [#119 완료](https://github.com/HoBaeBang/naruworks-platform/pull/119) | S-05S·07 회원 공유와 일반 텍스트 편집 | 보기·편집 권한, 회수, 다운로드 제한, 편집 충돌과 사본 확인 |
 | 5 · [#121 완료](https://github.com/HoBaeBang/naruworks-platform/pull/121) | S-08 공개 링크와 소유자 링크 설정 | 별도 비로그인 브라우저에서 링크 열기, 다운로드 허용 전환, 비활성화와 복귀 |
 | 6 · [#123 완료](https://github.com/HoBaeBang/naruworks-platform/pull/123) | S-15·16·09 프로필과 계정 | 변경값 저장 후 재접속, 표시 이름 오류, 탈퇴 확인과 재가입 복구 |
-| 7 · [#125 완료](https://github.com/HoBaeBang/naruworks-platform/pull/125) | S-11~14 관리자와 내장 서비스 노출 | 일반 회원 접근 차단, 정지·해제, 카탈로그 숨김 및 재배정 즉시 반영 |
+| 7 · [#125 완료](https://github.com/HoBaeBang/naruworks-platform/pull/125) | S-11~14 관리자와 내장 서비스 노출 | 일반 회원 접근 차단, 정지·해제, 카탈로그 숨김 및 재배정 화면 확인 |
 
-**실행 순서**　웹 2 → 3 → 4 → 5로 드라이브와 공유를 연결한다. 웹 6·7과 나루닥스 4.1 설계·병합 검증은 웹 2부터 병행할 수 있다. 4.2는 웹 2와 4.1 이후, 첨부는 웹 3 이후, 협업 통합은 웹 4·5 이후에 검증한다. 웹 7의 관리 화면을 확장해 전환 전 나루닥스 숨김과 감사를 검증한다.
+나루닥스의 초기 블록 편집과 서식·검색·첨부 이력은 [#130~145 반영 기록](https://github.com/HoBaeBang/naruworks-platform/blob/229ee57ad5b9271c5194d1cc0f5af3e67ed9e873/docs/04-CHECKLIST.md#화면별-준비-상태)에서 확인할 수 있다. 현재 남은 편집기 작업은 4.1~4.7에 정리했다.
 
 나루닥스 안의 캘린더 보기와 리마인더는 포함한다. 독립 캘린더·미리 알림·사진·메일 서비스는 추가하지 않는다.
 
@@ -66,14 +78,14 @@
 ## 0. 사전 결정 & 기반 준비 (Slice 0)
 - [x] [J안과 01번 종이배](02-DESIGN.md)의 기준 화면·로고·화면별 연동 범위를 [#112](https://github.com/HoBaeBang/naruworks-platform/pull/112)로 `develop`에 반영
 - [x] [#113](https://github.com/HoBaeBang/naruworks-platform/pull/113)에서 종이배, 공통 스타일, 로그인·홈·메뉴와 법적 문서 연결을 반영하고 [모의 API 브라우저 검사](../web/tests/home.spec.ts) 8건 통과
-- [ ] 드라이브까지 구현한 뒤 로그인·홈·드라이브를 J안과 대조하고 모바일·다크·한영 전환 및 키보드 탐색 확인
+- [ ] 로그인·홈·드라이브를 J안과 대조하고 모바일·다크·한영 전환 및 키보드 탐색 확인
 - [ ] `CO-02` Cloudflare 플랜 요청 본문 한도 확인 (분할 업로드 예외 필요 여부 확정)
 - [ ] `Q-091`(감사 기록 보관 기간), `Q-092`(전체 저장 용량 경보 임계치·알림 채널) 확정
 - [ ] 이용약관·개인정보처리방침 한·영 초안 및 오픈소스 라이선스 고지 문구 준비
 - [x] Rust 5-크레이트 워크스페이스(`naru-core`, `naru-adapters`, `naru-http`, `naru-api`, `naru-worker`) 빌드·테스트 통과
 - [x] PostgreSQL 빈 DB `sqlx migrate run` 및 초기 시드(카테고리: 문서·저장소 / 서비스: Litpage·나루 드라이브) 검증
 - [x] [PR CI](../.github/workflows/pr-ci.yml)에서 Rust 포맷·Clippy·테스트(PostgreSQL 통합 테스트 포함)와 프런트엔드 타입 검사·빌드 통과
-- [ ] [PR CI](../.github/workflows/pr-ci.yml)의 독립 마이그레이션·웹 lint·세 이미지 빌드가 `develop`에서도 통과하는지 확인
+- [x] [#157](https://github.com/HoBaeBang/naruworks-platform/pull/157)에서 추가한 [독립 마이그레이션·웹 린트·세 이미지 빌드](../.github/workflows/pr-ci.yml)가 머지 후 `develop`에서도 통과했다.
   - **DB**　백엔드 테스트와 분리한 빈 PostgreSQL 16 DB로 `DATABASE_URL`을 설정한 뒤 저장소 루트에서 `sqlx migrate run --source crates/naru-adapters/migrations`를 두 번 실행한다. 두 번째에는 새로 적용하는 항목이 없어야 한다.
   - **웹**　`web/`에서 `npm ci && npm run lint && npm run typecheck && npm run build`를 실행한다. Chromium 설치 후 `npm test`로 화면 회귀를 확인한다.
   - **이미지**　루트에서 `docker build --target naru-api -t naru-api:ci .`, `docker build --target naru-worker -t naru-worker:ci .`, `docker build -t naru-web:ci web`을 실행한다. [실행 계약](03-ARCHITECTURE.md#7-백그라운드-워커백업관측ci)에 따라 비루트 사용자, 저장 경로, 미리보기 도구와 Caddy 설정을 확인한다.
@@ -82,50 +94,54 @@
 
 ## 1. 인증·세션·공통 셸·프로필·탈퇴 (Slice 1)
 
-- [x] [웹 6차 브라우저 시험](../web/tests/profile.spec.ts)에서 표시 이름 검증·중복 안내, 언어·테마 저장과 재열기, 탈퇴 취소·완료·복구 안내를 모의 API로 확인했다. 실제 계정과 30일 보관 만료는 별도로 검증한다.
+- [x] [웹 6차 브라우저 시험](../web/tests/profile.spec.ts)에서 표시 이름 검증·중복 안내, 언어·테마 저장과 재열기, 탈퇴 취소·완료·복구 안내를 모의 API로 확인했다. 실제 계정 검증은 남아 있다.
 
 로그인·홈 회귀 검사는 `web/`에서 `npm ci` 후 `npx playwright install chromium --only-shell`, `npm test`로 실행한다. 브라우저의 API 응답을 대체하는 검사이므로 실제 Google·PostgreSQL 연동 확인과 구분한다. 푸터의 공개 문의 주소는 웹 빌드 설정 `VITE_SUPPORT_EMAIL`에서 읽는다.
 
 - [x] PKCE `S256` 단위 테스트와 모의 Google 인증·PostgreSQL 통합 테스트로 신규 가입, `returnTo` 복귀, 로그인 상태에서 인증 재시작 시 홈 이동 검증. 외부 주소로의 리다이렉트 차단 검증
-- [ ] 정지 회원의 Google 콜백에서 S-10 연결 및 로그인 복귀 확인. [모의 OIDC와 PostgreSQL 통합 시험](../crates/naru-http/tests/slice1_integration.rs)에서 세션 미발급·임시 쿠키 삭제·복구 헤더와 API 응답을 확인하고 [브라우저 시험](../web/tests/home.spec.ts)에서 한·영 전환, 모바일·키보드 복귀와 나루닥스 직접 진입 시 제자리 안내를 확인했다. `develop` 반영 대기.
-- [ ] 실제 Google OIDC 로그인으로 신규 가입 직후 승인 없이 사용 가능한지, 보호 URL·공유 링크로 복귀하는지, 로그인 상태에서 로그인 화면 접근 시 홈으로 이동하는지 확인. [모의 OIDC·PostgreSQL 통합 시험](../crates/naru-http/tests/slice1_integration.rs)에서 `/docs`, `/docs/{문서 UUID}`, `/profile/settings`로의 콜백 복귀와 알 수 없는 문서 경로의 홈 이동을 확인했다. 실제 Google 로그인 검증은 남아 있다.
+- [x] [모의 OIDC·PostgreSQL 통합 시험](../crates/naru-http/tests/slice1_integration.rs)에서 `/docs`, `/docs/{문서 UUID}`, `/profile/settings`로의 콜백 복귀와 잘못된 문서 경로의 홈 이동을 확인했다.
+- [x] 정지 회원의 모의 Google 콜백에서 S-10 연결 및 로그인 복귀 확인. [모의 OIDC와 PostgreSQL 통합 시험](../crates/naru-http/tests/slice1_integration.rs)에서 세션 미발급·임시 쿠키 삭제·복구 헤더와 API 응답을 확인하고 [브라우저 시험](../web/tests/home.spec.ts)에서 한·영 전환, 모바일·키보드 복귀와 나루닥스 직접 진입 시 제자리 안내를 확인했다.
+- [ ] 실제 Google OIDC 로그인으로 신규 가입 직후 승인 없이 사용 가능한지, 보호 URL·공유 링크로 복귀하는지, 로그인 상태에서 로그인 화면 접근 시 홈으로 이동하는지 확인
 - [x] 세션 갱신 후 기존 쿠키 무효화, 기기별 로그아웃, CSRF 헤더 누락 시 프로필 변경 거부 검증
-- [ ] HTTPS에서 세션 쿠키(`naru_session` `Secure; HttpOnly; SameSite=Lax; Path=/`)와 모든 변경 요청의 `X-CSRF-Token` 검증. [모의 인증·PostgreSQL 통합 시험](../crates/naru-http/tests/slice1_integration.rs)에서 `cookie_secure=true` 설정의 발급·갱신·삭제 응답 속성, 회전 전 CSRF 거부와 새 값으로 재갱신을 확인했다. 실제 HTTPS 연결과 전체 변경 API는 별도 검증 대상이다.
+- [x] [모의 인증·PostgreSQL 통합 시험](../crates/naru-http/tests/slice1_integration.rs)에서 `cookie_secure=true`로 발급·갱신·삭제 시 쿠키 속성, 회전 전 CSRF 거부와 새 값으로 재갱신을 확인했다.
+- [ ] HTTPS에서 세션 쿠키(`naru_session` `Secure; HttpOnly; SameSite=Lax; Path=/`)와 모든 변경 요청의 `X-CSRF-Token` 검증
 - [x] 단위 테스트로 세션 유휴 7일·최대 30일 만료 경계 검증
-- [ ] [주입 시계와 PostgreSQL 통합 시험](../crates/naru-http/tests/slice1_integration.rs)에서 유휴 7일·절대 30일 경계 1초 전 자동 조회·갱신 성공과 경계 시점 만료·폐기를 확인했다. `develop` 반영 대기.
+- [x] [주입 시계와 PostgreSQL 통합 시험](../crates/naru-http/tests/slice1_integration.rs)에서 유휴 7일·절대 30일 경계 1초 전 자동 조회·갱신 성공과 경계 시점 만료·폐기를 확인했다.
+- [x] [#158](https://github.com/HoBaeBang/naruworks-platform/pull/158)의 모의 세션 시험에서 프로필에 저장한 한·영과 라이트·다크 설정이 약관·개인정보처리방침을 열고 다시 연 8개 창에 적용됐다. 로그인 전 선택보다 계정 설정이 우선했다.
 - [ ] 로그인·비회원 링크·차단 안내 포함 전 화면 한·영 전환, 로그인 후 계정 언어 우선 적용
 - [ ] 공통 헤더(로고·서비스 전환·카테고리·회원 메뉴·관리자 전용 '관리') 및 공통 푸터(약관/개인정보 새 창, 이메일, 라이선스 팝업, `Dev. Aslan0`) 확인. [Chromium 시험](../web/tests/home.spec.ts)에서 로그인과 S-10 푸터의 라이선스 창을 키보드로 열고 Escape 또는 닫기 버튼으로 닫으면 호출 버튼에 초점이 복귀하는지 확인했다.
 - [x] 프로필 변경 API와 탈퇴 후 보관 기간 내 재가입 시 복구 표시값(`dataRestored`) 검증
 - [ ] 프로필에서 Google 정보 읽기 전용, 표시 이름 규칙(한·영·숫자, 가중치 2~20, 중복·빈 값 불가), 언어·테마 계정 저장 및 법적 문서 적용, 드라이브 사용량 표시(한도 제외) 확인
-- [ ] 프로필 → 계정 설정 → 탈퇴 완료 안내 → 로그인 이동 확인. `Asia/Seoul` 자정 기준 달력 30일 보관·이름 예약, 보관 중 재가입 시 복구 안내 모달, 만료 후 별도 안내 없는 신규 가입 확인 *([만료 통합 검사](../crates/naru-http/tests/retention_expiry.rs)에서 새 회원 UUID, 복구 여부, 표시 이름 해제와 감사 기록 보존을 확인한다. 실제 계정 검증은 별도다.)*
+- [x] [#153](https://github.com/HoBaeBang/naruworks-platform/pull/153)의 [만료 통합 검사](../crates/naru-http/tests/retention_expiry.rs)에서 서울 자정 기준 30일 보관과 이름 예약·해제, 만료 후 새 회원 UUID 발급과 복구 표시 해제를 확인했다. 탈퇴 즉시 받은 공유를 회수했고 만료 직전 재가입해도 복구되지 않았다. 본인이 부여한 공유는 보관 중 보기만 허용했고 재가입 후 기존 권한이 복구됐다.
+- [ ] 실제 계정으로 프로필 → 계정 설정 → 탈퇴 완료 안내 → 로그인 이동을 확인한다. 보관 중 재가입 시 복구 안내가 나오고 만료 후 신규 가입 시에는 나오지 않는지 확인한다.
 
 ---
 
 ## 2. 나루 드라이브 핵심 & 휴지통 (Slice 2)
 
-**FR-DRV-003 검증 기록**　아래 업로드 3개 항목은 `develop` 반영 전까지 미체크로 둔다. 운영 프록시 한도(`CO-02`)는 별도 확인 대상이다.
+**FR-DRV-003 검증 기록**　격리 환경에서 업로드 한도와 취소·복구를 검증했다. 운영 프록시의 요청 크기 한도(`CO-02`)는 별도 확인 대상이다.
 
 - [웹 3차 검사](../web/tests/transfers.spec.ts)는 `web/`에서 `npx playwright test transfers.spec.ts`로 실행한다. Chromium과 모의 API로 폴더 내 1 B 파일 전송, 빈 파일·1 GiB 초과 파일의 상대 경로와 사유, 전부 제외한 뒤 재선택을 확인한다. 단일 요청과 프록시 `413` 후 분할 전송에서 진행률 없이 취소하고 다시 선택할 수 있다. 서버의 `FILE_TOO_LARGE` 응답은 분할로 우회하지 않는다.
 - [2 KiB 통합 검사](../crates/naru-http/tests/slice2_drive_integration.rs)는 테스트용 PostgreSQL의 `DATABASE_URL`을 준비한 뒤 루트에서 `cargo test -p naru-http --test slice2_drive_integration`으로 실행한다. 파트 누락, 신고 크기 불일치, 같은 길이의 내용 교체, 조립 중 기록 변경, 중복 완료와 취소 경합을 검증한다.
 - [실제 한도 검사](../crates/naru-http/tests/drive/check-boundaries.sh)는 평소 검사에서 제외한다. Docker, Python 3, OpenSSL, `ps`와 임시 공간 2 GiB 이상을 준비하고 루트에서 `bash crates/naru-http/tests/drive/check-boundaries.sh`를 실행한다. 별도 PostgreSQL 16 컨테이너, 합성 세션과 임시 저장소로 실제 Axum 경로를 호출한다. 단일·분할 전송 중 연결을 끊고 분할 세션은 취소한 뒤 목록과 임시 파일을 확인한다.
-- 2026-12-14 macOS 실측에서 0 B는 `422`, 1 B와 1 GiB는 `201`, 1 GiB + 1 B는 `413`이었다. [별도 클라이언트](../crates/naru-http/tests/drive/boundaries.py)가 시작 위치에 따라 서로 다른 합성 데이터를 64 KiB씩 생성하고 전송하면서 SHA-256을 계산한다. RSS 측정 후 실제 저장 객체를 64 KiB씩 읽어 1 B와 1 GiB 모두 전송·저장 해시가 일치함을 확인했다. 첫 경계 요청 직전과 전송 중 8 MiB 간격, 각 응답 시점에 `ps`로 Axum 서버 PID의 RSS만 측정했다. 기준 19,664 KiB, 최대 관측 23,680 KiB, 증가 4,016 KiB였다. 증가분이 65,536 KiB를 초과하면 실패한다. 표본 사이의 순간 최대치는 측정하지 않는다.
+- 2026-12-14 통합 검증 시 macOS 실측에서 0 B는 `422`, 1 B와 1 GiB는 `201`, 1 GiB + 1 B는 `413`이었다. [별도 클라이언트](../crates/naru-http/tests/drive/boundaries.py)가 시작 위치에 따라 서로 다른 합성 데이터를 64 KiB씩 생성하고 전송하면서 SHA-256을 계산한다. RSS 측정 후 실제 저장 객체를 64 KiB씩 읽어 1 B와 1 GiB 모두 전송·저장 해시가 일치함을 확인했다. 첫 경계 요청 직전과 전송 중 8 MiB 간격, 각 응답 시점에 `ps`로 Axum 서버 PID의 RSS만 측정했다. 기준 19,600 KiB, 최대 관측 21,488 KiB, 증가 1,888 KiB였다. 증가분이 65,536 KiB를 초과하면 실패한다. 표본 사이의 순간 최대치는 측정하지 않는다.
 
 - [x] #115에서 경로·목록 추가 조회, 빈 폴더, 생성·중복·이름 변경·루트 이동, 세션 만료, 모바일 상세 확인
-- [ ] 왼쪽 서비스 전환과 드라이브 상단 3개 탭(내 드라이브·공유받은 파일·휴지통), 단건 조작 전용(체크박스 없음), 5열 테이블·브레드크럼 확인 *(목록·경로·상세 웹 2차 반영, 공유받은 파일은 웹 4차 반영)*
+- [x] [드라이브 화면 시험](../web/tests/drive.spec.ts)과 [실서버 시험](../web/tests/drive-browser.mjs)에서 폴더 경로, 내 드라이브·공유받은 파일·휴지통 탭, 체크박스 없는 단건 조작과 목록 5열을 확인했다. [서비스 전환과 사이드바](../web/tests/docs/visibility.mjs)도 대조했다.
 - [x] 폴더 생성·이름 변경·이동(빈 이름·동일 위치 중복·자기 하위 이동 거부) *(백엔드 API·PG E2E 검증 완료)*
 - [x] 업로드 한도를 2,048 B로 낮춘 통합 테스트에서 스트리밍 업로드·다운로드, 빈 파일(`422`)·한도 초과(`413`) 거부, 임시 파일 정리 검증
-- [ ] 실제 한도에서 1 B ~ `1,073,741,824 B`(1 GiB) 허용, `0 B`(`422`)·`1,073,741,825 B`(`413`) 거부, 업로드 중 메모리 증가 ≤ 64 MiB 실측
+- [x] 실제 한도에서 1 B ~ `1,073,741,824 B`(1 GiB) 허용, `0 B`(`422`)·`1,073,741,825 B`(`413`) 거부, 업로드 중 서버 RSS 표본 증가 ≤ 64 MiB 실측
 - [x] 폴더 업로드 API에서 하위 구조 보존, 빈 파일·한도 초과 파일 제외, 이름 충돌 시 `(1)`·`(2)` 자동 부여 검증
-- [ ] 폴더 업로드 화면에서 0 B·1 GiB 초과 파일만 제외하고 사유와 목록을 안내하는지 확인
-- [ ] 업로드 UI: 단일·분할 예외 모두 진행률(%) 없이 '업로드 중' + 취소만 표시, 중단·실패 시 부분 파일 미노출 및 임시 파일 정리
+- [x] 폴더 업로드 화면에서 0 B·1 GiB 초과 파일만 제외하고 사유와 목록을 안내하는지 확인
+- [x] 단일·분할 업로드 화면에서 진행률 없이 ‘업로드 중’과 취소만 표시했다. 중단·실패 뒤 부분 파일이 노출되지 않고 임시 파일이 정리되는지 별도로 확인했다.
 - [x] [웹 2차 모의 API 검사](../web/tests/drive.spec.ts)로 선택한 파일의 상세 영역에서 텍스트·이미지·PDF 보기, 미지원 형식의 메타데이터 표시, 변환 실패와 다운로드 제한 처리 확인
-- [ ] `FR-DRV-008`　[내 드라이브](assets/thumbnails/drive.png)·[공유받은 파일](assets/thumbnails/shared.png) 마우스 호버와 터치 생략을 검증한다. `develop` 반영 전이다.
+- [x] `FR-DRV-008`　[내 드라이브](assets/thumbnails/drive.png)·[공유받은 파일](assets/thumbnails/shared.png) 마우스 호버와 터치 생략을 검증했다.
   - [PostgreSQL 16 통합 검사](../crates/naru-http/tests/slice3/preview.rs)는 전용 시험 DB와 Poppler·FFmpeg를 준비하고 `cargo test -p naru-http --test slice3_sharing_admin_integration`으로 실행한다. 이미지·PDF 첫 쪽·동영상 첫 장면, 다운로드 제한·권한 회수·휴지통, 손상 파일 재시도, 새 버전·충돌 사본, 이전 썸네일 정리 실패와 중복 처리를 확인한다.
   - [Chromium 검사](../web/tests/thumbnails.spec.ts)는 `web/`에서 `npx playwright test thumbnails.spec.ts`로 실행한다. 모의 API로 목록 선요청 차단, 행 전환과 늦은 응답 무시, 미준비·문서의 형식 아이콘, 공유 회수와 터치 생략을 확인한다.
 - [x] 휴지통 이동·목록·다운로드 차단·단건 복원 API 검증(원폴더 소멸 시 루트 복원)
-- [ ] 삭제 확인창과 휴지통 5열(수정일 없음) 확인. 휴지통 이동 직후 회원 공유·공개 링크 차단 및 복원 후 재개 검증
-  - [공통 휴지통 시험](../web/tests/drive-browser.mjs)을 아래 회원 공유·공개 링크 연동 시험에서 실행한다. 상단 탭과 두 목록의 데이터 5열, 삭제 취소·확정, 남은 일수와 원래 위치를 확인한다. 이동 직후 회원의 저장·읽기·다운로드와 비회원의 링크 조회·열람·다운로드가 차단되고, 링크 중단·삭제와 같은 안내가 표시되는지 확인한다. 단건 복원 후 기존 편집 권한과 저장 내용, 같은 주소의 이미지 열람과 다운로드 제한을 다시 검사한다. `develop` 반영 전이다.
-- [ ] `Asia/Seoul` 자정 경계 30일 만료 시 휴지통·탈퇴 데이터 자동 영구 삭제(탈퇴 보관 중에도 휴지통 시계 계속 진행) *([만료 통합 검사](../crates/naru-http/tests/retention_expiry.rs)에서 날짜 경계, 늦게 만료되는 하위 항목 복원, 원장과 삭제의 원자성, 동시 실행과 객체 회수 재시도를 확인한다. `develop` 반영 후 완료 판정)*
+- [x] 삭제 확인창과 휴지통 5열(수정일 없음) 확인. 휴지통 이동 직후 회원 공유·공개 링크 차단 및 복원 후 재개 검증
+  - [공통 휴지통 시험](../web/tests/drive-browser.mjs)을 아래 회원 공유·공개 링크 연동 시험에서 실행한다. 상단 탭과 두 목록의 데이터 5열, 삭제 취소·확정, 남은 일수와 원래 위치를 확인한다. 이동 직후 회원의 저장·읽기·다운로드와 비회원의 링크 조회·열람·다운로드가 차단되고, 링크 중단·삭제와 같은 안내가 표시되는지 확인한다. 단건 복원 후 기존 편집 권한과 저장 내용, 같은 주소의 이미지 열람과 다운로드 제한을 다시 검사한다.
+- [x] `Asia/Seoul` 자정 기준으로 휴지통 이동일·탈퇴일을 1일째로 세어 30일 보관 뒤 만료 처리한다. [만료 통합 검사](../crates/naru-http/tests/retention_expiry.rs)에서 탈퇴 보관 중에도 휴지통 기한이 계속 흐르는지, 나중에 만료되는 하위 항목의 복원, 원장 기록과 삭제의 원자성, 동시 실행과 객체 회수 재시도를 확인했다. Unix 외 환경에서는 저장 객체를 삭제하지 않고 대기열에 보존한다.
 
 ---
 
@@ -134,9 +150,9 @@
 ### API와 저장소 검증
 
 - [x] 활동 회원의 전체 이메일 완전 일치(대소문자 무시) 조회, 본인 공유 거부, 보기·편집 권한 변경 검증
-- [ ] 「공유받은 파일」 [목록·권한 시험](../crates/naru-http/tests/docs_sync.rs)과 [브라우저 시험](../web/tests/sharing.spec.ts)에서 자동 조회 시 유휴 기한 유지와 공유 회수 후 미리보기·자동 조회 종료를 확인했다. `develop` 반영 대기.
+- [x] 「공유받은 파일」 [목록·권한 시험](../crates/naru-http/tests/docs_sync.rs)과 [브라우저 시험](../web/tests/sharing.spec.ts)에서 자동 조회 시 유휴 기한 유지와 공유 회수 후 미리보기·자동 조회 종료를 확인했다.
 - [x] 「공유받은 파일」 조회, 편집 충돌 시 원본 폴더에 `이름 (충돌 사본)` 생성, 원본 소유자 소유권·충돌 편집자 접근 및 최근 10개 버전 유지 검증
-- [ ] 30일 경과 버전의 조회 제외와 저장소 정리 시점 검증 *([PostgreSQL 통합 검사](../crates/naru-http/tests/drive_revision_retention.rs)에서 30일 경계, 추가 저장 없이 만료된 버전 정리, 현재 버전·공유·충돌 사본·복원 ZIP 보호, 저장 롤백, 배치 상한, 저장소 복구 후 재시도를 확인한다. `develop` 반영 후 완료 판정)*
+- [x] [#149](https://github.com/HoBaeBang/naruworks-platform/pull/149)의 [일반 파일 버전 통합 검사](../crates/naru-http/tests/drive_revision_retention.rs)에서 최신 10개와 30일 보관 경계, 새 저장 없이 만료된 버전의 조회 제외와 정리를 확인했다. 현재 버전·공유·충돌 사본·복원 ZIP 보호, 저장 롤백, 배치 상한, 저장소 복구 후 재시도도 검증했다.
 - [x] 공개 링크 생성·활성화·비활성화와 다운로드 허용 전환, 열 수 없는 링크의 동일 오류 응답 검증
 - [x] 다운로드 금지 회원·비회원 및 소유자 탈퇴 보관 중 공유의 원본 다운로드 `403` 차단과 화면용 보기 허용 검증
 - [x] 관리자 API에서 비관리자 접근 거부, 회원 목록 20명 고정 페이지, 본인 정지 차단, 회원 정지·해제와 열린 세션 갱신 차단 검증
@@ -152,48 +168,50 @@
 ### 화면과 서비스 연동 검증
 
 - [x] [웹 4차 브라우저 시험](../web/tests/sharing.spec.ts)에서 회원 공유 설정·변경·회수, 다운로드 제한, 연속 저장과 충돌 사본 안내, 권한 회수 후 본문 숨김을 모의 API로 확인했다.
-- [ ] 실제 두 계정으로 회원 공유 화면의 기본 권한 '보기', 편집 선택, 공유 후 화면 유지·목록 갱신, 「공유받은 파일」에서 지원 형식 즉시 편집 확인
+- [x] 격리 서버의 합성 회원 2명으로 기본 보기 권한, 편집 전환, 공유 창 유지와 목록 갱신, 「공유받은 파일」에서 텍스트 파일 즉시 편집을 확인했다.
   - [회원 공유 브라우저 시험](../web/tests/member-sharing-live.mjs)은 [기존 연동 시험 환경](../crates/naru-http/tests/docs/browser.rs)에서 합성 회원 두 명의 Chromium 세션을 분리한다. 소유자가 올린 텍스트 파일에 보기 권한을 부여하고 다운로드·편집 차단을 확인한다. 공유 창을 유지한 채 편집으로 변경한 뒤 수신자의 저장 내용이 소유자에게 보이는지, 회수 후 열어 둔 편집기의 저장과 다시 읽기가 차단되는지 확인한다.
   - 같은 편집 회원이 두 탭에서 동일한 원본을 열고 서로 다른 본문을 순서대로 저장한다. 뒤늦게 저장한 탭의 충돌 사본 안내와 파일명을 확인한 후 소유자와 편집자가 새로 고침해 원본과 사본에 각각 다른 내용이 보존됐는지 확인한다.
-  - 전용 PostgreSQL 16 시험 DB와 웹 의존성·Chromium을 준비한 뒤 저장소 루트에서 `cargo test -p naru-http --test docs_sync browser_live_member_sharing -- --ignored --test-threads=1`로 실행한다. 실제 Axum·Vite 서버와 임시 스키마·저장소를 사용한다. `develop` 반영 전이다.
+  - 전용 PostgreSQL 16 시험 DB와 웹 의존성·Chromium을 준비한 뒤 저장소 루트에서 `cargo test -p naru-http --test docs_sync browser_live_member_sharing -- --ignored --test-threads=1`로 실행한다. 실제 Axum·Vite 서버와 임시 스키마·저장소를 사용한다.
 - [x] [공개 링크 브라우저 시험](../web/tests/public.spec.ts)에서 소유자 설정·복사·비활성화·삭제, 비회원 전용 열람, 한영 전환, PDF 이동과 다운로드 제한, 열람 불가 안내를 모의 API로 확인했다.
-- [ ] 실제 두 브라우저에서 공개 링크 주소 복사·다운로드 허용 토글, 만료·비밀번호 없는 보기 전용 화면과 편집 차단, 다운로드 금지 시 이미지·PDF 쪽 표시 확인
+- [x] 소유자와 비회원의 Chromium 세션을 분리해 주소 복사, 다운로드 허용 전환, 만료·비밀번호 설정 없는 읽기 전용 화면과 편집 차단, 다운로드 제한 이미지·PDF 표시를 확인했다.
   - [공개 링크 연동 시험](../web/tests/public-links-live.mjs)은 위 시험 환경에 Poppler의 `pdftoppm`을 준비하고 `cargo test -p naru-http --test docs_sync browser_live_public_links -- --ignored --test-threads=1`로 실행한다. 소유자의 복사 결과는 시험 페이지 메모리에서만 보관한다. 세션이 없는 별도 Chromium 컨텍스트로 열어 이미지 축소본, [PDF 쪽 이동](assets/public-links/visitor-header.png), 다운로드 금지·허용·재차단과 편집 차단을 확인한다.
-- [ ] 꺼짐·휴지통·삭제·탈퇴 삭제 등 불가 사유와 무관한 비회원 단일 안내 확인
-  - 공개 링크 끄기·파일의 휴지통 이동·링크 삭제 때 비회원에게 같은 안내가 표시되는지 확인했다. 파일 영구 삭제와 탈퇴 삭제는 이 시험에 포함하지 않는다.
-- [ ] 비회원 링크 헤더에 로그인 버튼 표시, 로고·카테고리·서비스 전환 클릭 시 로그인 화면 이동 확인
-  - [좁은 화면](assets/public-links/visitor-mobile.png)에서 한영 전환과 헤더 네 경로의 로그인 화면 이동을 확인했다. 실제 Google 계정은 사용하지 않았다. `develop` 반영 전이다.
+- [x] 공개 링크 끄기·파일의 휴지통 이동·링크 삭제 시 비회원에게 같은 열람 불가 안내가 표시됐다.
+- [ ] 파일 영구 삭제와 소유자 탈퇴에 따른 데이터 삭제 후에도 동일한 열람 불가 안내가 표시되는지 확인한다.
+- [x] 비회원 링크 헤더에 로그인 버튼 표시, 로고·카테고리·서비스 전환 클릭 시 로그인 화면 이동 확인
+  - [좁은 화면](assets/public-links/visitor-mobile.png)에서 한영 전환과 헤더 네 경로의 로그인 화면 이동을 확인했다. 실제 Google 계정은 사용하지 않았다.
   - [공개 링크 로그인 복귀 검사](../web/tests/public-login.spec.ts)는 `web/`에서 `npx playwright test public-login.spec.ts`로 실행한다. 모의 로그인 성공 후 같은 탭에서 원래 링크로 한 번만 돌아가며 계정 언어를 우선 적용하는지 확인한다. 로그인 요청·쿼리·영구 저장소에 공유 키가 남지 않는지, 인증 취소·계정 정지·다른 탭·5분 만료·손상·불일치 시 복귀가 차단되는지 확인한다.
 - [x] [웹 7차 브라우저 시험](../web/tests/admin.spec.ts)에서 일반 회원 홈 이동, [회원 목록](assets/admin/members.png) 20명 고정 페이지, 정지 취소·확인과 해제, [서비스 노출 전환](assets/admin/services.png), [카테고리](assets/admin/categories.png) 중복·삭제 차단과 재배정을 모의 API로 확인했다.
 - [x] PostgreSQL 통합 시험에서 나루닥스 숨김·노출, 감사 기록, 기존 오픈소스 API 호환, 드라이브 제외, 일반 회원 및 CSRF 거부, 홈 타일 중복 방지를 확인했다.
-- [ ] 정지 확인창, 정지 후 **5분 이내** 열린 세션 갱신·나루닥스 진입 차단, 탈퇴·재가입 시 정지 유지 확인. [실서버 시험](../web/tests/docs/visibility.mjs)에서 정지 취소·확정, 문서 직접 접근 거부와 본문 미노출, 브라우저 시계를 4분 5초 진행한 뒤 자동 갱신 거부, 해제 후 활동 상태와 [감사 기록](../crates/naru-http/tests/docs/browser.rs)을 확인했다. 탈퇴·재가입과 기존 편집 연결 종료는 별도 시험이다. `develop` 반영 대기.
-- [ ] 관리 대상 서비스 숨김 시 전 회원 메뉴·진입 즉시 차단과 기존 드라이브 결과물 유지 확인. [나루닥스 실서버 시험](../web/tests/docs/visibility.mjs)에서 관리자 화면으로 숨김·재노출한 뒤 일반 회원의 홈·서비스 전환·드라이브 사이드바, 직접 진입 차단, 같은 파일과 본문 복구 및 감사 기록을 확인한다. 열어 둔 메뉴는 다음 카탈로그 조회까지 남을 수 있다. 기존 타일로 진입하거나 열린 생성 화면에서 저장하면 서버가 거부하고 메뉴를 갱신한다. `cargo test -p naru-http --test docs_sync browser_live_visibility -- --ignored`로 재현한다. `develop` 반영 대기.
-- [ ] 배정된 카테고리 삭제 차단 대화상자와 카테고리·서비스 변경 후 홈·헤더 즉시 반영 확인. [실서버 시험](../web/tests/docs/visibility.mjs)에서 카테고리 추가·이름 변경, 나루닥스 배정, 삭제 차단 후 원본 유지, 기존 카테고리로 재배정 후 삭제를 검증했다. 관리자 저장 직후 카탈로그 갱신과 다른 회원의 재조회 뒤 헤더·홈 필터를 비교했다. 위와 같은 명령으로 재현한다. `develop` 반영 대기.
+- [x] 정지 후 **5분 이내**에 세션 갱신과 나루닥스 진입을 차단했다. [실서버 시험](../web/tests/docs/visibility.mjs)에서 정지 취소·확정, 문서 직접 접근 거부와 본문 미노출, 브라우저 시계를 4분 5초 진행한 뒤 자동 갱신 거부, 해제 후 활동 상태와 [감사 기록](../crates/naru-http/tests/docs/browser.rs)을 확인했다. 보관 중 복구 시 정지 유지는 [모의 OIDC 시험](../crates/naru-http/tests/slice1_integration.rs), 기존 연결 종료는 [기기별 시험](../web/tests/docs/devices.mjs)에서 확인했다.
+- [x] [#160](https://github.com/HoBaeBang/naruworks-platform/pull/160)의 [나루닥스 실서버 시험](../web/tests/docs/visibility.mjs)에서 관리자 화면으로 숨김·재노출한 뒤 일반 회원의 홈·서비스 전환·드라이브 사이드바, 직접 진입 차단, 같은 파일과 본문 복구 및 감사 기록을 확인했다. 기존 타일로 진입하거나 열린 생성 화면에서 저장하면 서버가 거부하고 메뉴를 갱신한다. `cargo test -p naru-http --test docs_sync browser_live_visibility -- --ignored`로 재현한다.
+- [x] [실서버 시험](../web/tests/docs/visibility.mjs)에서 카테고리 추가·이름 변경, 나루닥스 배정, 삭제 차단 후 원본 유지, 기존 카테고리로 재배정 후 삭제를 검증했다. 관리자 저장 직후 카탈로그 갱신과 다른 회원의 재조회 뒤 헤더·홈 필터를 비교했다. 위와 같은 명령으로 재현한다.
+- [ ] 다른 회원이 열어 둔 홈·헤더·사이드바에서 서비스 숨김과 카테고리 변경이 별도 조작 없이 즉시 반영되는지 확인한다. 지금은 서버가 숨김 직후 접근을 차단해도 다음 조회까지 기존 메뉴가 남을 수 있다.
 
 ---
 
 ## 4. 나루닥스 내장 편집기 (Slice 4)
 
-[제품 범위](01-SPEC.md#23-나루닥스-naru-docs)와 [기술 설계](03-ARCHITECTURE.md#44-나루닥스-문서와-드라이브)를 기준으로 한다. 아래는 구현 순서다. 각 단계는 저장소·API·화면·회귀 검증을 함께 검토할 수 있는 크기의 PR로 나눈다. 첫 문서가 열려도 4.3~4.7 검증이 남는다.
+[제품 범위](01-SPEC.md#23-나루닥스-naru-docs)와 [기술 설계](03-ARCHITECTURE.md#44-나루닥스-문서와-드라이브)를 기준으로 한다. 4.1~4.3의 완료 항목은 격리된 시험 환경에서 검증한 범위다. 데이터베이스·협업·이관과 운영 전환은 4.4~4.7에 별도로 기록한다.
 
 ### 4.1 문서 모델과 동시 편집 검증
 
 [저장 계약과 실험 결과](03-ARCHITECTURE.md#441-공동-편집-시험과-저장-계약)에 브라우저에서 확인한 동작과 미검증 범위를 구분했다. 다음 명령으로 결과를 재현한다.
 
 - **편집·병합**　`web/`에서 `npm ci`, `npx playwright install chromium --only-shell`, `npm run typecheck`, `npx playwright test tests/docs --repeat-each=10`을 차례로 실행한다. 세 시나리오를 각각 10회 확인한다. `npm test`에도 각 시나리오가 포함된다.
-- **두 브라우저와 실제 서버**　위 웹 의존성과 Chromium, 테스트용 PostgreSQL의 `DATABASE_URL`을 준비한다. 루트에서 `cargo test -p naru-http --test docs_sync browser_live -- --ignored --nocapture --test-threads=1`을 실행한다. [통합 검사](../crates/naru-http/tests/docs/browser.rs)가 임시 스키마·회원·세션·문서를 만들고 Axum과 Vite를 띄운다. PR CI의 백엔드 작업에서도 별도로 실행한다.
+- **두 브라우저와 실제 서버**　위 웹 의존성과 Chromium, 테스트용 PostgreSQL의 `DATABASE_URL`을 준비한다. 루트에서 `cargo test -p naru-http --test docs_sync browser_live -- --ignored --nocapture --test-threads=1`을 실행한다. [통합 검사](../crates/naru-http/tests/docs/browser.rs)가 임시 스키마·회원·세션·문서를 만들고 Axum과 Vite를 띄운다. 통합 검증에서는 관리자·공유·문서 연동 11묶음이 통과했다. CI에서도 묶음별 90초 제한을 유지하고 순서대로 실행한다.
 - **이관 자료**　Node.js 26 환경의 `services/litpage/`에서 `pnpm --filter '@nc/server...' install --frozen-lockfile --ignore-scripts`를 실행한다. 저장소 루트로 돌아와 `node --test web/tests/docs/litpage-export.mjs`로 [합성 문서 대조](03-ARCHITECTURE.md#442-litpage-내보내기-대조)를 확인한다. 이 검사는 별도 실행하며 임시 SQLite와 가상 첨부만 사용한다.
 - **문단 저장과 구독**　테스트용 PostgreSQL에 `DATABASE_URL`을 연결하고 저장소 루트에서 `cargo test -p naru-http --test docs_sync`를 실행한다. DB 연결 설정이 없으면 통합 검사를 건너뛴다.
 
 - [x] 문단 단위 PostgreSQL 저장, 중복 승인, 동시 변경 충돌, 일반 파일 편집 차단, WebSocket 재접속과 공유 회수·기기별 세션 삭제·정지 시 연결 종료를 [통합 시험](../crates/naru-http/tests/docs_sync.rs)으로 확인한다.
 - [x] [HTTP·WebSocket 재접속 시험](../crates/naru-http/tests/docs/recovery.rs)에서 일반 텍스트의 같은 위치 동시 삽입, 범위 보정, 겹치는 삭제 거부, 서버 재시작 뒤 중복 승인과 변경 문단 복구, 공유 회수 후 재시도 차단을 확인한다.
-- [ ] `FR-DOC-001`　[기기별 브라우저 시험](../web/tests/docs/devices.mjs)에서 세션 갱신 후 재연결·저장, 로그아웃한 기기의 두 탭 본문 제거, 다른 기기 연결과 저장 유지, 서비스 숨김·재노출, 정지 후 5분 이내 차단과 직접 진입 시 제자리 안내를 확인했다. [HTTP·WebSocket 시험](../crates/naru-http/tests/docs_sync.rs)에서 로그아웃한 세션의 재접속·편집 거부와 자동 변경 조회·구독의 유휴 7일 기한 유지를 확인했다. `develop` 반영 대기.
+- [x] `FR-DOC-001`　[기기별 브라우저 시험](../web/tests/docs/devices.mjs)에서 세션 갱신 후 재연결·저장, 로그아웃한 기기의 두 탭 본문 제거, 다른 기기 연결과 저장 유지, 서비스 숨김·재노출, 정지 후 5분 이내 차단과 직접 진입 시 제자리 안내를 확인했다. [HTTP·WebSocket 시험](../crates/naru-http/tests/docs_sync.rs)에서 로그아웃한 세션의 재접속·편집 거부와 자동 변경 조회·구독의 유휴 7일 기한 유지를 확인했다.
 - [ ] 문서·문단 저장 구조에 블록 트리·행·첨부 ID, 참조, 하위 접근 규칙과 복원 버전을 추가한다. 서식·트리 변경의 병합과 권한별 변경 전송을 검증한다.
-- [ ] `DOC-C5`　두 브라우저에서 같은 위치 한글 조합, 이동 중 삭제, 분리된 입력의 역순·중복 전달과 재열기를 검증한다.
+- [ ] `DOC-C5`　아래에서 확인한 한글 동시 입력에 이어 이동 중 삭제, 분리된 입력의 역순·중복 전달과 재열기를 검증한다.
 - [x] [공동 편집 시험 화면](assets/docs/live.png)에서 ProseMirror를 실제 서버에 연결해 같은 위치의 한글 조합, 연결 복구, 승인 응답 유실 후 재시도, 최신 상태 재열기, 겹친 수정 보류와 공유 회수 후 본문 제거를 검증했다.
 - [ ] 운영 편집기에서 복원 버전 재열기와 미승인 변경 복구를 확인하고 실기기 한글 조합 중에도 검증한다.
 - [ ] `DOC-IO`　Litpage 원본과 내보내기 샘플을 준비하고 블록·속성·보기·관계·댓글·권한·첨부별 변환 및 보존 가능 범위를 기록한다. 누락 데이터와 미지원 타입도 포함한다.
-- [ ] 현재 `oss` 전용 노출 API와 감사 동작을 확인하고 `native` 나루닥스 등록·권한·회귀 테스트, 신규 설치와 기존 DB 업그레이드·롤백 절차를 설계한다.
+- [x] [#157](https://github.com/HoBaeBang/naruworks-platform/pull/157)에서 빈 PostgreSQL 16에 마이그레이션 24건을 순서대로 적용하고 재실행 시 추가 적용이 없음을 확인했다. 기존 설치를 재현한 별도 DB에서는 Litpage의 카테고리·숨김 설정을 유지했고 같은 카테고리에 `native` 나루닥스가 비노출 상태로 한 번만 등록됐다.
+- [ ] 기존 설치의 서비스 전환·롤백 절차를 정리하고 4.7에서 실제 카탈로그·권한·감사 기록을 대조한다.
 
 ### 4.2 첫 문서 생성부터 드라이브 재열기까지
 
@@ -203,6 +221,7 @@
 - [x] `FR-DOC-003` · `FR-DRV-005`　S-04에서 제목과 여러 줄의 본문을 저장한다. S-05에서 같은 문서 ID·제목·본문·승인 순번을 확인하고 언어·테마 변경 후 새로고침한다. 공통 저장 처리의 응답 유실 재시도와 충돌 보류는 4.1에서 검증한다.
 - [x] [편집 화면](assets/packages/editor.png)과 [모바일 화면](assets/packages/mobile.png)에서 소유자 복원 ZIP을 확인한다. 실제 브라우저에서 다운로드, 저장 승인 응답 유실 후 같은 ID 재시도, 모의 충돌 응답에 따른 보류와 ZIP 비활성화를 확인한다.
 - [x] [패키지 통합 시험](../crates/naru-http/tests/docs/packages.rs)에서 승인 후 라우터와 저장소를 다시 구성하고 저장 경로 오류·재시도, 늦은 작업과 중복 발행, 제목 변경, 10개 보관과 파일 정리를 확인한다. ZIP의 JSON·Markdown·문단 CSV와 SHA-256을 대조하고 비소유자·서비스 숨김 상태에서 다운로드가 차단되는지 확인한다.
+- [x] [#157](https://github.com/HoBaeBang/naruworks-platform/pull/157)의 격리 컨테이너에서 PostgreSQL만 중단하자 Caddy 경유 `/livez`는 200을 유지하고 `/readyz`는 503을 반환했다. DB 재시작 후 API와 웹을 재시작하지 않아도 두 경로 모두 200으로 복구됐다.
 - [ ] 실제 배포 환경에서 API·워커 중단과 재기동을 검증한다. 이후 블록·DB 표·협업 기록·첨부가 추가될 때마다 패키지를 확장하고 ZIP 가져오기와 버전 복원을 검증한다.
 
 ### 4.3 블록 편집기와 페이지
@@ -238,9 +257,9 @@
 - [x] `DOC-A2`　[브라우저 시험](../web/tests/docs/source.mjs)에서 [코드 구문 강조와 수식·Mermaid 표시](assets/source/desktop.png), [원문 편집](assets/source/editor.png), 오류 수정·저장·재열기, 다이어그램 이동과 [모바일 미리보기](assets/source/mobile.png)를 확인했다.
 - [x] `DOC-A2`　[다중 서식 API 시험](../crates/naru-http/tests/docs/format_ranges.rs)에서 보기 전용 권한, 재전송과 기준 순번 충돌, 이모지 경계, 대상 중복·누락, 원문 블록 보호와 일괄 실행 취소·다시 실행을 확인했다.
 - [x] `DOC-A2`　[브라우저 시험](../web/tests/docs/ranges.mjs)에서 [여러 문단의 부분 선택](assets/ranges/desktop.png), 역방향 드래그와 단축키, Shift 클릭과 링크, 두 탭 동기화, [모바일 문단 선택](assets/ranges/mobile.png)과 [배경색 저장 후 재열기](assets/ranges/result.png)를 확인했다.
-- [ ] `DOC-A3`　[목차 API 시험](../crates/naru-http/tests/docs/toc.rs)으로 편집 권한·순번 충돌·재전송, 빈 본문과 자식 제한, 실행 취소·다시 실행, 다중 복제, 복원 ZIP의 JSON·CSV·Markdown을 확인한다.
-- [ ] `DOC-A3`　[목차 브라우저 시험](../web/tests/docs/toc.mjs)으로 [제목 단계와 문서 순서](assets/toc/desktop.png), 검색·메뉴·빈 상태, 중복 제목과 접힌 토글 탐색, 보기 전용 탭의 변경 반영, 충돌 시 초안 보존과 [모바일 재열기](assets/toc/mobile.png)를 확인한다.
-- [ ] `DOC-A3`　목차·경로·다단·탭 순서와 본문을 저장하고 동기화 블록의 양방향 변경, 연결 해제, 원본 권한 회수와 순환 차단을 확인한다.
+- [x] `DOC-A3`　[목차 API 시험](../crates/naru-http/tests/docs/toc.rs)으로 편집 권한·순번 충돌·재전송, 빈 본문과 자식 제한, 실행 취소·다시 실행, 다중 복제, 복원 ZIP의 JSON·CSV·Markdown을 확인했다.
+- [x] `DOC-A3`　[목차 브라우저 시험](../web/tests/docs/toc.mjs)으로 [제목 단계와 문서 순서](assets/toc/desktop.png), 검색·메뉴·빈 상태, 중복 제목과 접힌 토글 탐색, 보기 전용 탭의 변경 반영, 충돌 시 초안 보존과 [모바일 재열기](assets/toc/mobile.png)를 확인했다.
+- [ ] `DOC-A3`　다단·탭 순서와 본문을 저장하고 동기화 블록의 양방향 변경, 연결 해제, 원본 권한 회수와 순환 차단을 확인한다.
 - [x] `DOC-A4`　[일반 파일 첨부 시험](../crates/naru-http/tests/docs/attachments.rs)에서 파일명과 크기, 편집·다운로드 권한, 재전송, 삭제와 복원, 복제 시 중복 제거, ZIP의 원본과 해시, 원본 누락 시 직전 리비전 보존을 확인했다.
 - [x] `DOC-A4`　[이미지 API 시험](../crates/naru-http/tests/docs/attachments.rs)에서 파일 헤더 판별, WebP 축소, 권한 회수, 손상 파일, 설명 검증, 복제본의 독립 편집과 실행 취소·다시 실행, 복원 ZIP을 대조했다.
 - [x] `DOC-A4`　[브라우저 시험](../web/tests/docs/images.mjs)에서 [본문 미리보기](assets/images/desktop.png)와 [캡션·대체 텍스트 편집](assets/images/edit.png), 보기 전용 탭 반영, 충돌 시 초안 유지, [모바일 너비 재열기](assets/images/mobile.png), 미리보기 실패 후 원본 자동 요청 차단과 명시적 다운로드를 확인했다.
@@ -250,12 +269,11 @@
 - [x] `DOC-A4`　[브라우저 시험](../web/tests/docs/bookmarks.mjs)에서 [카드 생성](assets/bookmarks/desktop.png), [제목과 주소 편집](assets/bookmarks/edit.png), 보기 전용 탭 반영, [모바일 너비 재열기](assets/bookmarks/mobile.png), 외부 자동 요청 없음과 모의 충돌 시 초안 보존을 확인했다.
 - [x] `DOC-A4`　[미디어 API 시험](../crates/naru-http/tests/docs/attachments.rs)에서 WebM·MP3 판별, 확장자 위장, 중복 전송, 권한 제한, 파일 손상, 설명 검증, 복제·실행 취소·다시 실행과 복원 ZIP을 확인했다.
 - [x] `DOC-A4`　[브라우저 시험](../web/tests/docs/media.mjs)에서 슬래시 검색과 첨부, [본문 재생](assets/media/desktop.png)·일시 정지·탐색·정지, 설명 동기화, [모바일 너비](assets/media/mobile.png), 요청 취소와 손상 응답 재시도, 접근 거부를 확인했다. 실제 재생 중 다운로드를 금지하면 플레이어가 사라지고 재진입해도 원본을 요청하지 않았다.
-- [ ] `DOC-C1·DOC-A3`　[페이지 API 시험](../crates/naru-http/tests/docs/pages.rs)으로 루트 호환, 하위 페이지 첫 문단·제목·이동, 중복·순환·교차 요청 거부, 페이지별 이력·바꾸기, 전체 ZIP 순서·첨부 원본을 검증한다.
-- [ ] `DOC-C1·DOC-A3`　[브라우저 시험](../web/tests/docs/pages.mjs)으로 [트리와 경로](assets/docs-pages/tree.png), 키보드 이동, 두 기기의 미승인 입력 보존, 보기 전용·권한 회수, [모바일 영어 다크 화면](assets/docs-pages/mobile.png)에서 직접 주소 재열기를 확인한다.
-- [ ] `DOC-C1`　페이지 트리·이동·복제·잠금·보관·휴지통 복원, 아이콘·커버·글꼴·폭, 즐겨찾기·최근·검색 필터·역링크의 권한별 결과를 대조한다.
-- [ ] `DOC-C2`　S-03에서 한·영 문서 템플릿을 검색하고 읽기 전용으로 미리 본다. 취소 시 파일이 생기지 않고, 선택한 제목·폴더로 만든 독립 사본만 편집·재열기·복원 ZIP에 반영되는지 확인한다. [권한·롤백·ZIP 시험](../crates/naru-http/tests/docs/templates.rs)과 [브라우저 시험](../web/tests/docs/templates.mjs)에서 중복 제출 방지, 초점 복귀, [모바일 다크 화면](assets/templates/mobile.png)을 함께 확인한다.
-- [ ] `DOC-C2`　[발표 브라우저 시험](../web/tests/docs/presentation.mjs)으로 [데스크톱](assets/presentation/desktop.png)과 [모바일](assets/presentation/mobile.png)에서 구분선과 중첩, 긴 본문, 읽기 전용 표시, 키보드·터치 전환, 초점 복귀, 다른 탭 변경과 권한 회수·로그아웃을 확인한다. 서비스 숨김은 [실제 서버 시험](../crates/naru-http/tests/docs_sync.rs)과 브라우저의 연결 종료·404 응답 재현을 함께 대조한다.
-- [ ] `DOC-C2`　위키 전환과 검증은 4.5에서 완료한다.
+- [x] `DOC-C1·DOC-A3`　[페이지 API 시험](../crates/naru-http/tests/docs/pages.rs)으로 루트 호환, 하위 페이지 첫 문단·제목·이동, 중복·순환·교차 요청 거부, 페이지별 이력·바꾸기, 전체 ZIP 순서·첨부 원본을 검증했다. 같은 순번에서 형제 페이지를 서로의 하위로 옮긴 두 요청 중 한 건만 승인되고 다른 건은 409로 거절됐다. 전체 트리를 다시 읽어 순환·유실 없이 승인 순번이 1만 증가했음을 확인했다.
+- [x] `DOC-C1·DOC-A3`　[브라우저 시험](../web/tests/docs/pages.mjs)으로 [트리와 경로](assets/docs-pages/tree.png), 키보드 이동, 두 기기의 미승인 입력 보존, 보기 전용·권한 회수, [모바일 영어 다크 화면](assets/docs-pages/mobile.png)에서 직접 주소 재열기를 확인했다.
+- [ ] `DOC-C1`　페이지 복제·잠금·보관·휴지통 복원, 아이콘·커버·글꼴·폭, 즐겨찾기·최근·검색 필터·역링크의 권한별 결과를 대조한다.
+- [x] `DOC-C2`　S-03에서 한·영 문서 템플릿을 검색하고 읽기 전용으로 미리 본다. 취소 시 파일이 생기지 않고, 선택한 제목·폴더로 만든 독립 사본만 편집·재열기·복원 ZIP에 반영되는지 확인했다. [권한·롤백·ZIP 시험](../crates/naru-http/tests/docs/templates.rs)과 [브라우저 시험](../web/tests/docs/templates.mjs)에서 중복 제출 방지, 초점 복귀, [모바일 다크 화면](assets/templates/mobile.png)을 함께 확인했다.
+- [x] `DOC-C2`　[발표 브라우저 시험](../web/tests/docs/presentation.mjs)으로 [데스크톱](assets/presentation/desktop.png)과 [모바일](assets/presentation/mobile.png)에서 구분선과 중첩, 긴 본문, 읽기 전용 표시, 키보드·터치 전환, 초점 복귀, 다른 탭 변경과 권한 회수·로그아웃을 확인했다. 서비스 숨김은 [실제 서버 시험](../crates/naru-http/tests/docs_sync.rs)과 브라우저의 연결 종료·404 응답 재현을 함께 대조했다.
 
 ### 4.4 DB 원본·속성·계산·권한
 
@@ -289,12 +307,13 @@
 **추후 논의**　외부 임베드, 별도 팀 공간·공개 사이트·하위 페이지 권한 예외, D의 AI 및 외부 확장 등은 [제품 스펙](01-SPEC.md#호환성과-추후-논의)을 따른다. 이 항목들은 4단계의 완료 조건에 포함하지 않는다.
 
 ## 5. 품질·운영·보안·전면 전환 (Slice 5)
-- [ ] 성능: 동시 접속 20명(최근 60초 활성 세션)에서 5xx·타임아웃 ≤ 0.1%, 화면 이동 p95 ≤ 2초(나루닥스 포함), 준비된 썸네일 p95 ≤ 3초
-  - [준비된 썸네일 수동 시험](../crates/naru-http/tests/slice3/thumbnail_latency.rs)은 로컬 전용 PostgreSQL 16 시험 DB를 지정하고 `cargo test -p naru-http --test slice3_sharing_admin_integration prepared_thumbnail_latency -- --ignored --nocapture`로 실행한다. 임시 스키마와 저장소에서 합성 회원 20명(소유자 1명·다운로드 제한 보기 19명)의 세션을 분리하고, 같은 이미지에 대한 동시 요청 20건을 50회 반복했다. 로컬 디버그 빌드에서 WebP 48,426바이트 본문이 일치한 1,000건의 p95(950번째)는 22.358ms였다. 5xx·10초 시간초과·기타 오류는 각각 0건이다.
+- [x] 준비된 썸네일의 로컬 응답을 동시 접속 20명으로 측정했다.
+  - [준비된 썸네일 수동 시험](../crates/naru-http/tests/slice3/thumbnail_latency.rs)은 로컬 전용 PostgreSQL 16 시험 DB를 지정하고 `cargo test -p naru-http --test slice3_sharing_admin_integration prepared_thumbnail_latency -- --ignored --nocapture`로 실행한다. 임시 스키마와 저장소에서 합성 회원 20명(소유자 1명·다운로드 제한 보기 19명)의 세션을 분리하고, 같은 이미지에 대한 동시 요청 20건을 50회 반복했다. 로컬 디버그 빌드에서 WebP 48,426바이트 본문이 일치한 1,000건의 p95(950번째)는 25.035ms였다. 5xx·10초 시간초과·기타 오류는 각각 0건이다.
   - 최초 생성과 비교용 조회를 마친 뒤 프로세스 내부 Axum 라우터 호출부터 응답 본문 수신 완료까지 측정했다. 실제 네트워크·브라우저 표시·운영 환경 성능은 별도 검증 대상이다. 일상 CI에는 지연 시간 기준을 적용하지 않는다.
+- [ ] 운영 조건에서 최근 60초 활성 세션 20명으로 5xx·타임아웃 오류율 ≤ 0.1%, 나루닥스를 포함한 화면 이동 p95 ≤ 2초, 준비된 썸네일 표시 p95 ≤ 3초를 검증한다.
 - [ ] 환경·접근성: PC/모바일 반응형(최신 Chrome·Safari), 라이트·다크 모드 모두 **WCAG 2.1 AA** 점검 통과
 - [ ] 보안·로그: 코드·문서·로그에 비밀 값·토큰·원문 이메일·공개 링크 키 노출 0건, 운영 로그 30일 만료 및 성공 지표 집계 분리 보관
-- [ ] 백업·복원: 매일 백업(회원·드라이브 파일과 나루닥스 복원 데이터 포함, 공유 허용·공개 링크·개인 설정 제외, 30일 만료) 및 복원 시 `deletion_events` 삭제 원장 재적용 검증
+- [ ] 백업·복원　매일 백업(회원·드라이브 파일과 나루닥스 복원 데이터 포함, 공유 허용·공개 링크·개인 설정 제외, 30일 만료) 및 복원 시 `deletion_events` 삭제 원장 재적용 검증
 - [ ] 운영 경보: 가입자 80·100명 도달 경보 및 전체 저장 용량 경보 발송 확인(가입·업로드 차단 없음)
 - [ ] 스테이징 전환·롤백 리허설 통과 → 쓰기 동결 → Cloudflare(`CO-01·02`)·Google OAuth(`CO-03`) 전환 → `/livez`·`/readyz` 및 핵심 경로 확인 후 개방
 - [ ] *(출시 후 30일)* 월 가용률 99% 및 `01-SPEC.md` 성공 지표 10개 관찰

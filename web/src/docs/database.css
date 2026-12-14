@@ -69,3 +69,26 @@
   max-height: 22vh;
   overflow: auto;
 }
+.db-heading {
+  flex-wrap: wrap;
+}
+.db-heading > span {
+  margin-inline-end: auto;
+}
+.db-structure-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--nw-bg-sidebar);
+  color: var(--nw-text-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.db-structure-status strong {
+  color: var(--nw-text-primary);
+  font-weight: 600;
+}

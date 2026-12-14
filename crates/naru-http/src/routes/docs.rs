@@ -163,6 +163,8 @@ pub enum PropertyInput {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PageInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    structure_locked: Option<bool>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     properties: Vec<PropertyInfo>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -300,6 +302,7 @@ pub async fn get_document(
         .await
         .map_err(|e| ApiError::from_domain(e, request_id))?;
     let page_info = |p: naru_core::application::docs::Page| PageInfo {
+        structure_locked: p.structure_locked,
         properties: p
             .properties
             .into_iter()
@@ -613,6 +616,9 @@ pub struct FormatRange {
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum DatabaseCommand {
+    SetStructureLock {
+        locked: bool,
+    },
     CreateProperty {
         kind: String,
         name: String,
@@ -645,6 +651,7 @@ pub enum DatabaseCommand {
 impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
     fn from(command: DatabaseCommand) -> Self {
         match command {
+            DatabaseCommand::SetStructureLock { locked } => Self::SetStructureLock { locked },
             DatabaseCommand::CreateProperty { kind, name } => Self::CreateProperty { kind, name },
             DatabaseCommand::RenameProperty { property_id, name } => {
                 Self::RenameProperty { property_id, name }

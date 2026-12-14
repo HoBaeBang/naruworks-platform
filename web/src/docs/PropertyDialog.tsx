@@ -12,6 +12,7 @@ export type Target =
 type Props = {
   target: Target;
   sourceId?: string;
+  structureLocked: boolean;
   properties: Property[];
   rows: Page[];
   view: PageControls;
@@ -19,7 +20,16 @@ type Props = {
   close: () => void;
 };
 
-export function PropertyDialog({ target, sourceId, properties, rows, view, ready, close }: Props) {
+export function PropertyDialog({
+  target,
+  sourceId,
+  structureLocked,
+  properties,
+  rows,
+  view,
+  ready,
+  close,
+}: Props) {
   const { i18n } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
   const cell = target.mode === 'cell';
@@ -38,7 +48,8 @@ export function PropertyDialog({ target, sourceId, properties, rows, view, ready
   const stale = view.headSeq !== base;
   const unavailable = !sourceId || (target.mode !== 'create' && !prop) || (cell && !row);
   const locked = !view.canEdit || (row && row.state !== 'active');
-  const blocked = saving || stale || !ready || Boolean(locked) || unavailable;
+  const structureBlocked = !cell && structureLocked;
+  const blocked = structureBlocked || saving || stale || !ready || Boolean(locked) || unavailable;
   const numberError =
     cell && kind === 'number' && draft !== '' && !/^-?[0-9]+(?:\.[0-9]+)?$/.test(String(draft));
   const title = deleting
@@ -180,6 +191,13 @@ export function PropertyDialog({ target, sourceId, properties, rows, view, ready
             )}
             {locked ? (
               <p role="alert">{label('현재 읽기 전용입니다.', 'Currently read-only.')}</p>
+            ) : structureBlocked ? (
+              <p role="alert">
+                {label(
+                  'DB 구조가 잠겼습니다. 입력은 유지됩니다. 잠금 해제 후 최신 내용을 확인하고 다시 저장해 주세요.',
+                  'The database structure is locked. Your draft is kept. After unlocking, review the latest changes and save again.',
+                )}
+              </p>
             ) : stale ? (
               <>
                 <p role="alert">

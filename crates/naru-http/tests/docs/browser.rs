@@ -103,6 +103,20 @@ async fn verify_properties(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::Properties).await;
 }
 
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_structure() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_structure).await;
+}
+
+async fn verify_structure(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Structure).await;
+}
+
 async fn verify_concurrency(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::Concurrency).await;
 }
@@ -113,6 +127,7 @@ enum Suite {
     Pages,
     Database,
     Properties,
+    Structure,
     PublicLinks,
     MemberSharing,
     Visibility,
@@ -175,7 +190,10 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 || editor_suite
                 || toc_suite
                 || media_suite
-                || matches!(suite, Suite::Pages | Suite::Database | Suite::Properties)
+                || matches!(
+                    suite,
+                    Suite::Pages | Suite::Database | Suite::Properties | Suite::Structure
+                )
             {
                 "view"
             } else {
@@ -256,6 +274,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             "templates": matches!(suite, Suite::Templates),
             "origin": format!("http://{addr}"),"doc":doc,"file":file,"member":guest.member,
             "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite,"tocSuite":toc_suite, "mediaSuite":media_suite,
+            "structureSuite": matches!(suite,Suite::Structure),
             "propertiesSuite": matches!(suite,Suite::Properties),
             "databaseSuite":matches!(suite,Suite::Database),
             "pagesSuite":matches!(suite,Suite::Pages),
@@ -376,7 +395,11 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         || media_suite
         || matches!(
             suite,
-            Suite::Pages | Suite::Database | Suite::Properties | Suite::Concurrency
+            Suite::Pages
+                | Suite::Database
+                | Suite::Properties
+                | Suite::Structure
+                | Suite::Concurrency
         )
     {
         return;

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Database, FileText, Hash, LockKeyhole, Plus, SquareCheck, Type } from 'lucide-react';
 import type { Page, PageControls, Property } from './editor';
 import { PropertyDialog, type Target } from './PropertyDialog';
+import { StructureLock } from './StructureLock';
 import './database.css';
 
 type Props = { documentId: string; current?: Page; view: PageControls; ready: boolean };
@@ -14,6 +15,8 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
   const [target, open] = useState<Target>();
   const source = current?.rowId ? view.pages.find((p) => p.id === current.parentId) : current;
   if (!current?.sourceId && !target) return null;
+  const structureLocked = source?.structureLocked ?? false;
+  const canManage = view.canEdit && !structureLocked;
   const properties = source?.properties ?? [];
   const rows = source
     ? view.pages.filter(
@@ -52,6 +55,23 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
   }
   return (
     <div className="db-panel">
+      {structureLocked && (
+        <div className="db-structure-status" role="status">
+          <LockKeyhole size={16} aria-hidden />
+          <strong>{label('DB 구조 잠김', 'Database structure locked')}</strong>
+          <span>
+            {view.canEdit
+              ? label(
+                  '속성 추가·이름 변경·삭제가 제한됩니다. 행은 편집할 수 있습니다.',
+                  'Properties cannot be added, renamed or deleted. Rows remain editable.',
+                )
+              : label(
+                  '속성 변경이 제한되며 현재 페이지는 읽기 전용입니다.',
+                  'Property changes are restricted. This page is read-only.',
+                )}
+          </span>
+        </div>
+      )}
       {!current ? null : current.rowId ? (
         <dl>
           {properties.map((prop) => (
@@ -68,7 +88,15 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
               <Database aria-hidden size={16} />
               {label('데이터베이스', 'Database')}
             </span>
-            {view.canEdit && (
+            {view.canEdit && source?.sourceId && (
+              <StructureLock
+                sourceId={source.sourceId}
+                locked={structureLocked}
+                view={view}
+                ready={ready}
+              />
+            )}
+            {canManage && (
               <button
                 className="drive-btn"
                 disabled={!ready}
@@ -93,7 +121,7 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
                   </th>
                   {properties.map((prop) => (
                     <th key={prop.id} scope="col">
-                      {view.canEdit ? (
+                      {canManage ? (
                         <button
                           disabled={!ready}
                           onClick={() => open({ mode: 'manage', propertyId: prop.id })}
@@ -146,6 +174,7 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
       {target && (
         <PropertyDialog
           target={target}
+          structureLocked={structureLocked}
           view={view}
           sourceId={source?.sourceId}
           properties={properties}

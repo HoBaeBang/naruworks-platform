@@ -1013,3 +1013,11 @@ mod properties;
 async fn docs_database_property_values_and_access() {
     isolated(properties::verify).await;
 }
+
+#[path = "docs/structure.rs"]
+mod structure;
+
+#[tokio::test]
+async fn docs_database_structure_lock_and_rows() {
+    isolated(structure::verify).await;
+}

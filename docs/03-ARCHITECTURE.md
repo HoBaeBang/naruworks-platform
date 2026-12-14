@@ -410,7 +410,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 2. `GET /api/v1/docs/documents/{id}?pageId={pageId}`의 `pages`에 원본 페이지는 `sourceId`와 `titlePropertyId`, 행 페이지는 `sourceId`와 `rowId`를 추가한다. [제목 열](../web/src/docs/DatabaseTable.tsx)은 해당 원본의 행을 페이지 순서대로 표시한다. 원본 페이지에서 같은 변경 경로로 `operation={action:"createRow",id,title,sourceId}`를 보내면 새 행 페이지와 빈 문단, 행 ID가 함께 생긴다. 제목은 1~200자 한 줄이다. 값은 `docs_pages.title` 하나로 유지하고 `renamePage`로 변경한다. 본문은 행의 페이지 ID로 기존 편집기와 이력을 사용한다.
 3. [원본 마이그레이션](../crates/naru-adapters/migrations/20261214000008_docs_databases.sql)은 `docs_databases`, `docs_properties`(`kind=title`), `docs_rows`에 독립 ID를 발급한다. 문서 ID를 포함한 복합 외래 키로 속성과 원본, 행과 원본 페이지, 행 페이지와 직속 부모를 검증한다. 같은 문서 잠금에서 드라이브 편집 권한과 페이지 상태, 기준 순번을 검사한다. 같은 회원의 동일 변경 ID 재전송은 최초 순번을 반환한다. 다른 요청에 ID를 재사용하거나 오래된 순번으로 생성하면 409다.
 4. 원본의 빈 문단은 페이지 명령의 기준으로만 쓴다. 원본 직접 본문 변경·첨부, 원본 아래 일반 페이지 생성·이동, 잘못된 원본으로 행 생성, 행 자체 이동, 행 또는 원본을 포함한 가지 복제는 422로 거부한다. 원본 페이지를 이동하면 행과 연결이 유지된다. 상위 잠금은 행까지 읽기 전용으로 만든다. 보관·휴지통은 기존 페이지 상태로 처리하며 원본에서 비활성 행을 숨긴다. 루트에서 복원하면 이전 ID와 본문을 다시 사용한다.
-5. 복원 ZIP의 `document.json`은 같은 순번의 전체 페이지에 위 연결 ID와 자체 상태를 담는다. 읽기용 Markdown·CSV에는 활성·잠금 페이지의 제목과 본문만 내보낸다. ZIP 재가져오기, 인라인 전환, 여러 원본·추가 보기, 데이터 복제, 구조만 잠그는 기능과 행·열별 권한은 후속 범위다.
+5. 복원 ZIP의 `document.json`은 같은 순번의 전체 페이지에 위 연결 ID와 자체 상태를 담는다. 읽기용 Markdown·CSV에는 활성·잠금 페이지의 제목과 본문만 내보낸다. ZIP 재가져오기, 인라인 전환, 여러 원본·추가 보기, 데이터 복제와 행·열별 권한은 후속 범위다.
 
 **4.4 기본 속성과 행 값**
 
@@ -419,6 +419,13 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 3. 원본 또는 해당 행 페이지에서 `setValue`(`propertyId`, `rowId`, `value`)와 `clearValue`(`propertyId`, `rowId`)를 사용한다. [서버](../crates/naru-adapters/src/persistence/docs_properties.rs)는 `text`에 한 줄 문자열 1~2,048자, `number`에 부호·소수점 포함 최대 128자의 십진 문자열(선택적 음수 부호, 정수부 필수, 소수점 뒤에는 숫자 필수), `checkbox`에 불리언만 받는다. JSON 숫자·지수·null은 거부한다. 지우면 레코드가 사라지므로 `"0"`과 `false`는 빈 값과 다르다.
 4. `GET /api/v1/docs/documents/{id}?pageId={pageId}`의 `pages`에 현재 원본의 추가 속성 목록 `properties`(`id`, `kind`, `name`)과 행별 `values`(속성 ID에서 값으로의 대응)를 넣는다. 원본은 활성·잠금 행만, 행 상세는 자기 값만 읽는다. 루트·일반 페이지·무관한 원본과 복원 목록에는 속성과 값을 보내지 않는다. 빈 목록과 빈 값 맵은 생략한다. 복원 ZIP의 `document.json`은 같은 승인 순번의 전체 원본과 비활성 행까지 보존한다.
 5. 현재 드라이브 권한과 페이지 상태를 검사한다. 잠금·보관·휴지통 행에 값이 남아 있으면 속성 삭제를 409로 거부한다. 삭제를 확정하면 해당 속성의 값도 같은 트랜잭션에서 삭제한다. 속성 명령은 본문 실행 취소 이력에서 제외한다. 같은 변경 재전송에는 최초 승인 순번을 반환하고 다른 요청의 ID 재사용과 오래된 기준 순번은 409로 거부한다. [편집창](../web/src/docs/PropertyDialog.tsx)은 최신 내용을 확인하기 전에는 재저장을 막고 입력을 유지한다.
+
+**4.4 원본별 구조 잠금**
+
+1. [구조 잠금 마이그레이션](../crates/naru-adapters/migrations/20261215000002_docs_database_structure.sql)은 `docs_databases.structure_locked`를 추가한다. 기존 원본과 새 원본 모두 기본값은 `false`다. 문서 조회의 `pages`와 복원 ZIP의 `document.json`은 원본 페이지에만 `structureLocked`를 담는다. 행은 부모 원본의 상태를 사용한다. 이 필드가 없는 이전 자료는 잠금 해제로 해석한다.
+2. 원본 편집자는 `POST /api/v1/docs/documents/{id}/blocks`에 원본 페이지 ID와 기준 블록·변경 ID·기준 순번을 지정하고 `operation={action:"database",sourceId,change:{action:"setStructureLock",locked:true}}`를 보낸다. 해제는 `locked:false`다. [서버](../crates/naru-adapters/src/persistence/docs_properties.rs)는 기존 문서 잠금 안에서 드라이브 편집 권한과 페이지 상태를 확인한 뒤 현재 문서·원본·페이지의 일치를 검사한다. 다른 원본이나 행에서 요청하면 422다.
+3. 승인 순번과 구조 상태를 같은 트랜잭션에 기록한다. 같은 요청을 재전송하면 최초 승인 순번만 돌려준다. 다른 요청이 먼저 승인되거나 다른 변경 ID로 이미 적용된 상태를 다시 요구하면 409다. 잠금 상태의 `createProperty`, `renameProperty`, `deleteProperty`는 409 `DATABASE_STRUCTURE_LOCKED`로 거절한다. 열린 [속성 편집창](../web/src/docs/PropertyDialog.tsx)은 입력을 유지하고, 해제 뒤 최신 내용을 확인하기 전에는 재제출하지 않는다.
+4. 구조 잠금은 편집자의 실수를 막는 기능이다. 기존 편집자는 행 추가와 제목·본문·값 변경을 계속할 수 있다. 행 잠금은 해당 행의 수정을 막는다. 원본이나 그 상위 페이지의 잠금·보관·휴지통은 구조 잠금 변경과 행 수정을 모두 막으며, 페이지를 복원하거나 페이지 잠금을 해제해도 원본의 구조 잠금은 유지된다. 행·열별 권한은 별도 범위다.
 
 **후속 설계**
 

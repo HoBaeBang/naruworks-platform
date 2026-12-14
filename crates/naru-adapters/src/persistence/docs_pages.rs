@@ -22,7 +22,7 @@ pub(crate) async fn list(
 ) -> Result<Vec<Page>, DomainError> {
     let rows = sqlx::query(
         "SELECT p.id,p.parent_id,p.position,p.title,to_jsonb(p.state) AS state,
-                COALESCE(d.id,r.source_id) AS source_id,t.id AS title_property_id,r.id AS row_id
+                d.structure_locked,COALESCE(d.id,r.source_id) AS source_id,t.id AS title_property_id,r.id AS row_id
          FROM docs_pages p
          LEFT JOIN docs_databases d ON d.document_id=p.document_id AND d.page_id=p.id
          LEFT JOIN docs_properties t ON t.document_id=d.document_id AND t.source_id=d.id AND t.kind='title'
@@ -43,6 +43,7 @@ pub(crate) async fn list(
             effective: PageState::Active,
             properties: Vec::new(),
             values: Default::default(),
+            structure_locked: row.get("structure_locked"),
             source_id: row.get("source_id"),
             title_property_id: row.get("title_property_id"),
             row_id: row.get("row_id"),

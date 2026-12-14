@@ -40,6 +40,7 @@ export type FindControls = {
 };
 export type Property = { id: string; name: string; kind: PropertyKind };
 export type Page = {
+  structureLocked?: boolean;
   properties?: Property[];
   values?: Record<string, string | boolean>;
   sourceId?: string;

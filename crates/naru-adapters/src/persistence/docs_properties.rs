@@ -208,14 +208,39 @@ pub(super) async fn apply(
         }
         return Ok(());
     }
-    sqlx::query("SELECT 1 FROM docs_databases WHERE document_id=$1 AND id=$2 AND page_id=$3")
-        .bind(doc)
-        .bind(source)
-        .bind(page)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(db_error)?
-        .ok_or_else(invalid)?;
+    // 원본 페이지에서만 구조를 관리한다. 행 값은 위의 별도 경로에서 처리한다.
+    let structure_locked: bool = sqlx::query_scalar(
+        "SELECT structure_locked FROM docs_databases WHERE document_id=$1 AND id=$2 AND page_id=$3",
+    )
+    .bind(doc)
+    .bind(source)
+    .bind(page)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_error)?
+    .ok_or_else(invalid)?;
+    if let SetStructureLock { locked } = change {
+        if structure_locked == *locked {
+            return Err(DomainError::Conflict {
+                code: "STRUCTURE_LOCK_UNCHANGED",
+                message: "이미 요청한 구조 잠금 상태입니다.".into(),
+            });
+        }
+        sqlx::query("UPDATE docs_databases SET structure_locked=$3 WHERE document_id=$1 AND id=$2")
+            .bind(doc)
+            .bind(source)
+            .bind(locked)
+            .execute(&mut **tx)
+            .await
+            .map_err(db_error)?;
+        return Ok(());
+    }
+    if structure_locked {
+        return Err(DomainError::Conflict {
+            code: "DATABASE_STRUCTURE_LOCKED",
+            message: "데이터베이스 구조 잠금을 해제한 뒤 속성을 변경해 주세요.".into(),
+        });
+    }
     let result = match change {
         CreateProperty { kind, name: raw }
             if matches!(kind.as_str(), "text" | "number" | "checkbox") =>

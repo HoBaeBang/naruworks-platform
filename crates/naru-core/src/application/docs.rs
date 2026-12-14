@@ -75,6 +75,9 @@ pub enum PropertyValue {
     rename_all_fields = "camelCase"
 )]
 pub enum DatabaseChange {
+    SetStructureLock {
+        locked: bool,
+    },
     CreateProperty {
         kind: String,
         name: String,
@@ -101,6 +104,8 @@ pub enum DatabaseChange {
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structure_locked: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub properties: Vec<Property>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]

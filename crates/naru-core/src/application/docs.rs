@@ -11,8 +11,17 @@ pub struct DocumentAccess {
     pub session_id: Uuid,
 }
 
+#[derive(Clone, Default)]
+pub struct RowLimits {
+    pub sources: Vec<Uuid>,
+    pub hidden: Vec<Uuid>,
+    pub read_only: std::collections::HashSet<Uuid>,
+    pub seq: i64,
+}
+
 #[derive(Clone)]
 pub struct DocumentHead {
+    pub rows: RowLimits,
     pub limited_sources: Vec<Uuid>,
     pub column_seq: i64,
     pub is_owner: bool,
@@ -87,6 +96,11 @@ pub enum PropertyValue {
     rename_all_fields = "camelCase"
 )]
 pub enum DatabaseChange {
+    SetRowAccess {
+        row_id: Uuid,
+        member_id: Uuid,
+        mode: String,
+    },
     SetColumnAccess {
         property_id: Uuid,
         member_id: Uuid,
@@ -130,6 +144,10 @@ pub struct Page {
     pub protected_branch: bool,
     #[serde(skip)]
     pub columns_limited: bool,
+    #[serde(skip)]
+    pub rows_limited: bool,
+    #[serde(skip)]
+    pub row_read_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub structure_locked: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -575,10 +593,11 @@ pub trait DocsRepository: Send + Sync {
         old: &str,
         title: &str,
     ) -> Result<String, DomainError>;
-    async fn column_members(
+    async fn access_members(
         &self,
         access: DocumentAccess,
         source: Uuid,
+        rows: bool,
     ) -> Result<Vec<ColumnMember>, DomainError>;
     async fn head(&self, access: DocumentAccess) -> Result<DocumentHead, DomainError>;
     async fn snapshot(

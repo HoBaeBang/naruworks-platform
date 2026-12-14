@@ -64,10 +64,16 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
     }
   }
   const copyDatabase = task?.kind === 'duplicate' && branches.has(current.id);
-  const nameRestricted = !view.isOwner && (current.sharedStructureEditable === false || current.columnsLimited);
+  const nameRestricted = !view.isOwner && (current.sharedStructureEditable === false || current.columnsLimited || current.rowsLimited);
   const restricted =
     (current.protectedBranch && (task?.kind === 'move' || task?.kind === 'duplicate')) ||
     (nameRestricted && task?.kind === 'rename');
+  if (task && view.rowSeq > task.seq && (restricted ||
+      (task.kind === 'move' && (!index.has(parent) || index.get(parent)?.rowReadOnly)))) {
+    start(undefined);
+    setName('');
+    setParent('');
+  }
   const keepDraft = database || copyDatabase || (current.rowId && task?.kind === 'rename');
   const copy = copyId ? index.get(copyId) : undefined;
   const path = [current];
@@ -145,7 +151,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
   // 현재 페이지와 그 아래 가지는 이동할 부모로 선택할 수 없다.
   const destinations: { page: Page; depth: number }[] = [];
   function collect(page: Page, depth: number) {
-    if (page === current || page.state === 'locked') return;
+    if (page === current || page.rowReadOnly || page.state === 'locked') return;
     if (!page.titlePropertyId) destinations.push({ page, depth });
     children.get(page.id)?.forEach((child) => collect(child, depth + 1));
   }
@@ -178,6 +184,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
           ))}
         </nav>
         <PageActions
+          key={view.rowSeq}
           view={view}
           current={current}
           root={!pageId}

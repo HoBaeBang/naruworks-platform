@@ -14,6 +14,7 @@ pub(super) async fn members(
     access: DocumentAccess,
     file: Uuid,
     source: Uuid,
+    rows: bool,
 ) -> Result<Vec<ColumnMember>, DomainError> {
     let doc = access.document_id;
     pages::ensure_active(tx, doc, access.page_id).await?;
@@ -25,15 +26,20 @@ pub(super) async fn members(
         .await
         .map_err(db_error)?
         .ok_or_else(invalid)?;
-    let rows = sqlx::query(
+    let (table, target) = if rows {
+        ("docs_row_limits", "row_id")
+    } else {
+        ("docs_column_limits", "property_id")
+    };
+    let rows = sqlx::query(&format!(
         "SELECT m.id, s.role, COALESCE(ms.display_name,m.google_name,'') AS name,
-                COALESCE(jsonb_object_agg(c.property_id,c.mode) FILTER (WHERE c.property_id IS NOT NULL),'{}') AS limits
+                COALESCE(jsonb_object_agg(c.{target},c.mode) FILTER (WHERE c.{target} IS NOT NULL),'{{}}') AS limits
          FROM member_file_shares s JOIN members m ON m.id=s.grantee_member_id
          LEFT JOIN member_settings ms ON ms.member_id=m.id
-         LEFT JOIN docs_column_limits c ON c.document_id=$2 AND c.source_id=$3 AND c.member_id=m.id
+         LEFT JOIN {table} c ON c.document_id=$2 AND c.source_id=$3 AND c.member_id=m.id
          WHERE s.file_id=$1 AND m.withdrawn_at IS NULL
          GROUP BY m.id, s.role, ms.display_name ORDER BY name, m.id",
-    ).bind(file).bind(doc).bind(source).fetch_all(&mut **tx).await.map_err(db_error)?;
+    )).bind(file).bind(doc).bind(source).fetch_all(&mut **tx).await.map_err(db_error)?;
     Ok(rows
         .into_iter()
         .map(|row| {
@@ -62,10 +68,29 @@ pub(super) async fn authorize(
 ) -> Result<(), DomainError> {
     use DatabaseChange::*;
     if head.is_owner {
+        if let SetRowAccess {
+            row_id, member_id, ..
+        } = change
+        {
+            rows::ensure_target(tx, doc, source, *row_id, *member_id).await?;
+        }
         return Ok(());
     }
-    if matches!(change, SetColumnAccess { .. }) {
+    if matches!(change, SetColumnAccess { .. } | SetRowAccess { .. }) {
         return Err(pages::structure_forbidden());
+    }
+    if head.rows.sources.contains(&source) {
+        let row_id = match change {
+            SetValue { row_id, .. } | ClearValue { row_id, .. } => row_id,
+            _ => return Err(pages::structure_forbidden()),
+        };
+        let allowed: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM docs_rows r WHERE document_id=$1 AND source_id=$2 AND id=$3
+                AND NOT EXISTS(SELECT 1 FROM docs_row_limits WHERE document_id=$1 AND source_id=$2 AND row_id=$3 AND member_id=$4))"
+        ).bind(doc).bind(source).bind(row_id).bind(actor).fetch_one(&mut **tx).await.map_err(db_error)?;
+        if !allowed {
+            return Err(rows::forbidden());
+        }
     }
     if !head.limited_sources.contains(&source) {
         return Ok(());

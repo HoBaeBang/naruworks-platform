@@ -49,7 +49,7 @@ export function PropertyDialog({
   const [error, fail] = useState('');
   const stale = view.headSeq !== base;
   const unavailable = !sourceId || (target.mode !== 'create' && !prop) || (cell && !row);
-  const locked = !view.canEdit || (cell && prop && prop.readOnly) || (row && row.state !== 'active');
+  const locked = !view.canEdit || (cell && prop && prop.readOnly) || (row && (row.rowReadOnly || row.state !== 'active'));
   const structureBlocked = !cell && (restricted || structureLocked);
   const blocked = structureBlocked || saving || stale || !ready || Boolean(locked) || unavailable;
   const numberError =

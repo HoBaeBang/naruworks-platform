@@ -294,6 +294,8 @@
 
 [#173](https://github.com/HoBaeBang/naruworks-platform/pull/173)에서 [공유 편집자의 내용과 구조 편집 구분](../web/tests/docs/database-access.mjs), 다른 화면에서 권한을 바꿀 때 초안 보호와 공유 회수 후 입력 정리를 검증했다. [통합 시험](../crates/naru-http/tests/docs/database_access.rs)에서 소유자의 잠금 복구, 상위 가지 보호, 경합, 복제와 복원 ZIP의 원본별 설정 보존을 확인했다.
 
+[#174](https://github.com/HoBaeBang/naruworks-platform/pull/174)에서 [공유 회원별 열 숨김·읽기 전용과 상속 복원](../web/tests/docs/database-columns.mjs), 미승인 셀 입력 정리와 다른 열의 초안 보존을 검증했다. [통합 시험](../crates/naru-http/tests/docs/database_columns.rs)에서 원본·행·증분 응답 필터링, 재전송과 동시 변경, 재공유·복제 시 제한 유지와 소유자 ZIP을 확인했다.
+
 - [ ] `DOC-B1`　인라인·전체 페이지 전환, 행 본문·배치, 여러 원본 연결과 이동, 데이터 포함·제외 복제, 구조 잠금 상태의 행 입력을 확인한다.
 - [ ] `DOC-B2`　스펙의 모든 속성에 대해 입력·수정·삭제·재열기를 검증한다. 양방향 관계와 수식·롤업의 변경 전파, 순환 참조·삭제·접근 제한을 확인한다.
 - [ ] `DOC-B6`　행·열 권한을 다르게 설정한 사용자로 조회·수정해 보고 집계·수식·검색·내보내기·실시간 응답·이력에서 제한한 값이 노출되지 않는지 확인한다.

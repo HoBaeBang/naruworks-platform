@@ -40,6 +40,8 @@ export type FindControls = {
 };
 export type Property = { id: string; name: string; kind: PropertyKind; readOnly?: boolean };
 export type Page = {
+  rowsLimited?: boolean;
+  rowReadOnly?: boolean;
   columnsLimited?: boolean;
   protectedBranch?: boolean;
   sharedStructureEditable?: boolean;
@@ -56,6 +58,7 @@ export type Page = {
   position: number;
 };
 export type PageControls = {
+  rowSeq: number;
   columnSeq: number;
   checkingColumns?: boolean;
   isOwner: boolean;
@@ -68,6 +71,7 @@ export type PageControls = {
   run: (op: PageOperation, done?: (error?: string) => void) => boolean;
 };
 export type Snapshot = {
+  rowSeq?: number;
   columnSeq?: number;
   pageState?: PageState;
   canManagePages?: boolean;
@@ -132,7 +136,8 @@ export function mountEditor(
   pages?: {
     pageId?: string;
     update: (controls: PageControls) => void;
-    redact: (seq: number, verified?: Page[]) => void;
+    redact: (seq: number, rowSeq: number, verified?: Snapshot) => void;
+    reopen: () => void;
     warn: (reason: 'conflict' | 'pending') => void;
   },
 ) {
@@ -567,16 +572,20 @@ export function mountEditor(
       focus.view.focus();
     if (draft?.leaf) draft.focus(0);
   }
-  let scheduleId: number, reconnectId: number;
+  let scheduleId: number, reconnectId: number, accessRetry: number;
   let retry = 300;
 
   function deny() {
     if (stopped) return;
     stopped = true;
+    document.body.classList.remove('doc-checking-row');
+    const selection = window.getSelection();
+    if (selection?.anchorNode && editor.contains(selection.anchorNode)) selection.removeAllRanges();
     abort.abort();
     socket?.close();
     window.clearTimeout(scheduleId);
     window.clearTimeout(reconnectId);
+    window.clearTimeout(accessRetry);
     tools.close();
     for (const draft of drafts()) draft.destroy();
     queued.length = 0;
@@ -588,13 +597,20 @@ export function mountEditor(
     report('연결 종료');
   }
 
-  // 쓰기나 조합, 충돌 처리가 끝나기 전에 화면에서 먼저 이전 열과 미승인 입력을 제거한다.
+  // 쓰기·조합·충돌 중에도 이전 행과 열을 먼저 가린 뒤 허용된 초안만 다시 표시한다.
   let columnSeq = 0;
-  function protectColumns(seq?: number) {
-    if (!seq || seq <= columnSeq) return false;
-    columnSeq = seq;
-    if (head < 0 || seq <= head) return false;
-    pages?.redact(seq);
+  let rowSeq = 0;
+  function protectAccess(update: Pick<Snapshot, 'columnSeq' | 'rowSeq'>) {
+    const rowChanged = (update.rowSeq ?? 0) > rowSeq;
+    if (!rowChanged && (update.columnSeq ?? 0) <= columnSeq) return false;
+    columnSeq = Math.max(columnSeq, update.columnSeq ?? 0);
+    rowSeq = Math.max(rowSeq, update.rowSeq ?? 0);
+    if (head < 0 || Math.max(columnSeq, rowSeq) <= head) return false;
+    if (rowChanged && pages) {
+      document.body.classList.add('doc-checking-row');
+      window.getSelection()?.removeAllRanges();
+    }
+    pages?.redact(columnSeq, rowSeq);
     return true;
   }
 
@@ -615,9 +631,17 @@ export function mountEditor(
     if (head >= 0 && (snapshot.canManagePages ?? snapshot.canEdit) !== canManagePages)
       throw new ApiError(403, 'ACCESS_CHANGED');
     if (!stopped) {
-      protectColumns(snapshot.columnSeq);
-      if (head >= 0 && columnSeq > head && snapshot.headSeq >= columnSeq)
-        pages?.redact(columnSeq, snapshot.pages ?? []);
+      protectAccess(snapshot);
+      const required = Math.max(rowSeq, columnSeq);
+      if (snapshot.headSeq < required) throw new Error('이전 권한의 조회 응답');
+      if (head >= 0 && required > head) {
+        if (canEdit && snapshot.pages?.some((p) => p.id === pageId && p.rowReadOnly)) {
+          deny();
+          pages?.reopen();
+        } else {
+          pages?.redact(columnSeq, rowSeq, snapshot);
+        }
+      }
     }
     return snapshot;
   }
@@ -909,8 +933,12 @@ export function mountEditor(
       // 원본의 구조 권한만 바뀐 경우에는 문서를 닫지 않고 초안을 유지한다.
       const restricted =
         error instanceof ApiError &&
-        ['DATABASE_STRUCTURE_FORBIDDEN', 'COLUMN_EDIT_FORBIDDEN'].includes(error.code);
-      if (fatal(error) && !restricted) deny();
+        ['DATABASE_STRUCTURE_FORBIDDEN', 'COLUMN_EDIT_FORBIDDEN', 'ROW_EDIT_FORBIDDEN'].includes(error.code);
+      if (error instanceof ApiError && error.code === 'ROW_EDIT_FORBIDDEN' && pageId &&
+          task?.operation.action !== 'database' && task?.operation.action !== 'movePage') {
+        deny();
+        pages?.reopen();
+      } else if (fatal(error) && !restricted) deny();
       else if (
         error instanceof ApiError &&
         error.status === 409 &&
@@ -1060,6 +1088,19 @@ export function mountEditor(
     }
   }
 
+  // 편집 요청이 대기 중이거나 충돌로 멈춘 경우에도 권한 확인은 독립적으로 재시도한다.
+  async function verifyAccess(seq: number) {
+    if (stopped || seq <= head || seq < Math.max(rowSeq, columnSeq)) return;
+    try {
+      await read(head);
+    } catch (error) {
+      if (stopped) return;
+      if (fatal(error)) deny();
+      else if (seq === Math.max(rowSeq, columnSeq))
+        accessRetry = window.setTimeout(() => void verifyAccess(seq), 800);
+    }
+  }
+
   function connect() {
     if (stopped) return;
     const url = new URL('/api/v1' + path + '/live', location.href);
@@ -1070,10 +1111,9 @@ export function mountEditor(
       if (stopped || ws !== socket) return;
       const update = JSON.parse(event.data);
       // 미승인 쓰기를 기다리는 동안에도 현재 권한을 별도로 확인한다.
-      if (protectColumns(update.columnSeq) && (busy || conflict)) {
-        void read(head).catch((error) => {
-          if (fatal(error)) deny();
-        });
+      if (protectAccess(update)) {
+        window.clearTimeout(accessRetry);
+        void verifyAccess(Math.max(rowSeq, columnSeq));
       }
       const seq = update.headSeq;
       target = Math.max(target, seq);
@@ -1119,8 +1159,9 @@ export function mountEditor(
     }
   }
   function publishPages(snapshot: Snapshot) {
-    if (snapshot.headSeq < columnSeq) return;
+    if (snapshot.headSeq < Math.max(columnSeq, rowSeq)) return;
     pages?.update({
+      rowSeq,
       columnSeq,
       isOwner: snapshot.isOwner,
       canManagePages,

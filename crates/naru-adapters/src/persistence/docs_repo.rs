@@ -16,6 +16,8 @@ use naru_core::application::ports::{Clock, ObjectStore};
 mod attachments;
 #[path = "docs_columns.rs"]
 mod columns;
+#[path = "docs_rows.rs"]
+mod rows;
 use naru_core::domain::error::DomainError;
 use naru_core::domain::session::is_session_expired;
 use sha2::{Digest, Sha256};
@@ -215,6 +217,26 @@ impl PgDocsRepository {
         access: DocumentAccess,
         write: bool,
     ) -> Result<(Uuid, DocumentHead), DomainError> {
+        let (file, mut head) = self.authorize_document(tx, access, write).await?;
+        head.rows = rows::load(tx, access, head.rows.seq).await?;
+        if let Some(page) = access.page_id {
+            if head.rows.hidden.contains(&page) {
+                return Err(unavailable());
+            }
+            if write && head.rows.read_only.contains(&page) {
+                return Err(rows::forbidden());
+            }
+        }
+        Ok((file, head))
+    }
+
+    // 실시간 순번만 확인할 때에는 매초 하위 페이지 전체를 탐색하지 않는다.
+    async fn authorize_document(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        access: DocumentAccess,
+        write: bool,
+    ) -> Result<(Uuid, DocumentHead), DomainError> {
         let lock = if write {
             "FOR UPDATE OF d, i"
         } else {
@@ -252,12 +274,14 @@ impl PgDocsRepository {
             return Err(unavailable());
         }
         let is_owner = row.get::<Uuid, _>("owner_id") == access.member_id;
-        let (can_edit, limited_sources, column_seq) = if is_owner {
-            (true, Vec::new(), 0)
+        let (can_edit, limited_sources, column_seq, row_seq) = if is_owner {
+            (true, Vec::new(), 0, 0)
         } else {
             // 드라이브 허가가 있어야만 회원별 제한을 적용한다. 제한은 공유 권한을 부여하지 않는다.
-            sqlx::query_as::<_,(bool, Vec<Uuid>, i64)>(
-                "SELECT s.role='edit', c.sources, c.changed_seq
+            sqlx::query_as::<_,(bool, Vec<Uuid>, i64,i64)>(
+                "SELECT s.role='edit', c.sources, c.changed_seq,
+                  (SELECT COALESCE(max(changed_seq),0) FROM docs_row_limits
+                   WHERE document_id=$3 AND member_id=s.grantee_member_id)
                  FROM member_file_shares s
                  CROSS JOIN LATERAL (
                      SELECT COALESCE(array_agg(DISTINCT source_id),'{}') AS sources,
@@ -278,6 +302,10 @@ impl PgDocsRepository {
         Ok((
             file_id,
             DocumentHead {
+                rows: naru_core::application::docs::RowLimits {
+                    seq: row_seq,
+                    ..Default::default()
+                },
                 limited_sources,
                 column_seq,
                 is_owner,
@@ -483,24 +511,29 @@ impl DocsRepository for PgDocsRepository {
         Ok(targets)
     }
 
-    async fn column_members(
+    async fn access_members(
         &self,
         access: DocumentAccess,
         source: Uuid,
+        rows: bool,
     ) -> Result<Vec<naru_core::application::docs::ColumnMember>, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         let (file, head) = self.authorize(&mut tx, access, false).await?;
         if !head.is_owner {
             return Err(pages::structure_forbidden());
         }
-        let members = columns::members(&mut tx, access, file, source).await?;
+        let members = columns::members(&mut tx, access, file, source, rows).await?;
         tx.commit().await.map_err(db_error)?;
         Ok(members)
     }
 
     async fn head(&self, access: DocumentAccess) -> Result<DocumentHead, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
-        let (_, head) = self.authorize(&mut tx, access, false).await?;
+        let (_, head) = if access.page_id.is_none() {
+            self.authorize_document(&mut tx, access, false).await?
+        } else {
+            self.authorize(&mut tx, access, false).await?
+        };
         tx.commit().await.map_err(db_error)?;
         Ok(head)
     }
@@ -522,7 +555,13 @@ impl DocsRepository for PgDocsRepository {
         .fetch_one(&mut *tx)
         .await
         .map_err(db_error)?;
-        let all = pages::list(&mut tx, access.document_id, &head.limited_sources).await?;
+        let all = pages::list(
+            &mut tx,
+            access.document_id,
+            &head.limited_sources,
+            &head.rows,
+        )
+        .await?;
         let page_state = all
             .iter()
             .find(|p| Some(p.id) == access.page_id)
@@ -581,12 +620,16 @@ impl DocsRepository for PgDocsRepository {
             last_seq: r.get("last_seq"),
         })
         .collect();
-        let (undo, redo) =
-            if head.can_edit && page_state == naru_core::application::docs::PageState::Active {
-                history::targets(&mut tx, access).await?
-            } else {
-                (None, None)
-            };
+        let (undo, redo) = if head.can_edit
+            && !access
+                .page_id
+                .is_some_and(|id| head.rows.read_only.contains(&id))
+            && page_state == naru_core::application::docs::PageState::Active
+        {
+            history::targets(&mut tx, access).await?
+        } else {
+            (None, None)
+        };
         tx.commit().await.map_err(db_error)?;
         Ok(DocumentSnapshot {
             page_state,

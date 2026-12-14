@@ -128,3 +128,15 @@
   margin-inline-start: 6px;
   color: var(--nw-text-muted);
 }
+
+/* 권한 재조회 중에는 포털로 열린 입력 창과 본문도 함께 가린다. */
+body.doc-checking-row .doc-layout,
+body.doc-checking-row [role='dialog'],
+body.doc-checking-row dialog {
+  visibility: hidden;
+}
+.doc-page-title small {
+  margin-inline-start: 12px;
+  font-size: 14px;
+  color: var(--nw-text-muted);
+}

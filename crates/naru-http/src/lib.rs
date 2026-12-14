@@ -116,6 +116,10 @@ pub fn build_router(state: AppState) -> Router {
             post(routes::docs::create_document),
         )
         .route(
+            "/api/v1/docs/documents/{id}/pages/{page}/row-access/{source}",
+            get(routes::docs::row_access),
+        )
+        .route(
             "/api/v1/docs/documents/{id}/pages/{page}/column-access/{source}",
             get(routes::docs::column_access),
         )

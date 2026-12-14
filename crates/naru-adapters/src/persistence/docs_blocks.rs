@@ -49,6 +49,9 @@ impl PgDocsRepository {
             if let BlockOperation::Database {source_id,change} = &change.operation {
                 columns::authorize(&mut tx,access.document_id,*source_id,access.member_id,change,&head).await?;
             }
+            if head.rows.seq>0 {
+                rows::check_replay(&mut tx,access,&head,&change.operation).await?;
+            }
             tx.commit().await.map_err(db_error)?;
             return Ok(BlockApproval {
                 seq: row.get("seq"),

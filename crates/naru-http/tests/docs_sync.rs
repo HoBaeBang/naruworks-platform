@@ -1045,3 +1045,11 @@ mod database_columns;
 async fn docs_database_member_column_limits() {
     isolated(database_columns::verify).await;
 }
+
+#[path = "docs/database_rows.rs"]
+mod database_rows;
+
+#[tokio::test]
+async fn docs_database_member_row_limits() {
+    isolated(database_rows::verify).await;
+}

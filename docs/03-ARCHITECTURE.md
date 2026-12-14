@@ -110,6 +110,13 @@ naruworks-platform/
 - 문서 최초 열기(`GET /api/v1/docs/documents/{id}`)와 편집 요청은 활동으로 기록한다. 다른 사용자의 저장이나 연결 복구로 발생하는 `?afterSeq=…` 조회와 `/live` 구독·재연결은 세션을 검증하되 유휴 기한을 연장하지 않는다. 구독 서버는 1초마다 세션 ID로 문서 접근을 다시 확인한다. 세션 갱신으로 쿠키가 바뀌어도 세션 ID와 구독은 유지된다.
 - [관리 저장소](../crates/naru-adapters/src/persistence/admin_repo.rs)에서 오픈소스와 내장 나루닥스에 한해 노출을 제어한다. 기존 오픈소스 경로는 그대로 유지한다. 내장 서비스 변경은 같은 트랜잭션에서 `service_show` 또는 `service_hide`로 기록한다. 나루닥스를 숨기면 기존 Litpage 노출 설정을 다시 적용한다. 드라이브는 숨길 수 없다.
 
+### 3.3 열린 화면의 카탈로그 갱신
+
+- 서비스와 카테고리를 바꾸면 [PostgreSQL 트리거](../crates/naru-adapters/migrations/20261214000007_catalog_revision.sql)가 같은 트랜잭션에서 `catalog_revision`의 UUID를 교체한다. 여러 서버가 같은 값을 읽고, 롤백하면 기존 버전이 유지된다.
+- `GET /api/v1/catalog/revision`은 `revision`과 `sessionId`만 반환한다. `GET /api/v1/catalog/categories`와 `GET /api/v1/catalog/services`는 기존 `items`에 두 값을 추가한다. 각 목록과 버전은 PostgreSQL의 같은 읽기 전용 `REPEATABLE READ` 스냅샷에서 읽는다. 세 응답에는 `Cache-Control: private, no-store`를 적용한다. 버전 조회와 `poll=true`를 붙인 목록 자동 조회는 `PollingSession`으로 인증하고 유휴 7일 기한을 유지한다. 일반 목록 조회는 활동으로 기록한다.
+- [회원 화면](../web/src/Home.tsx)은 처음 열 때 두 목록을 받고 이후 2초마다 버전을 확인한다. 관리자가 저장하거나 사용자가 서비스 전환을 열면 즉시 조회한다. 서버는 숨김이 커밋되는 즉시 문서 접근을 차단한다. 화면 반영까지는 다음 조회와 응답 시간이 걸린다. 비활성 탭의 타이머가 지연되면 탭 복귀나 네트워크 재연결 시 다시 확인한다.
+- [카탈로그 요청](../web/src/api.ts)은 버전이 바뀐 때만 두 목록을 다시 받고 현재 세션과 두 버전이 일치할 때 홈·헤더·사이드바의 공통 캐시를 교체한다. 조회 중에는 같은 주기의 중복 요청을 합친다. 통신 오류나 버전 불일치 시 기존 목록과 작성 중인 내용을 유지하고 다시 확인한다. 401 또는 다른 세션이면 이전 화면을 지우고 403이면 이전 목록을 폐기한다. 새 목록 두 개를 정상적으로 받기 전에는 다시 표시하지 않는다. 숨김으로 차단된 문서는 재노출되더라도 사용자가 다시 진입할 때까지 자동으로 열지 않는다.
+
 ---
 
 ## 4. 드라이브·업로드·공유·나루닥스 저장 설계
@@ -419,6 +426,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 | **협업** | `docs_access_rules` · `docs_threads` · `docs_suggestions` · `docs_notifications` | 제한 규칙, 댓글·제안 대상과 상태, 구독·알림 |
 | **업무** | `docs_automations` · `docs_runs` | 반복 템플릿·내부 작업의 조건, 실행 주체·중복 방지 키·결과 |
 | **카탈로그** | `categories` | `id`, `name`(UNIQUE, 규격 길이 제한), `sort_order` (초기 시드: 문서·저장소) |
+| | `catalog_revision` | `singleton`(항상 참인 기본 키), `revision`(UUID). 현재 버전 한 행을 보관한다. |
 | | `services` | `id`, `slug`, `name`, `category_id`(단일 카테고리), `kind`(`native`/`oss`), `visible` (전환 목표 `naru-docs`와 `drive` 모두 `native`) |
 | **드라이브·공유** | `drive_items` | 폴더·파일 공통 트리(`owner_id`, `parent_id`, `kind`, `name`, `trashed_at`, `original_parent_id`) |
 | | `drive_files` | 파일 메타(`item_id`, `current_revision_id`, `mime_type`, 문서 종류, `thumbnail_status`, `thumbnail_key`) |

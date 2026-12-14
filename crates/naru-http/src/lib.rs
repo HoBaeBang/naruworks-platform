@@ -33,7 +33,9 @@ use crate::routes::admin::{
 use crate::routes::auth::{
     complete_google_login, get_session, logout_current_device, refresh_session, start_google_login,
 };
-use crate::routes::catalog::{get_legal_document, list_categories, list_services};
+use crate::routes::catalog::{
+    catalog_revision, get_legal_document, list_categories, list_services,
+};
 use crate::routes::drive::{
     abort_upload_session, complete_upload_session, create_folder, create_upload_session,
     download_file, list_drive_items, update_folder, upload_file, upload_folder,
@@ -93,6 +95,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/account", delete(withdraw_account))
         // Catalog & Legal
+        .route("/api/v1/catalog/revision", get(catalog_revision))
         .route("/api/v1/catalog/categories", get(list_categories))
         .route("/api/v1/catalog/services", get(list_services))
         .route("/api/v1/legal/{document}", get(get_legal_document))

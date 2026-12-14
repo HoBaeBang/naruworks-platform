@@ -65,9 +65,12 @@ export async function setup(page: Page) {
     }
     if (path === 'drive/items')
       return route.fulfill({ json: { items: [], breadcrumbs: [], nextCursor: null } });
+    const version = { revision: String(state.visible), sessionId: 'session' };
+    if (path === 'catalog/revision') return route.fulfill({ json: version });
     if (path === 'catalog/categories')
       return route.fulfill({
         json: {
+          ...version,
           items: [
             { id: '1', name: '문서', sortOrder: 1 },
             { id: '2', name: '저장소', sortOrder: 2 },
@@ -80,7 +83,7 @@ export async function setup(page: Page) {
       const items = [{ id: '1', categoryId: '2', slug: 'drive', name: '나루 드라이브' }];
       if (state.visible)
         items.unshift({ id: '2', categoryId: '1', slug: 'litpage', name: 'Litpage' });
-      return route.fulfill({ json: { items } });
+      return route.fulfill({ json: { ...version, items } });
     }
     return route.fulfill({ status: 404 });
   });

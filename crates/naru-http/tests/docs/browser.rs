@@ -230,6 +230,23 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             "concurrency":matches!(suite,Suite::Concurrency)
         })
     };
+    // 홈을 열어 둔 기기와 문서를 편집하는 기기의 활동 기록을 분리한다.
+    let idle_session: Option<(Uuid, chrono::DateTime<chrono::Utc>)> = if visibility {
+        let idle = sqlx::query_as(
+            "UPDATE sessions SET login_started_at=now()-interval '8 days',
+             last_activity_at=now()-interval '6 days' WHERE member_id=$1
+             RETURNING id,last_activity_at",
+        )
+        .bind(owner.member)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        config["watcher"] = json!(owner.cookie);
+        config["owner"] = json!(Client::new(pool, &key, owner.member).await.cookie);
+        Some(idle)
+    } else {
+        None
+    };
     if sessions {
         let other = Client::new(pool, &key, owner.member).await;
         config["devices"] =
@@ -267,7 +284,19 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         assert_eq!(bodies, ["한 줄의 글", "나루", "🌊"]);
         return;
     }
-    if visibility {
+    if let Some((id, idle)) = idle_session {
+        // 최초 진입과 메뉴 열기만 활동이다. 이후 관리자 변경을 자동 반영한다.
+        let preserved: bool = sqlx::query_scalar(
+            "SELECT last_activity_at > $2 AND last_activity_at <=
+                (SELECT min(occurred_at) FROM admin_audit_logs WHERE action='service_hide')
+             FROM sessions WHERE id=$1",
+        )
+        .bind(id)
+        .bind(idle)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert!(preserved, "열린 홈의 자동 조회로 유휴 기한이 연장됐다.");
         let actions: Vec<String> = sqlx::query_scalar(
             "SELECT action FROM admin_audit_logs
              WHERE actor_id=$1 AND target_id=(SELECT id FROM services WHERE slug='naru-docs')

@@ -712,6 +712,24 @@ async fn docs_creation_storage_and_ownership() {
  }).await
 }
 
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_templates() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    isolated(browser::verify_templates).await;
+}
+
+#[path = "docs/templates.rs"]
+mod templates;
+
+#[tokio::test]
+async fn docs_templates_permissions_copy_and_export() {
+    isolated(templates::verify).await;
+}
+
 #[path = "docs/packages.rs"]
 mod packages;
 #[tokio::test]

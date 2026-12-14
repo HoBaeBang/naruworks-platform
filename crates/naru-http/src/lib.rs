@@ -101,6 +101,10 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::docs::get_document).patch(routes::docs::rename_document),
         )
         .route(
+            "/api/v1/docs/templates",
+            get(routes::docs::document_templates),
+        )
+        .route(
             "/api/v1/docs/storage-folder",
             get(routes::docs::storage_folder).put(routes::docs::set_storage_folder),
         )

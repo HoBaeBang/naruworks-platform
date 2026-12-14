@@ -19,20 +19,23 @@ import { blocks } from './blocks.mjs';
 import { readFileSync } from 'node:fs';
 import { chromium, expect } from '@playwright/test';
 import { createServer } from 'vite';
+import { templates } from './templates.mjs';
 import { presentation } from './presentation.mjs';
 
 const input = JSON.parse(readFileSync(0, 'utf8'));
 const vite = await createServer({
   logLevel: 'silent',
-  cacheDir: input.presentation
-    ? 'node_modules/.vite-presentation'
-    : input.tocSuite
-      ? 'node_modules/.vite-toc'
-      : input.mediaSuite
-        ? 'node_modules/.vite-media'
-        : input.editorSuite
-          ? 'node_modules/.vite-editor'
-          : undefined,
+  cacheDir: input.templates
+    ? 'node_modules/.vite-templates'
+    : input.presentation
+      ? 'node_modules/.vite-presentation'
+      : input.tocSuite
+        ? 'node_modules/.vite-toc'
+        : input.mediaSuite
+          ? 'node_modules/.vite-media'
+          : input.editorSuite
+            ? 'node_modules/.vite-editor'
+            : undefined,
   envFile: false,
   server: {
     host: '127.0.0.1',
@@ -361,6 +364,10 @@ try {
     await find(owner, address, step, reader);
     await markdown(owner, url, step);
     await paste(owner, url, step);
+  } else if (input.templates) {
+    await templates(await open(input.owner), url, (label) => {
+      stage = label;
+    });
   } else if (input.presentation) {
     await presentation(
       await open(input.owner),
@@ -379,7 +386,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:devices|pages|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|presentation|browser-live)\.mjs:\d+/g,
+      /(?:devices|pages|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

@@ -53,6 +53,8 @@ pub struct DocumentSnapshot {
 pub mod inline;
 #[path = "docs_markdown.rs"]
 pub mod markdown;
+#[path = "docs_templates.rs"]
+pub mod templates;
 pub type TableCells = Vec<Vec<String>>;
 
 pub fn validate_table(cells: &[Vec<String>]) -> Result<(), DomainError> {
@@ -409,6 +411,10 @@ pub trait DocsRepository: Send + Sync {
         access: DocumentAccess,
         query: &str,
     ) -> Result<Vec<MentionTarget>, DomainError>;
+    async fn templates(
+        &self,
+        session: &SessionRecord,
+    ) -> Result<Vec<templates::Template>, DomainError>;
     async fn storage(&self, session: &SessionRecord) -> Result<Option<StorageFolder>, DomainError>;
     async fn set_storage(
         &self,
@@ -420,6 +426,7 @@ pub trait DocsRepository: Send + Sync {
         session: &SessionRecord,
         folder: Option<Uuid>,
         title: &str,
+        template_id: Option<&str>,
     ) -> Result<Uuid, DomainError>;
     async fn rename(
         &self,

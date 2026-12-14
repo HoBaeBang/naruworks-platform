@@ -74,6 +74,47 @@ pub struct Block {
     last_seq: i64,
 }
 
+impl From<naru_core::application::docs::Paragraph> for Block {
+    fn from(b: naru_core::application::docs::Paragraph) -> Self {
+        Block {
+            block_id: b.id,
+            media: b.media.map(|m| MediaInfo {
+                mime: m.mime,
+                description: m.description,
+            }),
+            image: b.image.map(|i| ImageInfo {
+                alt: i.alt,
+                caption: i.caption,
+            }),
+            attachment: b.attachment.map(|a| AttachmentInfo {
+                id: a.id,
+                pdf: a.pdf,
+                name: a.name,
+                mime: a.mime,
+                size: a.size,
+                sha256: a.sha256,
+            }),
+            kind: b.kind,
+            marks: b
+                .marks
+                .into_iter()
+                .map(|m| Mark {
+                    start: m.start,
+                    end: m.end,
+                    kind: m.kind,
+                    value: m.value,
+                })
+                .collect(),
+            language: b.language,
+            cells: b.cells,
+            checked: b.checked,
+            parent_id: b.parent_id,
+            text: b.text,
+            last_seq: b.last_seq,
+        }
+    }
+}
+
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryTarget {
@@ -251,46 +292,7 @@ pub async fn get_document(
         schema_version: 1,
         can_edit: doc.head.can_edit,
         head_seq: doc.head.head_seq,
-        blocks: doc
-            .blocks
-            .into_iter()
-            .map(|b| Block {
-                block_id: b.id,
-                media: b.media.map(|m| MediaInfo {
-                    mime: m.mime,
-                    description: m.description,
-                }),
-                image: b.image.map(|i| ImageInfo {
-                    alt: i.alt,
-                    caption: i.caption,
-                }),
-                attachment: b.attachment.map(|a| AttachmentInfo {
-                    id: a.id,
-                    pdf: a.pdf,
-                    name: a.name,
-                    mime: a.mime,
-                    size: a.size,
-                    sha256: a.sha256,
-                }),
-                kind: b.kind,
-                marks: b
-                    .marks
-                    .into_iter()
-                    .map(|m| Mark {
-                        start: m.start,
-                        end: m.end,
-                        kind: m.kind,
-                        value: m.value,
-                    })
-                    .collect(),
-                language: b.language,
-                cells: b.cells,
-                checked: b.checked,
-                parent_id: b.parent_id,
-                text: b.text,
-                last_seq: b.last_seq,
-            })
-            .collect(),
+        blocks: doc.blocks.into_iter().map(Block::from).collect(),
     };
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(snapshot)).into_response())
 }
@@ -416,7 +418,48 @@ pub struct SelectFolder {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewDocument {
     title: String,
+    /// 내장 템플릿 식별자. 생략하면 빈 문서로 시작한다.
+    #[schema(nullable = false)]
+    #[serde(default, deserialize_with = "template_id")]
+    template_id: Option<String>,
     folder_id: Option<Uuid>,
+}
+
+fn template_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DocumentTemplate {
+    id: &'static str,
+    language: &'static str,
+    title: &'static str,
+    description: &'static str,
+    blocks: Vec<Block>,
+}
+
+#[utoipa::path(get,path="/api/v1/docs/templates",tag="docs",responses(
+    (status=200,body=[DocumentTemplate],description="내장 문서 템플릿과 읽기 전용 미리보기"),
+    (status=404,description="나루닥스를 사용할 수 없음")))]
+pub async fn document_templates(
+    State(state): State<AppState>,
+    session: AuthenticatedSession,
+) -> Result<Response, ApiError> {
+    let templates = repository(state, &session.request_id)?
+        .templates(&session.context.session)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    let items: Vec<_> = templates
+        .into_iter()
+        .map(|t| DocumentTemplate {
+            id: t.id,
+            language: t.language.as_str(),
+            title: t.title,
+            description: t.description,
+            blocks: t.blocks.into_iter().map(Block::from).collect(),
+        })
+        .collect();
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(items)).into_response())
 }
 
 #[derive(Serialize, ToSchema)]
@@ -472,14 +515,19 @@ pub async fn set_storage_folder(
     }))
 }
 
-#[utoipa::path(post,path="/api/v1/docs/documents",tag="docs",request_body=NewDocument,responses((status=201,body=CreatedDocument,description="빈 문서와 드라이브 항목 생성"),(status=404,description="사용할 수 없는 폴더")))]
+#[utoipa::path(post,path="/api/v1/docs/documents",tag="docs",request_body=NewDocument,responses((status=201,body=CreatedDocument,description="빈 문서 또는 내장 템플릿 사본과 드라이브 항목 생성"),(status=422,description="유효하지 않은 문서 템플릿"),(status=404,description="사용할 수 없는 폴더")))]
 pub async fn create_document(
     State(state): State<AppState>,
     session: CsrfVerifiedSession,
     Json(req): Json<NewDocument>,
 ) -> Result<(axum::http::StatusCode, Json<CreatedDocument>), ApiError> {
     let document_id = repository(state, &session.request_id)?
-        .create(&session.context.session, req.folder_id, &req.title)
+        .create(
+            &session.context.session,
+            req.folder_id,
+            &req.title,
+            req.template_id.as_deref(),
+        )
         .await
         .map_err(|e| ApiError::from_domain(e, session.request_id))?;
     Ok((

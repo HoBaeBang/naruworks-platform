@@ -22,6 +22,7 @@ import { Find } from './Find';
 import { Presentation } from './Presentation';
 import { PageTree } from './PageTree';
 import type { PageControls, PresentationView } from './editor';
+import { Templates, type Template } from './Templates';
 import { mountEditor, type Snapshot, type State, type FindControls } from './editor';
 import 'prosemirror-view/style/prosemirror.css';
 import './docs.css';
@@ -134,7 +135,20 @@ function Folders({
 }
 function Create({ scope }: { scope: Scope }) {
   const { t, label, title, location, error } = useLabels();
-  const [name, set] = useState('');
+  const [enteredTitle, setTitle] = useState<string>();
+  const [template, selectTemplate] = useState<Template>();
+  const name = enteredTitle ?? template?.title ?? '';
+  const titleInput = useRef<HTMLInputElement>(null);
+  const submitting = useRef(false);
+  function chooseTemplate(next?: Template) {
+    if (!name.trim()) setTitle(undefined);
+    selectTemplate(next);
+    create.reset();
+    requestAnimationFrame(() => {
+      titleInput.current?.focus();
+      titleInput.current?.select();
+    });
+  }
   const [picking, pick] = useState(false);
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -158,8 +172,12 @@ function Create({ scope }: { scope: Scope }) {
     mutationFn: () =>
       save<{ documentId: string }>(scope, documents, 'POST', {
         title: name.trim(),
+        templateId: template?.id,
         folderId: folder.data?.folderId ?? null,
       }),
+    onError: () => {
+      submitting.current = false;
+    },
     onSuccess: (doc) => {
       void client.invalidateQueries({ queryKey: ['drive', scope.sessionId] });
       navigate('/docs/' + doc.documentId, { replace: true });
@@ -170,7 +188,7 @@ function Create({ scope }: { scope: Scope }) {
   if (folder.isError)
     return <Feedback text={t('files.listError')} retry={() => void folder.refetch()} />;
   return (
-    <div className="doc-start">
+    <div className={picking ? 'doc-start' : 'doc-start with-templates'}>
       <div className="doc-brand">
         <FileText size={19} />
         {label('나루닥스', 'Naru Docs')}
@@ -189,16 +207,27 @@ function Create({ scope }: { scope: Scope }) {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (name.trim() && !create.isPending) create.mutate();
+            if (!name.trim() || submitting.current) return;
+            submitting.current = true;
+            create.mutate();
           }}
         >
           <h1>{label('새 문서', 'New document')}</h1>
+          {template && (
+            <div className="template-choice">
+              <span>{template.title}</span>
+              <button type="button" disabled={create.isPending} onClick={() => chooseTemplate()}>
+                {label('빈 문서로 변경', 'Switch to blank')}
+              </button>
+            </div>
+          )}
           <label>
             {title}
             <input
+              ref={titleInput}
               autoFocus
               value={name}
-              onChange={(e) => set(e.target.value)}
+              onChange={(e) => setTitle(e.target.value)}
               disabled={create.isPending}
               placeholder={label('제목을 입력하세요', 'Enter a title')}
             />
@@ -238,11 +267,21 @@ function Create({ scope }: { scope: Scope }) {
               </Link>
             )}
             <button className="drive-btn primary" disabled={!name.trim() || create.isPending}>
-              {label('문서 만들기', 'Create document')}
+              {template
+                ? label('템플릿으로 만들기', 'Create from template')
+                : label('문서 만들기', 'Create document')}
               <ArrowRight size={16} />
             </button>
           </div>
         </form>
+      )}
+      {!picking && (
+        <Templates
+          scope={scope}
+          selected={template?.id}
+          busy={create.isPending}
+          choose={chooseTemplate}
+        />
       )}
       {(create.isError || update.isError) && <p role="alert">{error}</p>}
     </div>

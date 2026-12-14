@@ -242,8 +242,9 @@
 - [ ] `DOC-C1·DOC-A3`　[페이지 API 시험](../crates/naru-http/tests/docs/pages.rs)으로 루트 호환, 하위 페이지 첫 문단·제목·이동, 중복·순환·교차 요청 거부, 페이지별 이력·바꾸기, 전체 ZIP 순서·첨부 원본을 검증한다.
 - [ ] `DOC-C1·DOC-A3`　[브라우저 시험](../web/tests/docs/pages.mjs)으로 [트리와 경로](assets/docs-pages/tree.png), 키보드 이동, 두 기기의 미승인 입력 보존, 보기 전용·권한 회수, [모바일 영어 다크 화면](assets/docs-pages/mobile.png)에서 직접 주소 재열기를 확인한다.
 - [ ] `DOC-C1`　페이지 트리·이동·복제·잠금·보관·휴지통 복원, 아이콘·커버·글꼴·폭, 즐겨찾기·최근·검색 필터·역링크의 권한별 결과를 대조한다.
+- [ ] `DOC-C2`　S-03에서 한·영 문서 템플릿을 검색하고 읽기 전용으로 미리 본다. 취소 시 파일이 생기지 않고, 선택한 제목·폴더로 만든 독립 사본만 편집·재열기·복원 ZIP에 반영되는지 확인한다. [권한·롤백·ZIP 시험](../crates/naru-http/tests/docs/templates.rs)과 [브라우저 시험](../web/tests/docs/templates.mjs)에서 중복 제출 방지, 초점 복귀, [모바일 다크 화면](assets/templates/mobile.png)을 함께 확인한다.
 - [ ] `DOC-C2`　[발표 브라우저 시험](../web/tests/docs/presentation.mjs)으로 [데스크톱](assets/presentation/desktop.png)과 [모바일](assets/presentation/mobile.png)에서 구분선과 중첩, 긴 본문, 읽기 전용 표시, 키보드·터치 전환, 초점 복귀, 다른 탭 변경과 권한 회수·로그아웃을 확인한다. 서비스 숨김은 [실제 서버 시험](../crates/naru-http/tests/docs_sync.rs)과 브라우저의 연결 종료·404 응답 재현을 함께 대조한다.
-- [ ] `DOC-C2`　템플릿 미리보기·복제를 확인한다. 위키 전환과 검증은 4.5에서 완료한다.
+- [ ] `DOC-C2`　위키 전환과 검증은 4.5에서 완료한다.
 
 ### 4.4 DB 원본·속성·계산·권한
 

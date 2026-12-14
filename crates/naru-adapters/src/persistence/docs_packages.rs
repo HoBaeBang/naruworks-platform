@@ -380,7 +380,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     if !PgSharingRepository::is_item_active_chain_tx(&mut tx, file).await? {
         return Ok(None);
     }
-    let mut pages = super::docs_repo::pages::list(&mut tx, id).await?;
+    let mut pages = super::docs_repo::pages::list(&mut tx, id, &[]).await?;
     super::docs_repo::properties::load(
         &mut tx,
         id,

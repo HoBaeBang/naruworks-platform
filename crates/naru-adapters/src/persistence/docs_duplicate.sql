@@ -25,6 +25,11 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
     -- position은 자동 발급된다. 원본의 표시 순서대로 제목을 포함한 새 속성을 넣는다.
     INSERT INTO docs_properties(document_id,id,source_id,kind,name)
     SELECT $1,dst,source_id,kind,name FROM properties ORDER BY position
+), new_limits AS (
+    -- 공유가 회수된 회원의 제한도 새 속성에 연결한다. 공유 허가 자체는 생성하지 않는다.
+    INSERT INTO docs_column_limits(document_id,source_id,property_id,kind,member_id,mode,changed_seq)
+    SELECT $1,p.source_id,p.dst,p.kind,c.member_id,c.mode,c.changed_seq
+    FROM properties p JOIN docs_column_limits c ON c.document_id=$1 AND c.property_id=p.src
 ), row_ids AS MATERIALIZED (
     SELECT r.id AS src,gen_random_uuid() AS dst,s.dst AS source_id,
            s.page_id AS source_page_id,t.dst AS page_id

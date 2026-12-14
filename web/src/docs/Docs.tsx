@@ -416,7 +416,21 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
       (view) => {
         if (active) showPresentation(view);
       },
-      { pageId, update: setPages, warn },
+      {
+        pageId,
+        update: setPages,
+        warn,
+        redact: (columnSeq, verified) => {
+          if (!active) return;
+          setPages((old) => old && {
+            ...old,
+            columnSeq,
+            checkingColumns: !verified,
+            pages: verified ?? old.pages.map((p) => ({ ...p, properties: [], values: {} })),
+            run: () => false,
+          });
+        },
+      },
     );
     return () => {
       active = false;

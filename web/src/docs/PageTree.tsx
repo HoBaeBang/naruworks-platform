@@ -64,7 +64,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
     }
   }
   const copyDatabase = task?.kind === 'duplicate' && branches.has(current.id);
-  const nameRestricted = !view.isOwner && current.sharedStructureEditable === false;
+  const nameRestricted = !view.isOwner && (current.sharedStructureEditable === false || current.columnsLimited);
   const restricted =
     (current.protectedBranch && (task?.kind === 'move' || task?.kind === 'duplicate')) ||
     (nameRestricted && task?.kind === 'rename');

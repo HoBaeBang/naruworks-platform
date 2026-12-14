@@ -14,6 +14,8 @@ use naru_core::application::docs::{is_source, validate_source};
 use naru_core::application::ports::{Clock, ObjectStore};
 #[path = "docs_attachments.rs"]
 mod attachments;
+#[path = "docs_columns.rs"]
+mod columns;
 use naru_core::domain::error::DomainError;
 use naru_core::domain::session::is_session_expired;
 use sha2::{Digest, Sha256};
@@ -250,16 +252,22 @@ impl PgDocsRepository {
             return Err(unavailable());
         }
         let is_owner = row.get::<Uuid, _>("owner_id") == access.member_id;
-        let can_edit = if is_owner {
-            true
+        let (can_edit, limited_sources, column_seq) = if is_owner {
+            (true, Vec::new(), 0)
         } else {
-            // 보기 전용이며 다운로드가 금지된 회원에게는 원문을 보내지 않는다.
-            sqlx::query_scalar::<_,bool>(
-                "SELECT role = 'edit' FROM member_file_shares
-                 WHERE file_id = $1 AND grantee_member_id = $2 AND (role = 'edit' OR download_allowed)
-                 FOR SHARE"
-            ).bind(file_id).bind(access.member_id).fetch_optional(&mut **tx).await.map_err(db_error)?
-                .ok_or_else(unavailable)?
+            // 드라이브 허가가 있어야만 회원별 제한을 적용한다. 제한은 공유 권한을 부여하지 않는다.
+            sqlx::query_as::<_,(bool, Vec<Uuid>, i64)>(
+                "SELECT s.role='edit', c.sources, c.changed_seq
+                 FROM member_file_shares s
+                 CROSS JOIN LATERAL (
+                     SELECT COALESCE(array_agg(DISTINCT source_id),'{}') AS sources,
+                            COALESCE(max(changed_seq),0) AS changed_seq
+                     FROM docs_column_limits WHERE document_id=$3 AND member_id=s.grantee_member_id
+                 ) c
+                 WHERE s.file_id=$1 AND s.grantee_member_id=$2 AND (s.role='edit' OR s.download_allowed)
+                 FOR SHARE OF s"
+            ).bind(file_id).bind(access.member_id).bind(access.document_id)
+                .fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(unavailable)?
         };
         if write && !can_edit {
             return Err(DomainError::Forbidden {
@@ -270,6 +278,8 @@ impl PgDocsRepository {
         Ok((
             file_id,
             DocumentHead {
+                limited_sources,
+                column_seq,
                 is_owner,
                 head_seq: row.get("head_seq"),
                 can_edit,
@@ -473,6 +483,21 @@ impl DocsRepository for PgDocsRepository {
         Ok(targets)
     }
 
+    async fn column_members(
+        &self,
+        access: DocumentAccess,
+        source: Uuid,
+    ) -> Result<Vec<naru_core::application::docs::ColumnMember>, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let (file, head) = self.authorize(&mut tx, access, false).await?;
+        if !head.is_owner {
+            return Err(pages::structure_forbidden());
+        }
+        let members = columns::members(&mut tx, access, file, source).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(members)
+    }
+
     async fn head(&self, access: DocumentAccess) -> Result<DocumentHead, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         let (_, head) = self.authorize(&mut tx, access, false).await?;
@@ -497,7 +522,7 @@ impl DocsRepository for PgDocsRepository {
         .fetch_one(&mut *tx)
         .await
         .map_err(db_error)?;
-        let all = pages::list(&mut tx, access.document_id).await?;
+        let all = pages::list(&mut tx, access.document_id, &head.limited_sources).await?;
         let page_state = all
             .iter()
             .find(|p| Some(p.id) == access.page_id)
@@ -528,7 +553,7 @@ impl DocsRepository for PgDocsRepository {
                 &mut tx,
                 access.document_id,
                 &mut pages,
-                properties::Scope::Page(page),
+                properties::Scope::Page(page, access.member_id),
             )
             .await?;
         }

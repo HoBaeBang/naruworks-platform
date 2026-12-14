@@ -11,11 +11,20 @@ pub struct DocumentAccess {
     pub session_id: Uuid,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct DocumentHead {
+    pub limited_sources: Vec<Uuid>,
+    pub column_seq: i64,
     pub is_owner: bool,
     pub head_seq: i64,
     pub can_edit: bool,
+}
+
+pub struct ColumnMember {
+    pub id: Uuid,
+    pub name: String,
+    pub role: String,
+    pub limits: std::collections::BTreeMap<Uuid, String>,
 }
 
 pub struct StorageFolder {
@@ -57,6 +66,8 @@ impl PageState {
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Property {
+    #[serde(skip)]
+    pub read_only: bool,
     pub id: Uuid,
     pub kind: String,
     pub name: String,
@@ -76,6 +87,11 @@ pub enum PropertyValue {
     rename_all_fields = "camelCase"
 )]
 pub enum DatabaseChange {
+    SetColumnAccess {
+        property_id: Uuid,
+        member_id: Uuid,
+        mode: String,
+    },
     SetSharedStructure {
         editable: bool,
     },
@@ -112,6 +128,8 @@ pub struct Page {
     pub shared_structure_editable: Option<bool>,
     #[serde(skip)]
     pub protected_branch: bool,
+    #[serde(skip)]
+    pub columns_limited: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub structure_locked: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -557,6 +575,11 @@ pub trait DocsRepository: Send + Sync {
         old: &str,
         title: &str,
     ) -> Result<String, DomainError>;
+    async fn column_members(
+        &self,
+        access: DocumentAccess,
+        source: Uuid,
+    ) -> Result<Vec<ColumnMember>, DomainError>;
     async fn head(&self, access: DocumentAccess) -> Result<DocumentHead, DomainError>;
     async fn snapshot(
         &self,

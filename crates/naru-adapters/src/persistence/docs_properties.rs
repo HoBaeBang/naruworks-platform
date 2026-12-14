@@ -41,7 +41,7 @@ fn valid(kind: &str, value: &PropertyValue) -> bool {
 
 pub(crate) enum Scope {
     Package,
-    Page(Uuid),
+    Page(Uuid, Uuid),
 }
 
 // HTTP는 활성·잠금 트리에서 현재 원본 또는 행만 선택한다. 복원 ZIP은 비활성 가지도 담는다.
@@ -51,6 +51,10 @@ pub(crate) async fn load(
     pages: &mut [Page],
     scope: Scope,
 ) -> Result<(), DomainError> {
+    let reader = match scope {
+        Scope::Package => None,
+        Scope::Page(_, actor) => Some(actor),
+    };
     let (sources, rows): (Vec<Uuid>, Vec<Uuid>) = match scope {
         Scope::Package => (
             pages
@@ -60,7 +64,7 @@ pub(crate) async fn load(
                 .collect(),
             pages.iter().filter_map(|p| p.row_id).collect(),
         ),
-        Scope::Page(id) => {
+        Scope::Page(id, _) => {
             let Some(page) = pages.iter().find(|p| p.id == id) else {
                 return Ok(());
             };
@@ -83,12 +87,15 @@ pub(crate) async fn load(
     }
     let mut index: HashMap<_, _> = pages.iter_mut().map(|p| (p.id, p)).collect();
     let props = sqlx::query(
-        "SELECT d.page_id,p.id,p.kind,p.name FROM docs_properties p
+        "SELECT d.page_id,p.id,p.kind,p.name,c.mode IS NOT NULL AS read_only FROM docs_properties p
          JOIN docs_databases d ON d.document_id=p.document_id AND d.id=p.source_id
-         WHERE p.document_id=$1 AND p.source_id=ANY($2) AND p.kind<>'title' ORDER BY p.position",
+         LEFT JOIN docs_column_limits c ON c.document_id=p.document_id AND c.source_id=p.source_id
+             AND c.property_id=p.id AND c.member_id=$3
+         WHERE c.mode IS DISTINCT FROM 'hidden' AND p.document_id=$1 AND p.source_id=ANY($2) AND p.kind<>'title' ORDER BY p.position",
     )
     .bind(doc)
     .bind(&sources)
+    .bind(reader)
     .fetch_all(&mut **tx)
     .await
     .map_err(db_error)?;
@@ -98,6 +105,7 @@ pub(crate) async fn load(
             .ok_or_else(invalid)?
             .properties
             .push(Property {
+                read_only: prop.get("read_only"),
                 id: prop.get("id"),
                 kind: prop.get("kind"),
                 name: prop.get("name"),
@@ -109,11 +117,14 @@ pub(crate) async fn load(
     let values = sqlx::query(
         "SELECT r.page_id,v.property_id,v.value FROM docs_property_values v
          JOIN docs_rows r ON r.document_id=v.document_id AND r.id=v.row_id
-         WHERE v.document_id=$1 AND v.source_id=ANY($2) AND v.row_id=ANY($3)",
+         WHERE v.document_id=$1 AND v.source_id=ANY($2) AND v.row_id=ANY($3)
+           AND NOT EXISTS (SELECT 1 FROM docs_column_limits c WHERE c.document_id=v.document_id
+               AND c.source_id=v.source_id AND c.property_id=v.property_id AND c.member_id=$4 AND c.mode='hidden')",
     )
     .bind(doc)
     .bind(sources)
     .bind(rows)
+    .bind(reader)
     .fetch_all(&mut **tx)
     .await
     .map_err(db_error)?;
@@ -140,9 +151,12 @@ pub(super) async fn apply(
     page: Uuid,
     source: Uuid,
     change: &DatabaseChange,
-    is_owner: bool,
+    actor: Uuid,
+    head: &DocumentHead,
 ) -> Result<(), DomainError> {
     use DatabaseChange::*;
+    columns::authorize(tx, doc, source, actor, change, head).await?;
+    let is_owner = head.is_owner;
     if let SetValue {
         property_id,
         row_id,
@@ -220,6 +234,23 @@ pub(super) async fn apply(
     .await
     .map_err(db_error)?
     .ok_or_else(invalid)?;
+    if let SetColumnAccess {
+        member_id,
+        property_id,
+        mode,
+    } = change
+    {
+        return columns::set(
+            tx,
+            doc,
+            source,
+            *property_id,
+            *member_id,
+            mode,
+            head.head_seq + 1,
+        )
+        .await;
+    }
     if !is_owner && (!shared_editable || matches!(change, SetSharedStructure { .. })) {
         return Err(pages::structure_forbidden());
     }

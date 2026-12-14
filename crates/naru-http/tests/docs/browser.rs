@@ -12,6 +12,10 @@ pub(super) async fn verify_editor(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::Editor).await;
 }
 
+pub(super) async fn verify_presentation(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Presentation).await;
+}
+
 pub(super) async fn verify_sessions(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::Sessions).await;
 }
@@ -40,6 +44,7 @@ enum Suite {
     Sessions,
     Media,
     KoreanIme,
+    Presentation,
 }
 
 async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
@@ -48,6 +53,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let _slot = SLOTS.acquire().await.unwrap();
     let media_suite = matches!(suite, Suite::Media);
+    let presentation = matches!(suite, Suite::Presentation);
     let editor_suite = matches!(suite, Suite::Editor);
     let toc_suite = matches!(suite, Suite::Toc);
     let Fixture {
@@ -67,7 +73,12 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .bind(file)
         .bind(guest.member)
         .bind(
-            if editor_suite || toc_suite || media_suite || matches!(suite, Suite::Pages) {
+            if presentation
+                || editor_suite
+                || toc_suite
+                || media_suite
+                || matches!(suite, Suite::Pages)
+            {
                 "view"
             } else {
                 "edit"
@@ -114,6 +125,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .spawn()
         .expect("Node.js 실행 실패");
     let mut config = json!({
+        "presentation":presentation,
         "origin": format!("http://{addr}"),"doc":doc,"file":file,"member":guest.member,
         "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite,"tocSuite":toc_suite, "mediaSuite":media_suite,
         "pagesSuite":matches!(suite,Suite::Pages)
@@ -162,7 +174,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         assert_eq!(text, "두 번째 기기에서 저장");
         return;
     }
-    if toc_suite || media_suite || matches!(suite, Suite::Pages) {
+    if presentation || toc_suite || media_suite || matches!(suite, Suite::Pages) {
         return;
     }
     if editor_suite {

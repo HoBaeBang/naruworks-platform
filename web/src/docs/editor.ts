@@ -19,6 +19,11 @@ import { bindMarkdown } from './markdown';
 import { bindFormatting } from './formatting';
 import { difference, Paragraph, type InlineMark, type LocalEdit } from './paragraph';
 
+export type PresentationView = {
+  rows: Paragraph[];
+  path: string;
+  canStart: () => boolean;
+};
 export type FindControls = {
   rows: Paragraph[];
   editable: boolean;
@@ -83,6 +88,7 @@ export function mountEditor(
   dirtyTitle?: () => boolean,
   showHistory?: (state: HistoryControls) => void,
   showFind?: (state: FindControls) => void,
+  showPresentation?: (view: PresentationView) => void,
   pages?: {
     pageId?: string;
     update: (controls: PageControls) => void;
@@ -151,10 +157,24 @@ export function mountEditor(
     abort.signal,
   );
   let rejected: FindControls['result'];
-  function publishFind(result?: FindControls['result']) {
+  function publishView(result?: FindControls['result']) {
     const seq = head;
+    const rows = ordered();
+    showPresentation?.({
+      rows,
+      path,
+      canStart: () =>
+        socket?.readyState === WebSocket.OPEN &&
+        seq === head &&
+        head >= target &&
+        !stopped &&
+        !conflict &&
+        !refresh &&
+        !undoAfterSave &&
+        !unsaved(),
+    });
     showFind?.({
-      rows: ordered(),
+      rows,
       editable: canEdit,
       reveal: content.reveal,
       result,
@@ -742,7 +762,7 @@ export function mountEditor(
         const replaced = edit?.operation.action === 'replace';
         if (edit?.history || refresh || (replaced && !undoAfterSave))
           resumeHistory(edit?.history?.blockId);
-        publishFind(replaced ? 'done' : rejected);
+        publishView(replaced ? 'done' : rejected);
         rejected = undefined;
         refresh = false;
         if (undoAfterSave && !pending && !task && !ordered().some((p) => p.dirty)) {
@@ -925,7 +945,7 @@ export function mountEditor(
       canEdit = doc.canEdit;
       rebuild(doc);
       publishPages(doc);
-      publishFind();
+      publishView();
       history = { undo: doc.undo, redo: doc.redo };
       publishHistory();
       connect();

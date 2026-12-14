@@ -19,17 +19,20 @@ import { blocks } from './blocks.mjs';
 import { readFileSync } from 'node:fs';
 import { chromium, expect } from '@playwright/test';
 import { createServer } from 'vite';
+import { presentation } from './presentation.mjs';
 
 const input = JSON.parse(readFileSync(0, 'utf8'));
 const vite = await createServer({
   logLevel: 'silent',
-  cacheDir: input.tocSuite
-    ? 'node_modules/.vite-toc'
-    : input.mediaSuite
-      ? 'node_modules/.vite-media'
-      : input.editorSuite
-        ? 'node_modules/.vite-editor'
-        : undefined,
+  cacheDir: input.presentation
+    ? 'node_modules/.vite-presentation'
+    : input.tocSuite
+      ? 'node_modules/.vite-toc'
+      : input.mediaSuite
+        ? 'node_modules/.vite-media'
+        : input.editorSuite
+          ? 'node_modules/.vite-editor'
+          : undefined,
   envFile: false,
   server: {
     host: '127.0.0.1',
@@ -49,7 +52,7 @@ const url = 'http://127.0.0.1:' + vite.httpServer.address().port;
 const browser = await chromium.launch();
 let stage = '초기화';
 async function open(cookie, readOnly = false, observe) {
-  const context = await browser.newContext({ locale: 'ko-KR' });
+  const context = await browser.newContext({ locale: 'ko-KR', hasTouch: input.presentation });
   const [name, value] = cookie.split('=');
   await context.addCookies([{ name, value, url, httpOnly: true, sameSite: 'Lax' }]);
   const page = await context.newPage();
@@ -358,6 +361,17 @@ try {
     await find(owner, address, step, reader);
     await markdown(owner, url, step);
     await paste(owner, url, step);
+  } else if (input.presentation) {
+    await presentation(
+      await open(input.owner),
+      url,
+      input,
+      (label) => {
+        stage = label;
+      },
+      () => open(input.guest, true),
+      () => sockets.at(-1).destroy(),
+    );
   } else await run();
 } catch (error) {
   console.error(
@@ -365,7 +379,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:devices|pages|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|browser-live)\.mjs:\d+/g,
+      /(?:devices|pages|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|presentation|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

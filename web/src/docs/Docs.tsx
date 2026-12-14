@@ -19,8 +19,9 @@ import { type Scope, useDriveError, useFolder } from '../drive/model';
 import { FolderDialog, More } from '../drive/FolderDialog';
 import type { HistoryControls } from './history';
 import { Find } from './Find';
+import { Presentation } from './Presentation';
 import { PageTree } from './PageTree';
-import type { PageControls } from './editor';
+import type { PageControls, PresentationView } from './editor';
 import { mountEditor, type Snapshot, type State, type FindControls } from './editor';
 import 'prosemirror-view/style/prosemirror.css';
 import './docs.css';
@@ -323,6 +324,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   const [state, report] = useState<State>();
   const dirtyTitle = useRef(false);
   const [history, showHistory] = useState<HistoryControls>();
+  const [presentation, showPresentation] = useState<PresentationView>();
   const [find, showFind] = useState<FindControls>();
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const client = useQueryClient();
@@ -330,6 +332,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
     let active = true;
     showHistory(undefined);
     showFind(undefined);
+    showPresentation(undefined);
     const stop = mountEditor(
       root.current!,
       id,
@@ -345,6 +348,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         if (s === '저장됨') warn((w) => (w === 'pending' ? undefined : w));
         if (s === '연결 종료') {
           opened(undefined);
+          showPresentation(undefined);
           setPages(undefined);
           warn(undefined);
           showFind(undefined);
@@ -358,6 +362,9 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
       },
       (view) => {
         if (active) showFind(view);
+      },
+      (view) => {
+        if (active) showPresentation(view);
       },
       { pageId, update: setPages, warn },
     );
@@ -415,6 +422,18 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         )}
         {doc && find && slot && (
           <Find key={id} view={find} slot={slot} ready={state === '저장됨'} />
+        )}
+        {doc && presentation && (
+          <Presentation
+            key={'presentation-' + (pageId ?? id)}
+            view={presentation}
+            title={pages?.pages.find((p) => p.id === pageId)?.title ?? doc.title}
+            ready={
+              (state === '저장됨' || state === '보기 전용') &&
+              !rename.isPending &&
+              draft.trim() === doc.title
+            }
+          />
         )}
         {doc?.isOwner && (
           <PackageDownload

@@ -34,7 +34,7 @@
 | 공통 법적 문서 | 웹 반영 | `/legal/{document}`에서 `terms`·`privacy`·`licenses`를 한·영으로 조회한다. 출시 문안 확정은 별도다. |
 | S-03 저장 폴더·템플릿 선택 | 검증 환경 연결 | `/docs/storage-folder`와 드라이브 폴더 조회·생성을 연결했다. [#156](https://github.com/HoBaeBang/naruworks-platform/pull/156)에서 `/docs/templates` 검색·미리보기와 선택 폴더에 독립 사본 만들기를 검증했다. |
 | S-04 나루닥스 | 검증 환경 연결 | 블록 편집·검색, 드라이브 재열기와 복원 ZIP을 지원한다. [#146](https://github.com/HoBaeBang/naruworks-platform/pull/146) 미디어, [#147](https://github.com/HoBaeBang/naruworks-platform/pull/147) 목차, [#152](https://github.com/HoBaeBang/naruworks-platform/pull/152) 하위 페이지, [#155](https://github.com/HoBaeBang/naruworks-platform/pull/155) 발표 모드, [#163](https://github.com/HoBaeBang/naruworks-platform/pull/163) 복제, [#164](https://github.com/HoBaeBang/naruworks-platform/pull/164) 잠금·보관·휴지통과 복원의 검증 범위는 4.3에 기록했다. |
-| S-04D DB와 업무 | 일부 검증 | [#169](https://github.com/HoBaeBang/naruworks-platform/pull/169)에서 전체 페이지 원본과 제목 속성, 행 본문을 연결했다. [#170](https://github.com/HoBaeBang/naruworks-platform/pull/170)에서 텍스트·숫자·체크박스 속성과 행 값의 편집을 검증했다. 나머지는 4.4~4.5에서 추적한다. |
+| S-04D DB와 업무 | 일부 검증 | [#169](https://github.com/HoBaeBang/naruworks-platform/pull/169)에서 전체 페이지 원본과 제목 속성, 행 본문을 연결했다. [#170](https://github.com/HoBaeBang/naruworks-platform/pull/170)에서 텍스트·숫자·체크박스 속성과 행 값의 편집을 검증했다. [#171](https://github.com/HoBaeBang/naruworks-platform/pull/171)에서 구조 잠금과 행 입력의 구분을 검증했다. 나머지는 4.4~4.5에서 추적한다. |
 | S-04C 협업과 기록 | 일부 검증 | [#154](https://github.com/HoBaeBang/naruworks-platform/pull/154)에서 기기별 연결 종료와 자동 조회를 검증했다. [#162](https://github.com/HoBaeBang/naruworks-platform/pull/162)의 이동·삭제 경합과 분리 입력 복구는 4.1에 기록했다. 접속자·커서, 댓글·제안·권한과 버전 복원은 4.6에서 추적한다. |
 | S-04F 폼 응답 | 신규 개발 | 4.5에서 폼 제출 전용 경로와 응답자 접근 범위를 검증한다. |
 | S-05 내 드라이브 | 웹 반영 | `/drive/items`의 `breadcrumbs`·`items`·`nextCursor`로 목록을 구성한다. 폴더 생성·수정·이동과 선택 파일 `/view`는 웹 2차에 반영했다. 업로드·다운로드와 휴지통은 웹 3차에서 연결했다. 나루닥스는 `documentId`로 연다. [#150](https://github.com/HoBaeBang/naruworks-platform/pull/150) 업로드 경계와 [#151](https://github.com/HoBaeBang/naruworks-platform/pull/151) 호버용 `/thumbnail`을 검증했다. |
@@ -287,6 +287,8 @@
 [#169](https://github.com/HoBaeBang/naruworks-platform/pull/169)에서 [전체 페이지 DB와 행](../web/tests/docs/database.mjs)의 생성, 제목·본문 수정, 모바일 재열기와 응답 유실 후 재전송을 검증했다. [PostgreSQL 시험](../crates/naru-http/tests/docs/database.rs)에서 문서 간 분리, 권한, 잠금·보관·휴지통과 복원 ZIP의 연결 ID 보존을 확인했다. 이 범위는 `DOC-B1`과 `DOC-B2`의 일부다.
 
 [#170](https://github.com/HoBaeBang/naruworks-platform/pull/170)에서 [기본 속성의 추가·개명·삭제와 행 값 편집](../web/tests/docs/properties.mjs), 숫자 정밀도와 빈 값·0·체크 해제 구분, 다른 기기와 충돌할 때 입력 보존을 검증했다. [통합 시험](../crates/naru-http/tests/docs/properties.rs)에서 원본·행별 조회 범위, 드라이브 권한, 잠금·비활성 행의 값 보호와 복원 ZIP을 확인했다. 나머지 속성과 계산은 아래 항목에서 추적한다.
+
+[#171](https://github.com/HoBaeBang/naruworks-platform/pull/171)에서 [구조 잠금 중 행 추가와 제목·본문·값 편집](../web/tests/docs/structure.mjs), 속성 변경 차단과 잠금 해제 후 초안 재시도를 검증했다. [통합 시험](../crates/naru-http/tests/docs/structure.rs)에서 원본별 잠금의 독립성, 권한 회수와 페이지 상태 전파, 경합과 복원 ZIP을 확인했다.
 
 - [ ] `DOC-B1`　인라인·전체 페이지 전환, 행 본문·배치, 여러 원본 연결과 이동, 데이터 포함·제외 복제, 구조 잠금 상태의 행 입력을 확인한다.
 - [ ] `DOC-B2`　스펙의 모든 속성에 대해 입력·수정·삭제·재열기를 검증한다. 양방향 관계와 수식·롤업의 변경 전파, 순환 참조·삭제·접근 제한을 확인한다.

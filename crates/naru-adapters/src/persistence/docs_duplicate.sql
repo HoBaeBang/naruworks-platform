@@ -1,0 +1,51 @@
+-- $1 문서, $2 원본 페이지, $3 사본 페이지, $4 사본 제목, $5 승인 순번, $6 행 포함 여부.
+-- 구조만 복제할 때는 행 페이지와 그 아래 자손을 처음부터 방문하지 않는다.
+WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
+    SELECT id,$3::uuid,parent_id,position+1,$4::text
+    FROM docs_pages WHERE document_id=$1 AND id=$2
+    UNION ALL
+    SELECT p.id,gen_random_uuid(),t.dst,p.position,p.title
+    FROM tree t JOIN docs_pages p ON p.parent_id=t.src AND p.document_id=$1
+    WHERE $6 OR NOT EXISTS (
+        SELECT 1 FROM docs_rows r WHERE r.document_id=$1 AND r.page_id=p.id
+    )
+), new_pages AS (
+    INSERT INTO docs_pages(document_id,id,parent_id,position,title)
+    SELECT $1,dst,parent_id,position,title FROM tree
+), sources AS MATERIALIZED (
+    SELECT d.id AS src,gen_random_uuid() AS dst,t.dst AS page_id,d.structure_locked
+    FROM tree t JOIN docs_databases d ON d.document_id=$1 AND d.page_id=t.src
+), new_sources AS (
+    INSERT INTO docs_databases(document_id,id,page_id,structure_locked)
+    SELECT $1,dst,page_id,structure_locked FROM sources
+), properties AS MATERIALIZED (
+    SELECT p.id AS src,gen_random_uuid() AS dst,s.dst AS source_id,p.kind,p.name,p.position
+    FROM sources s JOIN docs_properties p ON p.document_id=$1 AND p.source_id=s.src
+), new_properties AS (
+    -- position은 자동 발급된다. 원본의 표시 순서대로 제목을 포함한 새 속성을 넣는다.
+    INSERT INTO docs_properties(document_id,id,source_id,kind,name)
+    SELECT $1,dst,source_id,kind,name FROM properties ORDER BY position
+), row_ids AS MATERIALIZED (
+    SELECT r.id AS src,gen_random_uuid() AS dst,s.dst AS source_id,
+           s.page_id AS source_page_id,t.dst AS page_id
+    FROM sources s JOIN docs_rows r ON r.document_id=$1 AND r.source_id=s.src
+    JOIN tree t ON t.src=r.page_id
+), new_rows AS (
+    INSERT INTO docs_rows(document_id,id,source_id,source_page_id,page_id)
+    SELECT $1,dst,source_id,source_page_id,page_id FROM row_ids
+), new_values AS (
+    INSERT INTO docs_property_values(document_id,source_id,row_id,property_id,kind,value)
+    SELECT $1,r.source_id,r.dst,p.dst,v.kind,v.value
+    FROM row_ids r JOIN docs_property_values v ON v.document_id=$1 AND v.row_id=r.src
+    JOIN properties p ON p.src=v.property_id AND p.source_id=r.source_id
+), ids AS MATERIALIZED (
+    SELECT b.id AS src,gen_random_uuid() AS dst,t.dst AS new_page
+    FROM docs_blocks b JOIN tree t ON b.page_id=t.src
+    WHERE b.document_id=$1
+)
+INSERT INTO docs_blocks(document_id,page_id,id,parent_id,position,body,kind,language,
+                        checked,marks,cells,attachment_id,image,media,last_seq)
+SELECT $1,i.new_page,i.dst,parent.dst,b.position,b.body,b.kind,b.language,
+       b.checked,b.marks,b.cells,b.attachment_id,b.image,b.media,$5
+FROM ids i JOIN docs_blocks b ON b.document_id=$1 AND b.id=i.src
+LEFT JOIN ids parent ON parent.src=b.parent_id AND parent.new_page=i.new_page

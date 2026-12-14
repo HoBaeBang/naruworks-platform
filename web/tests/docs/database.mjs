@@ -26,7 +26,7 @@ export async function database(page, address, step, reader) {
   await expect(page.locator('.ProseMirror')).toBeHidden();
   await expect(table.getByRole('columnheader')).toHaveText('제목');
   await expect(button('하위 페이지 만들기')).toHaveCount(0);
-  await expect(button('페이지 복제')).toHaveCount(0);
+  await expect(button('페이지 복제')).toBeEnabled();
   const source = page.url();
   step('첫 행 추가와 본문 저장');
   const attempts = [];

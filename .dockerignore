@@ -5,6 +5,7 @@
 !crates/naru-core/src/**/*.rs
 !crates/naru-adapters/Cargo.toml
 !crates/naru-adapters/src/**/*.rs
+!crates/naru-adapters/src/persistence/docs_duplicate.sql
 !crates/naru-http/Cargo.toml
 !crates/naru-http/src/**/*.rs
 !crates/naru-api/Cargo.toml

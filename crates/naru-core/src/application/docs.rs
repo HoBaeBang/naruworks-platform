@@ -289,6 +289,8 @@ pub enum BlockOperation {
     DuplicatePage {
         id: Uuid,
         title: String,
+        #[serde(rename = "includeData", skip_serializing_if = "Option::is_none")]
+        include_data: Option<bool>,
     },
     RenamePage {
         title: String,

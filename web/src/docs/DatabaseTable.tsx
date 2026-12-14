@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Database, FileText, Hash, LockKeyhole, Plus, SquareCheck, Type } from 'lucide-react';
+import { CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
+import { stageNames } from './commands';
 import type { Page, PageControls, Property } from './editor';
 import { PropertyDialog, type Target } from './PropertyDialog';
 import { DatabaseAccess } from './ColumnAccess';
@@ -9,11 +10,12 @@ import { StructureLock } from './StructureLock';
 import './database.css';
 
 type Props = { documentId: string; current?: Page; view: PageControls; ready: boolean };
-const icons = { text: Type, number: Hash, checkbox: SquareCheck };
+const icons = { text: Type, number: Hash, checkbox: SquareCheck, select: Tag, multiSelect: ListChecks, status: CircleDot };
 
 export function DatabaseTable({ documentId, current, view, ready }: Props) {
   const { i18n } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
+  const stages = stageNames[i18n.language === 'en' ? 'en' : 'ko'];
   const [target, open] = useState<Target>();
   const accessSeq = Math.max(view.rowSeq, view.columnSeq);
   const [checkedSeq, checked] = useState(accessSeq);
@@ -53,13 +55,30 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
   };
   function cell(row: Page, prop: Property) {
     const value = row.values?.[prop.id];
-    const text =
-      typeof value === 'boolean'
+    const selected = Array.isArray(value) ? prop.options?.filter((o) => value.includes(o.id)) : undefined;
+    const text = Array.isArray(value)
+      ? selected?.map((o) => o.stage ? o.name + ' (' + stages[o.stage] + ')' : o.name).join(', ')
+      : typeof value === 'boolean'
         ? value
           ? label('선택됨', 'Checked')
           : label('해제됨', 'Unchecked')
         : value ?? label('비어 있음', 'Empty');
-    const content = <span className={value === undefined ? 'db-empty' : undefined}>{text}</span>;
+    const content = selected ? (
+      <span className="db-tags">
+        {selected.map((o) => (
+          <span
+            key={o.id}
+            className="db-tag"
+            data-stage={o.stage}
+            title={o.stage && stages[o.stage]}
+          >
+            {o.name}
+          </span>
+        ))}
+      </span>
+    ) : (
+      <span className={value === undefined ? 'db-empty' : undefined}>{text}</span>
+    );
     return view.canEdit && !row.rowReadOnly && !prop.readOnly && row.state === 'active' && row.rowId ? (
       <button
         disabled={!ready}

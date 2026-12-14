@@ -140,3 +140,85 @@ body.doc-checking-row dialog {
   font-size: 14px;
   color: var(--nw-text-muted);
 }
+.db-options {
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  display: grid;
+  gap: 8px;
+}
+.db-options legend {
+  padding-bottom: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.db-options > button {
+  justify-self: start;
+}
+.db-option,
+.db-form .db-options label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.db-form .db-options label {
+  cursor: pointer;
+  min-height: 40px;
+}
+.db-option input {
+  flex: 1;
+}
+.db-option .drive-btn {
+  padding: 8px;
+}
+.db-option select {
+  max-width: 34%;
+}
+.db-form .db-options input:is([type="radio"],[type="checkbox"]) {
+  accent-color: var(--nw-accent-primary);
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.db-tags {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.db-tag {
+  display: inline-flex;
+  align-items: center;
+  background: var(--nw-bg-sidebar);
+  color: var(--nw-text-primary);
+  padding: 3px 8px;
+  border-radius: 7px;
+  font-size: 14px;
+}
+.db-tag[data-stage]::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--nw-text-muted);
+  margin-inline-end: 6px;
+}
+.db-tag[data-stage='inProgress']::before {
+  background: var(--nw-accent-primary);
+}
+.db-tag[data-stage='done']::before {
+  background: #19875a;
+}
+@media (max-width: 480px) {
+  .db-option {
+    flex-wrap: wrap;
+  }
+  .db-option input:has(+ select) {
+    flex-basis: 100%;
+  }
+  .db-option select {
+    flex: 1;
+    max-width: none;
+  }
+}

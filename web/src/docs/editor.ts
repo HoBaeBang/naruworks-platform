@@ -10,6 +10,8 @@ import {
   type Operation,
   type PageOperation,
   type PropertyKind,
+  type PropertyValue,
+  type OptionDraft,
   type PageState,
   type Replace,
 } from './commands';
@@ -38,7 +40,13 @@ export type FindControls = {
   replace: (p: Paragraph, op: Replace) => boolean;
   result?: 'stale' | 'invalid' | 'done';
 };
-export type Property = { id: string; name: string; kind: PropertyKind; readOnly?: boolean };
+export type Property = {
+  id: string;
+  name: string;
+  kind: PropertyKind;
+  options?: (OptionDraft & { id: string })[];
+  readOnly?: boolean;
+};
 export type Page = {
   rowsLimited?: boolean;
   rowReadOnly?: boolean;
@@ -47,7 +55,7 @@ export type Page = {
   sharedStructureEditable?: boolean;
   structureLocked?: boolean;
   properties?: Property[];
-  values?: Record<string, string | boolean>;
+  values?: Record<string, PropertyValue>;
   sourceId?: string;
   titlePropertyId?: string;
   rowId?: string;

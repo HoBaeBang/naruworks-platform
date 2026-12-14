@@ -420,6 +420,15 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 4. `GET /api/v1/docs/documents/{id}?pageId={pageId}`의 `pages`에 현재 원본의 추가 속성 목록 `properties`(`id`, `kind`, `name`)과 행별 `values`(속성 ID에서 값으로의 대응)를 넣는다. 원본은 활성·잠금 행만, 행 상세는 자기 값만 읽는다. 루트·일반 페이지·무관한 원본과 복원 목록에는 속성과 값을 보내지 않는다. 빈 목록과 빈 값 맵은 생략한다. 복원 ZIP의 `document.json`은 같은 승인 순번의 전체 원본과 비활성 행까지 보존한다.
 5. 현재 드라이브 권한과 페이지 상태를 검사한다. 잠금·보관·휴지통 행에 값이 남아 있으면 속성 삭제를 409로 거부한다. 삭제를 확정하면 해당 속성의 값도 같은 트랜잭션에서 삭제한다. 속성 명령은 본문 실행 취소 이력에서 제외한다. 같은 변경 재전송에는 최초 승인 순번을 반환하고 다른 요청의 ID 재사용과 오래된 기준 순번은 409로 거부한다. [편집창](../web/src/docs/PropertyDialog.tsx)은 최신 내용을 확인하기 전에는 재저장을 막고 입력을 유지한다.
 
+**4.4 단일 선택·다중 선택·상태**
+
+1. [선택 속성 마이그레이션](../crates/naru-adapters/migrations/20261215000006_docs_property_options.sql)은 `docs_properties`에 `select`, `multiSelect`, `status`를 허용한다. 기존 속성·값·회원별 제한을 유지한다. `docs_property_options`는 속성별 선택지 ID·이름·순서·진행 단계를 보관한다. `docs_option_values`는 행과 선택지를 연결한다. 복합 외래 키로 문서·원본·속성·유형을 대조하며 단일 선택과 상태는 행과 속성 조합당 한 건으로 제한한다.
+2. `POST /api/v1/docs/documents/{id}/blocks`의 기존 `database` 명령에서 선택 속성을 만들 때 `createProperty`에 `kind`, `name`, `options` 배열을 보낸다. `renameProperty`는 `propertyId`, `name`과 선택적으로 전체 `options`를 받는다. 배열을 생략하면 기존 목록을 유지한다. 새 항목은 ID를 생략하고 기존 항목은 ID를 유지한다. 배열 순서를 표시 순서로 사용한다. 이름은 한 줄 1~80자이며 앞뒤 공백과 대소문자 차이만 있는 중복은 허용하지 않는다.
+3. 상태 항목의 `stage`는 `todo`(준비), `inProgress`(진행), `done`(완료) 중 하나다. 같은 단계에 여러 이름을 붙일 수 있다. 단일·다중 선택에는 단계를 두지 않는다. [서버](../crates/naru-adapters/src/persistence/docs_options.rs)는 개명·추가·삭제와 순서 변경을 한 번에 승인한다. 목록에서 뺀 ID가 어느 행에서든 사용 중이면 `409 OPTION_IN_USE`로 요청 전체를 취소한다. 속성 전체 삭제는 기존 확인과 비활성 행 보호 절차를 따른다.
+4. 원본 표와 행 상세에서 `setValue`의 `value`로 선택지 ID 배열을 보낸다. 단일 선택과 상태는 하나, 다중 선택은 중복 없는 한 개 이상을 받는다. 잘못된 형식이나 다른 속성·원본 ID는 422다. 값 지우기는 `clearValue`로 연결을 제거한다. 구조 잠금과 내용 편집 권한은 선택지 관리에 적용하며 값 변경은 드라이브·페이지·행·열 권한을 따른다.
+5. 전체·증분 조회의 `properties[].options`는 ID·이름과 상태의 단계가 든 목록이다. 빈 목록은 생략한다. `values`의 ID 배열은 선택지 정의 순서로 정렬한다. 숨긴 열의 선택지와 숨긴 행의 값은 응답에 넣지 않는다. [복제 SQL](../crates/naru-adapters/src/persistence/docs_duplicate.sql)은 두 복제 방식 모두 선택지마다 새 ID를 발급한다. 데이터 포함 사본은 새 행과 새 선택지를 연결한다. 복원 ZIP의 `document.json`에는 비활성 행까지 원래 ID로 보존한다.
+6. [편집창](../web/src/docs/PropertyDialog.tsx)은 다른 변경이 먼저 승인되면 저장을 멈춘다. [선택지 병합](../web/src/docs/optionMerge.ts)은 편집 전·현재 입력·최신 목록을 비교해 손대지 않은 속성명, 이름, 단계와 순서를 최신 값으로 유지한다. 같은 항목을 다르게 바꾼 경우 명시적으로 한쪽 변경을 선택한다. 다른 사용자가 삭제한 항목에 내 변경을 적용할 때는 새 ID를 발급한다.
+
 **4.4 원본별 구조 잠금**
 
 1. [구조 잠금 마이그레이션](../crates/naru-adapters/migrations/20261215000002_docs_database_structure.sql)은 `docs_databases.structure_locked`를 추가한다. 기존 원본과 새 원본 모두 기본값은 `false`다. 문서 조회의 `pages`와 복원 ZIP의 `document.json`은 원본 페이지에만 `structureLocked`를 담는다. 행은 부모 원본의 상태를 사용한다. 이 필드가 없는 이전 자료는 잠금 해제로 해석한다.

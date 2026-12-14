@@ -25,6 +25,13 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
     -- position은 자동 발급된다. 원본의 표시 순서대로 제목을 포함한 새 속성을 넣는다.
     INSERT INTO docs_properties(document_id,id,source_id,kind,name)
     SELECT $1,dst,source_id,kind,name FROM properties ORDER BY position
+), option_ids AS MATERIALIZED (
+    SELECT o.id AS src,gen_random_uuid() AS dst,p.source_id,p.dst AS property_id,
+           o.kind,o.name,o.position,o.stage
+    FROM properties p JOIN docs_property_options o ON o.document_id=$1 AND o.property_id=p.src
+), new_options AS (
+    INSERT INTO docs_property_options(document_id,id,source_id,property_id,kind,name,position,stage)
+    SELECT $1,dst,source_id,property_id,kind,name,position,stage FROM option_ids
 ), new_limits AS (
     -- 공유가 회수된 회원의 제한도 새 속성에 연결한다. 공유 허가 자체는 생성하지 않는다.
     INSERT INTO docs_column_limits(document_id,source_id,property_id,kind,member_id,mode,changed_seq)
@@ -42,6 +49,11 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
     INSERT INTO docs_row_limits(document_id,source_id,row_id,member_id,mode,changed_seq)
     SELECT $1,r.source_id,r.dst,c.member_id,c.mode,$5
     FROM row_ids r JOIN docs_row_limits c ON c.document_id=$1 AND c.row_id=r.src
+), new_selections AS (
+    INSERT INTO docs_option_values(document_id,source_id,row_id,property_id,kind,option_id)
+    SELECT $1,r.source_id,r.dst,o.property_id,o.kind,o.dst
+    FROM row_ids r JOIN docs_option_values v ON v.document_id=$1 AND v.row_id=r.src
+    JOIN option_ids o ON o.src=v.option_id AND o.source_id=r.source_id
 ), new_values AS (
     INSERT INTO docs_property_values(document_id,source_id,row_id,property_id,kind,value)
     SELECT $1,r.source_id,r.dst,p.dst,v.kind,v.value

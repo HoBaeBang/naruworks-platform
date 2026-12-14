@@ -569,6 +569,10 @@ pub enum BlockCommand {
         id: Uuid,
         title: String,
     },
+    DuplicatePage {
+        id: Uuid,
+        title: String,
+    },
     RenamePage {
         title: String,
     },
@@ -708,6 +712,7 @@ pub async fn edit_block(
     use naru_core::application::docs::{BatchAction, BlockChange, BlockOperation};
     let operation = match req.operation {
         BlockCommand::CreatePage { id, title } => BlockOperation::CreatePage { id, title },
+        BlockCommand::DuplicatePage { id, title } => BlockOperation::DuplicatePage { id, title },
         BlockCommand::RenamePage { title } => BlockOperation::RenamePage { title },
         BlockCommand::MovePage {
             parent_id,

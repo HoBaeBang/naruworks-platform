@@ -176,6 +176,10 @@ pub enum BlockOperation {
         id: Uuid,
         title: String,
     },
+    DuplicatePage {
+        id: Uuid,
+        title: String,
+    },
     RenamePage {
         title: String,
     },

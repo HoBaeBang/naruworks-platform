@@ -916,3 +916,11 @@ async fn browser_live_pages() {
 async fn docs_media_permissions_history_and_export() {
     isolated(attachments::media).await;
 }
+
+#[path = "docs/page_copy.rs"]
+mod page_copy;
+
+#[tokio::test]
+async fn docs_page_copy_is_atomic_and_independent() {
+    isolated(page_copy::verify).await;
+}

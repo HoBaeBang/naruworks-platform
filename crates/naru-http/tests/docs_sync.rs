@@ -1061,3 +1061,11 @@ mod database_options;
 async fn docs_database_property_options() {
     isolated(database_options::verify).await;
 }
+
+#[path = "docs/database_fields.rs"]
+mod database_fields;
+
+#[tokio::test]
+async fn docs_database_schedule_and_contacts() {
+    isolated(database_fields::verify).await;
+}

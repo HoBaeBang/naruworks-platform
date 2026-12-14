@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
+import { CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
+import { displayField } from './propertyFields';
 import { stageNames } from './commands';
 import type { Page, PageControls, Property } from './editor';
 import { PropertyDialog, type Target } from './PropertyDialog';
@@ -10,7 +11,10 @@ import { StructureLock } from './StructureLock';
 import './database.css';
 
 type Props = { documentId: string; current?: Page; view: PageControls; ready: boolean };
-const icons = { text: Type, number: Hash, checkbox: SquareCheck, select: Tag, multiSelect: ListChecks, status: CircleDot };
+const icons = {
+  text: Type, number: Hash, checkbox: SquareCheck, select: Tag, multiSelect: ListChecks, status: CircleDot,
+  date: CalendarDays, dateRange: CalendarRange, url: Link2, email: Mail, phone: Phone,
+};
 
 export function DatabaseTable({ documentId, current, view, ready }: Props) {
   const { i18n } = useTranslation();
@@ -62,7 +66,7 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
         ? value
           ? label('선택됨', 'Checked')
           : label('해제됨', 'Unchecked')
-        : value ?? label('비어 있음', 'Empty');
+        : value === undefined ? label('비어 있음', 'Empty') : displayField(prop.kind, value);
     const content = selected ? (
       <span className="db-tags">
         {selected.map((o) => (

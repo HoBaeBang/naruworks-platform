@@ -105,6 +105,20 @@ async fn verify_properties(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_database_fields() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_database_fields).await;
+}
+
+async fn verify_database_fields(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::DatabaseFields).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_database_options() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
@@ -201,6 +215,7 @@ enum Suite {
     DatabaseCopy,
     DatabaseAccess,
     DatabaseOptions,
+    DatabaseFields,
     DatabaseRows,
     DatabaseColumns,
     PublicLinks,
@@ -353,6 +368,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             "templates": matches!(suite, Suite::Templates),
             "origin": format!("http://{addr}"),"doc":doc,"file":file,"member":guest.member,
             "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite,"tocSuite":toc_suite, "mediaSuite":media_suite,
+            "databaseFieldsSuite": matches!(suite,Suite::DatabaseFields),
             "databaseOptionsSuite": matches!(suite,Suite::DatabaseOptions),
             "databaseRowsSuite": matches!(suite,Suite::DatabaseRows),
             "databaseColumnsSuite": matches!(suite,Suite::DatabaseColumns),
@@ -485,6 +501,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 | Suite::Structure
                 | Suite::DatabaseCopy
                 | Suite::DatabaseOptions
+                | Suite::DatabaseFields
                 | Suite::DatabaseRows
                 | Suite::DatabaseColumns
                 | Suite::DatabaseAccess

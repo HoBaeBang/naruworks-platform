@@ -1,5 +1,5 @@
 use super::*;
-use naru_core::application::docs::BatchAction;
+use naru_core::application::docs::{BatchAction, DatabaseChange, PropertyValue};
 #[path = "docs_replace.rs"]
 mod replace;
 #[path = "docs_selection.rs"]
@@ -23,6 +23,25 @@ impl PgDocsRepository {
         let (file, head) = self.authorize(&mut tx, access, true).await?;
         let id = access.document_id;
         let operation = serde_json::to_string(&change.operation).map_err(|_| invalid())?;
+        // 셀 원문을 변경 이력에 중복 저장하지 않는다. 기존 이력의 재전송도 허용한다.
+        let fingerprint = matches!(
+            &change.operation,
+            BlockOperation::Database {
+                change: DatabaseChange::SetValue {
+                    value: PropertyValue::Text(_),
+                    ..
+                },
+                ..
+            }
+        )
+        .then(|| {
+            let digest = Sha256::new()
+                .chain_update(change.change_id.as_bytes())
+                .chain_update(operation.as_bytes())
+                .finalize();
+            serde_json::json!({"action":"database","sha256":hex::encode(digest)}).to_string()
+        });
+        let recorded = fingerprint.as_deref().unwrap_or(&operation);
         if let Some(row) = sqlx::query(
             "SELECT seq,page_id,block_id,base_seq,block_operation,created_block_id FROM docs_changes
              WHERE document_id=$1 AND actor_id=$2 AND change_id=$3",
@@ -34,11 +53,11 @@ impl PgDocsRepository {
         .await
         .map_err(db_error)?
         {
+            let stored = row.get::<Option<&str>, _>("block_operation");
             if row.get::<Option<Uuid>, _>("page_id") != access.page_id
                 || row.get::<Uuid, _>("block_id") != change.block_id
                 || row.get::<i64, _>("base_seq") != change.base_seq
-                || row.get::<Option<String>, _>("block_operation").as_deref()
-                    != Some(operation.as_str())
+                || (stored != Some(recorded) && stored != Some(operation.as_str()))
             {
                 return Err(DomainError::Conflict {
                     code: "CHANGE_ID_REUSED",
@@ -174,7 +193,7 @@ impl PgDocsRepository {
              VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
             .bind(id).bind(seq).bind(access.member_id).bind(change.change_id).bind(change.block_id)
             .bind(change.base_seq).bind(&body).bind(Sha256::digest(body.as_bytes()).to_vec())
-            .bind(operation).bind(created_block_id).bind(access.page_id).execute(&mut *tx).await.map_err(db_error)?;
+            .bind(recorded).bind(created_block_id).bind(access.page_id).execute(&mut *tx).await.map_err(db_error)?;
         if let Some(before) = previous {
             let after = history::capture(&mut tx, access, &[], seq, None).await?;
             history::record(&mut tx, access, seq, before, after).await?;

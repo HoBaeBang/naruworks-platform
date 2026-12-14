@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Modal } from '../Common';
+import { fieldError, displayField } from './propertyFields';
 import { mergeDefinition } from './optionMerge';
 import { OptionEditor, OptionPicker } from './PropertyOptions';
 import { stageNames, type DatabaseChange, type PropertyKind, type OptionDraft, type PropertyValue } from './commands';
@@ -60,8 +61,11 @@ export function PropertyDialog({
   const locked = !view.canEdit || (cell && prop && prop.readOnly) || (row && (row.rowReadOnly || row.state !== 'active'));
   const structureBlocked = !cell && (restricted || structureLocked);
   const blocked = structureBlocked || saving || stale || !ready || Boolean(locked) || unavailable;
-  const numberError =
-    cell && kind === 'number' && draft !== '' && !/^-?[0-9]+(?:\.[0-9]+)?$/.test(String(draft));
+  const inputError = cell && typeof draft === 'string' && draft ? fieldError(kind, draft, label) : '';
+  const [start = '', end = ''] = typeof draft === 'string' && kind === 'dateRange' ? draft.split('/') : [];
+  const contact = cell && (kind === 'url' || kind === 'email' || kind === 'phone');
+  const inputMode = !cell ? 'text' : kind === 'number' ? 'decimal' : kind === 'phone' ? 'tel'
+    : kind === 'email' || kind === 'url' ? kind : 'text';
   const names = options.map((o) => o.name.trim().toLowerCase());
   const duplicate = names.some((name, i) => name && names.indexOf(name) !== i);
   const invalidOptions = selectable && !cell && (duplicate || names.includes(''));
@@ -95,8 +99,14 @@ export function PropertyDialog({
       fail('NOT_READY');
     }
   }
+  function changeInput(text: string) {
+    markChanged(true);
+    edit(text);
+    fail('');
+  }
+  const invalidDraft = invalidOptions || inputError !== '' || !String(draft).trim();
   function submit() {
-    if (!deleting && (invalidOptions || numberError || !String(draft).trim())) return;
+    if (!deleting && invalidDraft) return;
     const definition = selectable ? { options } : {};
     if (target.mode === 'cell')
       send({ action: 'setValue', propertyId: target.propertyId, rowId: target.rowId, value: draft });
@@ -146,7 +156,7 @@ export function PropertyDialog({
       ? value
         ? label('선택됨', 'Checked')
         : label('해제됨', 'Unchecked')
-      : value ?? label('비어 있음', 'Empty')
+      : value === undefined ? label('비어 있음', 'Empty') : displayField(kind, value)
     : prop && [
         prop.name,
         ...current.map((o) => o.stage ? o.name + ' (' + stages[o.stage] + ')' : o.name),
@@ -196,6 +206,11 @@ export function PropertyDialog({
                   <option value="select">{label('단일 선택', 'Single select')}</option>
                   <option value="multiSelect">{label('다중 선택', 'Multi-select')}</option>
                   <option value="status">{label('상태', 'Status')}</option>
+                  <option value="date">{label('날짜', 'Date')}</option>
+                  <option value="dateRange">{label('기간', 'Date range')}</option>
+                  <option value="url">URL</option>
+                  <option value="email">{label('이메일', 'Email')}</option>
+                  <option value="phone">{label('전화번호', 'Phone')}</option>
                 </select>
               </label>
             )}
@@ -216,6 +231,20 @@ export function PropertyDialog({
                     disabled={saving || Boolean(locked)}
                     update={edit}
                   />
+                ) : cell && prop && kind === 'dateRange' ? (
+                  <>
+                    <strong>{prop.name}</strong>
+                    <label>
+                      {label('시작일', 'Start date')}
+                      <input autoFocus type="date" min="0001-01-01" max="9999-12-31" required
+                        disabled={saving} value={start} onChange={(e) => changeInput(e.target.value + '/' + end)} />
+                    </label>
+                    <label>
+                      {label('종료일', 'End date')}
+                      <input type="date" min={start || '0001-01-01'} max="9999-12-31" required
+                        disabled={saving} value={end} onChange={(e) => changeInput(start + '/' + e.target.value)} />
+                    </label>
+                  </>
                 ) : (
                   <label>
                     {cell && prop ? prop.name : label('속성 이름', 'Property name')}
@@ -235,13 +264,16 @@ export function PropertyDialog({
                         autoFocus
                         required
                         disabled={saving}
-                        inputMode={cell && kind === 'number' ? 'decimal' : 'text'}
-                        maxLength={cell ? (kind === 'number' ? 128 : 2048) : 80}
+                        type={cell && kind === 'date' ? 'date' : 'text'}
+                        min={cell && kind === 'date' ? '0001-01-01' : undefined}
+                        max={cell && kind === 'date' ? '9999-12-31' : undefined}
+                        inputMode={inputMode}
+                        autoComplete={contact ? 'off' : undefined}
+                        autoCapitalize={contact ? 'none' : undefined}
+                        spellCheck={contact ? false : undefined}
+                        maxLength={!cell ? 80 : kind === 'number' ? 128 : contact ? undefined : 2048}
                         value={draft}
-                        onChange={(e) => {
-                          markChanged(true);
-                          edit(e.target.value);
-                        }}
+                        onChange={(e) => changeInput(e.target.value)}
                       />
                     )}
                   </label>
@@ -253,11 +285,7 @@ export function PropertyDialog({
                 {duplicate && (
                   <p role="alert">{label('선택지 이름이 중복됩니다.', 'Option names must be unique.')}</p>
                 )}
-                {numberError && (
-                  <p role="alert">
-                    {label('정수 또는 소수를 입력해 주세요.', 'Enter an integer or decimal.')}
-                  </p>
-                )}
+                {inputError && <p role="alert">{inputError}</p>}
               </>
             )}
             {locked ? (
@@ -280,12 +308,18 @@ export function PropertyDialog({
               <>
                 <p role="alert">
                   {label('문서가 변경되었습니다.', 'The document changed.')}
-                  {latest && label(' 현재 내용은 ', ' Current content is ') + latest}
+                  {!contact && latest && label(' 현재 내용은 ', ' Current content is ') + latest}
                   {merged?.conflict && label(
                     ' 같은 항목을 수정했습니다. 내 변경을 적용하면 상대가 삭제한 항목은 새 선택지로 추가됩니다.',
                     ' Both editors changed the same item. Keeping your edits restores deleted items as new options.',
                   )}
                 </p>
+                {contact && latest && (
+                  <label>
+                    {label('현재 저장된 값', 'Currently saved value')}
+                    <input readOnly value={latest} />
+                  </label>
+                )}
                 <button
                   type="button"
                   className="drive-btn"
@@ -344,7 +378,7 @@ export function PropertyDialog({
               <button
                 type="submit"
                 className={'drive-btn ' + (deleting ? 'danger' : 'primary')}
-                disabled={blocked || (!deleting && (invalidOptions || numberError || !String(draft).trim()))}
+                disabled={blocked || (!deleting && invalidDraft)}
               >
                 {deleting ? label('삭제 확인', 'Confirm deletion') : label('저장', 'Save')}
               </button>

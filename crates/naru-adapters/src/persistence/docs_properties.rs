@@ -7,6 +7,8 @@ pub(super) mod assignees;
 mod fields;
 #[path = "docs_options.rs"]
 mod options;
+#[path = "docs_property_order.rs"]
+pub(super) mod order;
 #[path = "docs_records.rs"]
 pub(super) mod records;
 
@@ -283,7 +285,15 @@ pub(super) async fn apply(
         }
         return Ok(());
     }
-    // 원본 페이지에서만 구조를 관리한다. 행 값은 위의 별도 경로에서 처리한다.
+    if let MoveProperty {
+        property_id,
+        position,
+    } = change
+    {
+        order::authorize(tx, doc, source, page, is_owner).await?;
+        return order::move_property(tx, doc, source, *property_id, *position).await;
+    }
+    // 순서 변경을 제외한 구조 관리는 원본 페이지에서만 허용한다.
     let (structure_locked, shared_editable): (bool, bool) = sqlx::query_as(
         "SELECT structure_locked,shared_structure_editable FROM docs_databases WHERE document_id=$1 AND id=$2 AND page_id=$3",
     )

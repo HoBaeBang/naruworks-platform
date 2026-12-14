@@ -1072,6 +1072,14 @@ async fn docs_database_property_options() {
     isolated(database_options::verify).await;
 }
 
+#[path = "docs/database_order.rs"]
+mod database_order;
+
+#[tokio::test]
+async fn docs_database_property_order() {
+    isolated_at(Some(20261215000010), database_order::verify).await;
+}
+
 #[path = "docs/database_fields.rs"]
 mod database_fields;
 

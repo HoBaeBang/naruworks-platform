@@ -266,3 +266,22 @@ body.doc-checking-row dialog {
 .db-person input {
   accent-color: var(--nw-accent-primary);
 }
+
+.db-property-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.db-order {
+  list-style: decimal;
+  padding: 10px 14px 10px 38px;
+  border-radius: 10px;
+  background: var(--nw-bg-sidebar);
+  max-height: 25vh;
+  overflow: auto;
+  line-height: 1.75;
+}
+.db-order strong {
+  color: var(--nw-accent-text);
+}

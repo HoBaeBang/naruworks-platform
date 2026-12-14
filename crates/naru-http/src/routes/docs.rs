@@ -830,6 +830,11 @@ pub enum DatabaseCommand {
         name: String,
         options: Option<Vec<OptionInput>>,
     },
+    MoveProperty {
+        #[serde(rename = "propertyId")]
+        property_id: Uuid,
+        position: i32,
+    },
     DeleteProperty {
         #[serde(rename = "propertyId")]
         property_id: Uuid,
@@ -892,6 +897,13 @@ impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
                 property_id,
                 name,
                 options: options.map(|list| list.into_iter().map(Into::into).collect()),
+            },
+            DatabaseCommand::MoveProperty {
+                property_id,
+                position,
+            } => Self::MoveProperty {
+                property_id,
+                position,
             },
             DatabaseCommand::DeleteProperty {
                 property_id,

@@ -20,7 +20,8 @@ import { FolderDialog, More } from '../drive/FolderDialog';
 import type { HistoryControls } from './history';
 import { Find } from './Find';
 import { Presentation } from './Presentation';
-import type { PresentationView } from './editor';
+import { PageTree } from './PageTree';
+import type { PageControls, PresentationView } from './editor';
 import { mountEditor, type Snapshot, type State, type FindControls } from './editor';
 import 'prosemirror-view/style/prosemirror.css';
 import './docs.css';
@@ -313,7 +314,9 @@ function PackageDownload({
     </div>
   );
 }
-function Editor({ scope, id }: { scope: Scope; id: string }) {
+function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: string }) {
+  const [pages, setPages] = useState<PageControls>();
+  const [warning, warn] = useState<'pending' | 'conflict'>();
   const { t, label, title } = useLabels();
   const root = useRef<HTMLDivElement>(null);
   const [doc, opened] = useState<Pick<Snapshot, 'title' | 'isOwner' | 'driveFileId'>>();
@@ -342,9 +345,12 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
       (s) => {
         if (!active) return;
         report(s);
+        if (s === '저장됨') warn((w) => (w === 'pending' ? undefined : w));
         if (s === '연결 종료') {
           opened(undefined);
           showPresentation(undefined);
+          setPages(undefined);
+          warn(undefined);
           showFind(undefined);
           set('');
         }
@@ -360,12 +366,13 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
       (view) => {
         if (active) showPresentation(view);
       },
+      { pageId, update: setPages, warn },
     );
     return () => {
       active = false;
       stop();
     };
-  }, [id, scope.sessionId]);
+  }, [id, scope.sessionId, pageId]);
   const rename = useMutation({
     mutationFn: () =>
       save<{ title: string }>(scope, documents + '/' + id, 'PATCH', {
@@ -380,7 +387,7 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
     },
   });
   useDriveError(rename.error, scope.expire);
-  return (
+  const paper = (
     <section className="doc-paper">
       <div className="doc-tools">
         <Link to="/drive">
@@ -418,9 +425,9 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
         )}
         {doc && presentation && (
           <Presentation
-            key={'presentation-' + id}
+            key={'presentation-' + (pageId ?? id)}
             view={presentation}
-            title={doc.title}
+            title={pages?.pages.find((p) => p.id === pageId)?.title ?? doc.title}
             ready={
               (state === '저장됨' || state === '보기 전용') &&
               !rename.isPending &&
@@ -444,6 +451,19 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
               : t('loading')}
         </output>
       </div>
+      {warning && (
+        <p role="alert">
+          {warning === 'pending'
+            ? label(
+                '변경 사항을 저장한 뒤 페이지를 이동해 주세요.',
+                'Save your changes before navigating.',
+              )
+            : label(
+                '페이지 변경을 저장하지 못했습니다. 최신 트리와 제목을 확인해 주세요.',
+                'Could not save changes. Check the latest tree and title.',
+              )}
+        </p>
+      )}
       <div className="doc-find-slot" ref={setSlot} />
       {doc && history?.superseded && (
         <p className="history-notice" role="status">
@@ -453,7 +473,10 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
           )}
         </p>
       )}
-      {doc && (
+      {pageId && pages && (
+        <h1 className="doc-page-title">{pages.pages.find((p) => p.id === pageId)?.title}</h1>
+      )}
+      {doc && !pageId && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -505,7 +528,22 @@ function Editor({ scope, id }: { scope: Scope; id: string }) {
       <div className="doc-body" ref={root} />
     </section>
   );
+  return (
+    <div className="doc-layout">
+      {doc && pages && (
+        <PageTree
+          documentId={id}
+          title={doc.title}
+          pageId={pageId}
+          view={pages}
+          ready={state === '저장됨' && draft.trim() === doc.title}
+          clearWarning={() => warn(undefined)}
+        />
+      )}
+      {paper}
+    </div>
+  );
 }
-export default function Docs({ id, ...scope }: Scope & { id?: string }) {
-  return id ? <Editor scope={scope} id={id} /> : <Create scope={scope} />;
+export default function Docs({ id, pageId, ...scope }: Scope & { id?: string; pageId?: string }) {
+  return id ? <Editor scope={scope} id={id} pageId={pageId} /> : <Create scope={scope} />;
 }

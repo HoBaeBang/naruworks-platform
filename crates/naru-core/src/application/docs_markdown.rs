@@ -36,7 +36,7 @@ pub fn convert(
     marker: &str,
     range: TextRange,
 ) -> Result<Conversion, DomainError> {
-    if super::is_source(kind) || matches!(kind, "divider" | "table") {
+    if super::is_source(kind) || matches!(kind, "divider" | "toc" | "table") {
         return Err(invalid());
     }
     if let Some((next, done)) = block(marker) {

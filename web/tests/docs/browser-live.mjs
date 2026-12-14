@@ -1,3 +1,7 @@
+import { devices } from './devices.mjs';
+import { pages } from './pages.mjs';
+import { toc } from './toc.mjs';
+import { media } from './media.mjs';
 import { bookmarks } from './bookmarks.mjs';
 import { pdf } from './pdf.mjs';
 import { images } from './images.mjs';
@@ -22,9 +26,13 @@ const vite = await createServer({
   logLevel: 'silent',
   cacheDir: input.presentation
     ? 'node_modules/.vite-presentation'
-    : input.editorSuite
-      ? 'node_modules/.vite-editor'
-      : undefined,
+    : input.tocSuite
+      ? 'node_modules/.vite-toc'
+      : input.mediaSuite
+        ? 'node_modules/.vite-media'
+        : input.editorSuite
+          ? 'node_modules/.vite-editor'
+          : undefined,
   envFile: false,
   server: {
     host: '127.0.0.1',
@@ -302,22 +310,38 @@ async function run() {
   expect((await snapshot()).headSeq).toBe(saved.headSeq + 1);
 }
 try {
-  if (input.editorSuite) {
+  const step = (label) => {
+    stage = label;
+  };
+  const address = url + '/docs/' + input.doc;
+  const reader = (track) => open(input.guest, true, track);
+  if (input.devices) {
+    await devices(browser, url, input, sockets, step);
+  } else if (input.pagesSuite) {
+    await pages(await open(input.owner), address, step, () => open(input.guest, true), input.file, input.member, () => open(input.owner));
+  } else if (input.mediaSuite) {
+    // 첨부 검사를 편집기 검사와 분리한다. 공유 권한 변경은 마지막에 한다.
     const owner = await open(input.owner);
-    const step = (label) => {
-      stage = label;
-    };
-    await bookmarks(owner, url + '/docs/' + input.doc, step, (track) =>
-      open(input.guest, true, track),
-    );
-    await pdf(owner, url + '/docs/' + input.doc, step, (track) =>
-      open(input.guest, true, track),
-    );
-    await images(owner, url + '/docs/' + input.doc, step, (track) =>
-      open(input.guest, true, track),
-    );
-    await find(owner, url + '/docs/' + input.doc, step, () => open(input.guest, true));
-    // 기존 두 브라우저 시나리오와 실행 시간을 나눈다. 각 검사는 새 문서에서 시작한다.
+    await attachments(owner, url, step);
+    await pdf(owner, address, step, reader);
+    await images(owner, address, step, reader);
+    step('미디어 검색을 위한 빈 문단 준비');
+    await owner.locator('.ProseMirror').first().fill('');
+    await expect(owner.locator('output')).toHaveText('저장됨');
+    await media(owner, address, step, reader, async () => {
+      const session = await owner.request.get(url + '/api/v1/auth/session');
+      const res = await owner.request.put(
+        url + '/api/v1/drive/files/' + input.file + '/shares/' + input.member,
+        {
+          headers: { 'x-csrf-token': session.headers()['x-csrf-token'] },
+          data: { role: 'view', downloadAllowed: false },
+        },
+      );
+      expect(res.ok()).toBe(true);
+    });
+  } else if (input.tocSuite) {
+    const owner = await open(input.owner);
+    // 새 문서에서 시작하는 독립 검사를 이 묶음에 배정해 편집기 검사 시간을 나눈다.
     for (const [name, verify] of [
       ['출시 전 점검표', tables],
       ['출시 준비 · 진행률 계산과 검토 절차', sources],
@@ -330,9 +354,13 @@ try {
       await expect(owner.locator('output')).toHaveText('저장됨');
       await verify(owner, step);
     }
+    await toc(owner, url + '/docs/' + input.doc, step, () => open(input.guest, true));
+  } else if (input.editorSuite) {
+    const owner = await open(input.owner);
+    await bookmarks(owner, address, step, reader);
+    await find(owner, address, step, reader);
     await markdown(owner, url, step);
     await paste(owner, url, step);
-    await attachments(owner, url, step);
   } else if (input.presentation) {
     await presentation(
       await open(input.owner),
@@ -351,7 +379,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|presentation|browser-live)\.mjs:\d+/g,
+      /(?:devices|pages|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|presentation|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

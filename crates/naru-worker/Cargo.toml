@@ -4,6 +4,7 @@ edition.workspace = true
 version.workspace = true
 
 [dependencies]
+chrono.workspace = true
 dotenvy.workspace = true
 naru-adapters = { path = "../naru-adapters" }
 tokio.workspace = true

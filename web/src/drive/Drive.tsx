@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ChevronRight, Ellipsis, FolderOpen, FolderPlus, House, Upload } from 'lucide-react';
+import { FileRow } from './FileRow';
 import { Feedback } from '../Common';
 import { ApiError } from '../api';
 import { type Scope, useFolder } from './model';
@@ -158,7 +159,13 @@ function Items({ scope }: { scope: Scope }) {
                         select(item.id);
                       };
                       return (
-                        <tr key={item.id} data-active={active} onClick={show}>
+                        <FileRow
+                          key={item.id}
+                          item={item}
+                          active={active}
+                          expire={scope.expire}
+                          onClick={show}
+                        >
                           <td>
                             {folder || item.documentId ? (
                               <Link
@@ -193,7 +200,7 @@ function Items({ scope }: { scope: Scope }) {
                               <Ellipsis size={19} />
                             </button>
                           </td>
-                        </tr>
+                        </FileRow>
                       );
                     })}
                   </tbody>

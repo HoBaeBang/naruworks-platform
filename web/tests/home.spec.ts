@@ -71,6 +71,23 @@ test('법적 문서는 새 창, 라이선스는 안전한 텍스트와 닫기 �
   await expect(page.getByRole('heading')).toHaveText('privacy en');
 });
 
+for (const path of ['/login', '/login/blocked']) {
+  test(`${path} 라이선스 창을 키보드로 닫으면 호출 버튼에 초점 복귀`, async ({ page }) => {
+    const api = await setup(page);
+    api.signedIn = false;
+    await page.goto(path);
+    const trigger = page.getByRole('button', { name: '오픈소스 라이선스' });
+    const dialog = page.getByRole('dialog');
+    for (const key of ['Escape', 'Enter']) {
+      await trigger.press('Enter');
+      await expect(dialog.getByRole('button', { name: '닫기' })).toBeFocused();
+      await page.keyboard.press(key);
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+    }
+  });
+}
+
 test('세션 회전 후 최신 CSRF로 로그아웃', async ({ page }) => {
   const api = await setup(page);
   await page.clock.install();
@@ -82,6 +99,55 @@ test('세션 회전 후 최신 CSRF로 로그아웃', async ({ page }) => {
   await page.getByText('로그아웃').click();
   await expect(page.locator('.google')).toBeVisible();
   expect(api.logout).toBe(true);
+});
+
+test('정지 로그인 안내에서 한·영 전환과 키보드 복귀, 모바일과 새로고침', async ({ page }) => {
+  const api = await setup(page);
+  api.signedIn = false;
+  await page.route('**/api/v1/auth/google/start?**', (route) =>
+    route.fulfill({ status: 303, headers: { Location: '/login/blocked' } }),
+  );
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/drive');
+  await page.getByRole('link', { name: 'Google로 로그인' }).click();
+  await expect(page).toHaveURL('/login/blocked');
+  await expect(page.getByRole('alert')).toContainText('정지된 계정');
+  await expect(page.getByRole('banner')).toHaveCount(0);
+  await expect(page.getByRole('contentinfo')).toBeVisible();
+  await page.getByRole('button', { name: 'EN', exact: true }).press('Enter');
+  await expect(page.getByRole('alert')).toContainText('suspended');
+  await page.reload();
+  await expect(page.getByRole('alert')).toContainText('suspended');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('button', { name: '한국어' }).click();
+  await expect(page.getByRole('alert')).toContainText('정지된 계정');
+  await page.getByRole('button', { name: 'EN', exact: true }).press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Back to sign in' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL('/login');
+  await expect(page.getByRole('link', { name: 'Sign in with Google' })).toHaveAttribute(
+    'href',
+    '/api/v1/auth/google/start?returnTo=%2F',
+  );
+});
+
+test('열린 세션에서 정지된 회원의 문서 직접 진입은 해당 주소에서 차단한다', async ({ page }) => {
+  await setup(page);
+  await page.route('**/api/v1/catalog/services', (route) =>
+    route.fulfill({
+      json: { items: [{ id: '1', categoryId: '1', slug: 'naru-docs', name: '나루닥스' }] },
+    }),
+  );
+  await page.route('**/api/v1/docs/documents/*', (route) =>
+    route.fulfill({ status: 403, json: { code: 'MEMBER_SUSPENDED' } }),
+  );
+  const path = '/docs/' + crypto.randomUUID();
+  await page.goto(path);
+  await expect(page.getByRole('alert')).toContainText('문서를 열 수 없습니다');
+  await expect(page).toHaveURL(path);
+  await expect(page.locator('[contenteditable="true"]')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '로그인 화면으로' })).toHaveCount(0);
 });
 
 test('정지 계정은 5분 이내 갱신에서 차단', async ({ page }) => {

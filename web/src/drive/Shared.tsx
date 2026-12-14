@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { FilePenLine, Download, Eye, Users } from 'lucide-react';
+import { FileRow } from './FileRow';
 import { Feedback, Modal } from '../Common';
 import { get, change, ApiError } from '../api';
 import { type Item, type Scope, useDriveError } from './model';
@@ -52,11 +53,12 @@ export function Shared({ scope }: { scope: Scope }) {
   const query = useInfiniteQuery({
     queryKey: ['drive', scope.sessionId, 'received'],
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) =>
-      get<Page>(
-        '/drive/shared-with-me' + (pageParam ? '?cursor=' + encodeURIComponent(pageParam) : ''),
-        signal,
-      ),
+    queryFn: ({ pageParam, signal }) => {
+      const params = new URLSearchParams();
+      if (pageParam) params.set('cursor', pageParam);
+      if (id) params.set('poll', 'true');
+      return get<Page>('/drive/shared-with-me' + (params.size ? '?' + params : ''), signal);
+    },
     getNextPageParam: (p) => p.nextCursor,
     gcTime: 0,
     retry: false,
@@ -68,6 +70,9 @@ export function Shared({ scope }: { scope: Scope }) {
   // 목록 갱신 중 일시적인 통신 오류로 미저장 본문을 잃지 않도록 한다.
   const denied = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
   const selected = files.find((f) => f.fileId === id);
+  useEffect(() => {
+    if (id && query.isSuccess && !selected) select(null);
+  }, [id, query.isSuccess, selected]);
   return (
     <div className="drive-workspace">
       <div className="drive-toolbar">
@@ -106,12 +111,14 @@ export function Shared({ scope }: { scope: Scope }) {
                 const edit = editable(file);
                 const Action = edit ? FilePenLine : Eye;
                 return (
-                  <tr
+                  <FileRow
                     key={file.fileId}
+                    item={item}
+                    expire={scope.expire}
                     onClick={() =>
                       file.documentId ? navigate('/docs/' + file.documentId) : select(file.fileId)
                     }
-                    data-active={file.fileId === id}
+                    active={file.fileId === id}
                   >
                     <td>
                       <button className="item-name">
@@ -133,7 +140,7 @@ export function Shared({ scope }: { scope: Scope }) {
                         <Action size={17} />
                       </button>
                     </td>
-                  </tr>
+                  </FileRow>
                 );
               })}
             </tbody>

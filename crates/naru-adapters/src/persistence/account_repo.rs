@@ -118,6 +118,18 @@ impl AccountRepository for PgAccountRepository {
         .map_err(|e| DomainError::Internal(format!("회원 설정 준비 실패: {e}")))?;
 
         if let Some(ref display_name) = cmd.display_name {
+            // 워커 실행 전에도 만료된 이름은 사용할 수 있다. 복구와 같은 회원 잠금을 쓴다.
+            sqlx::query(
+                "UPDATE member_settings SET display_name=NULL
+                WHERE display_name=$1 AND member_id IN (
+                    SELECT m.id FROM members m JOIN member_settings s ON s.member_id=m.id
+                    WHERE s.display_name=$1 AND m.withdrawn_at < $2 FOR UPDATE OF m)",
+            )
+            .bind(display_name)
+            .bind(naru_core::domain::retention::expired_before(now))
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| DomainError::Internal("만료된 표시 이름 해제 실패".into()))?;
             let res = sqlx::query(
                 "UPDATE member_settings SET display_name = $2, updated_at = $3 WHERE member_id = $1",
             )

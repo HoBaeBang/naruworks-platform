@@ -76,7 +76,7 @@ impl PgDocsRepository {
             pages::ensure_active(&mut tx, id, access.page_id).await?;
         }
         if page_command {
-            pages::apply(&mut tx, access, seq, &change).await?;
+            pages::apply(&mut tx, access, head, &change).await?;
             created_block_id = None;
             body = String::new();
         } else if let BlockOperation::Undo { target_seq } | BlockOperation::Redo { target_seq } =

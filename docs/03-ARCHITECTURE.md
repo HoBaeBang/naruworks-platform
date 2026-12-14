@@ -423,7 +423,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 **4.4 원본별 구조 잠금**
 
 1. [구조 잠금 마이그레이션](../crates/naru-adapters/migrations/20261215000002_docs_database_structure.sql)은 `docs_databases.structure_locked`를 추가한다. 기존 원본과 새 원본 모두 기본값은 `false`다. 문서 조회의 `pages`와 복원 ZIP의 `document.json`은 원본 페이지에만 `structureLocked`를 담는다. 행은 부모 원본의 상태를 사용한다. 이 필드가 없는 이전 자료는 잠금 해제로 해석한다.
-2. 원본 편집자는 `POST /api/v1/docs/documents/{id}/blocks`에 원본 페이지 ID와 기준 블록·변경 ID·기준 순번을 지정하고 `operation={action:"database",sourceId,change:{action:"setStructureLock",locked:true}}`를 보낸다. 해제는 `locked:false`다. [서버](../crates/naru-adapters/src/persistence/docs_properties.rs)는 기존 문서 잠금 안에서 드라이브 편집 권한과 페이지 상태를 확인한 뒤 현재 문서·원본·페이지의 일치를 검사한다. 다른 원본이나 행에서 요청하면 422다.
+2. 구조 편집 권한이 있는 사용자는 `POST /api/v1/docs/documents/{id}/blocks`에 원본 페이지 ID와 기준 블록·변경 ID·기준 순번을 지정하고 `operation={action:"database",sourceId,change:{action:"setStructureLock",locked:true}}`를 보낸다. 해제는 `locked:false`다. [서버](../crates/naru-adapters/src/persistence/docs_properties.rs)는 기존 문서 잠금 안에서 드라이브 편집 권한과 페이지 상태를 확인한 뒤 현재 문서·원본·페이지의 일치를 검사한다. 다른 원본이나 행에서 요청하면 422다.
 3. 승인 순번과 구조 상태를 같은 트랜잭션에 기록한다. 같은 요청을 재전송하면 최초 승인 순번만 돌려준다. 다른 요청이 먼저 승인되거나 다른 변경 ID로 이미 적용된 상태를 다시 요구하면 409다. 잠금 상태의 `createProperty`, `renameProperty`, `deleteProperty`는 409 `DATABASE_STRUCTURE_LOCKED`로 거절한다. 열린 [속성 편집창](../web/src/docs/PropertyDialog.tsx)은 입력을 유지하고, 해제 뒤 최신 내용을 확인하기 전에는 재제출하지 않는다.
 4. 구조 잠금은 편집자의 실수를 막는 기능이다. 기존 편집자는 행 추가와 제목·본문·값 변경을 계속할 수 있다. 행 잠금은 해당 행의 수정을 막는다. 원본이나 그 상위 페이지의 잠금·보관·휴지통은 구조 잠금 변경과 행 수정을 모두 막으며, 페이지를 복원하거나 페이지 잠금을 해제해도 원본의 구조 잠금은 유지된다. 행·열별 권한은 별도 범위다.
 
@@ -433,6 +433,14 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 2. [페이지 명령](../crates/naru-adapters/src/persistence/docs_pages.rs)은 드라이브 편집 권한과 기준 순번을 확인하고 상위 경로부터 전체 자손까지 잠금·보관·휴지통 상태를 검사한다. 구조만 선택해도 제외될 행과 그 자손까지 검사한다. 원본의 구조 잠금은 복제를 막지 않으며 사본에도 유지한다.
 3. [재귀 복제](../crates/naru-adapters/src/persistence/docs_duplicate.sql)는 같은 문서에서 페이지·블록·원본·속성·행의 새 ID를 각각 발급하고 부모와 원본 참조, 행 값의 속성 참조를 새 ID에 연결한다. 제목 속성도 새로 만들며 일반 속성은 기존 표시 순서대로 삽입한다. 구조만 복제할 때는 행 페이지부터 순회를 중단하므로 그 아래의 본문과 중첩 DB도 제외된다. 행 밖의 일반 페이지와 본문은 두 방식 모두 유지한다.
 4. 형제 순서 조정부터 사본 생성과 승인 기록까지 같은 문서 잠금과 트랜잭션에서 처리한다. 실패하면 모두 취소한다. 성공하면 `seq`를 반환하고 권한을 유지한 동일 회원의 같은 요청 재전송에는 최초 순번만 돌려준다. 같은 변경 ID로 선택을 바꾸거나 오래된 순번으로 새 복제를 요청하면 409다. 복원 ZIP의 `document.json`은 원본과 사본의 연결과 값을 구별한다. 첨부 바이트는 기존 참조 하나를 공유한다.
+
+**4.4 원본별 공유 편집 권한**
+
+1. [마이그레이션](../crates/naru-adapters/migrations/20261215000003_docs_database_access.sql)은 `docs_databases.shared_structure_editable`을 추가한다. 새 원본과 기존 원본은 기본값이 `true`다. 문서 조회의 원본 페이지와 복원 ZIP의 `document.json`에 `sharedStructureEditable`을 기록한다. 이전 자료에 필드가 없으면 `true`로 해석한다. 데이터 포함과 구조만 복제 모두 원본별 권한과 구조 잠금을 각각 보존한다.
+2. 소유자가 활성 원본에서 `POST /api/v1/docs/documents/{id}/blocks`에 현재 페이지·기준 블록·변경 ID와 기준 순번, `operation={action:"database",sourceId,change:{action:"setSharedStructure",editable:false}}`를 보낸다. `false`는 해당 원본의 모든 공유 편집자에게 내용만, `true`는 구조도 허용한다. [서버](../crates/naru-adapters/src/persistence/docs_repo.rs)가 문서와 드라이브 항목을 잠그고 소유 여부와 편집 권한을 확인한다. 클라이언트의 권한 표시는 인가에 사용하지 않는다.
+3. [권한 변경](../crates/naru-adapters/src/persistence/docs_properties.rs)은 드라이브 편집 권한, 문서 순번과 상위 페이지 상태, 원본과 페이지의 일치 여부를 먼저 확인한다. 다른 원본·행에서의 설정은 422, 공유 편집자의 설정은 403이다. 소유자는 구조가 잠긴 동안에도 공유 편집 권한을 회수하거나 복구할 수 있으며 구조 잠금도 직접 해제할 수 있다. 속성 정의 변경은 소유자도 구조 잠금을 해제해야 가능하다.
+4. 내용만 편집할 수 있으면 행 추가와 행 제목·본문·값 변경은 유지한다. 속성 추가·개명·삭제, 구조 잠금 변경, 원본 개명과 원본 또는 상위 가지의 이동·복제·상태 변경, 직속 행의 상태 변경은 403 `DATABASE_STRUCTURE_FORBIDDEN`이다. [페이지 검사](../crates/naru-adapters/src/persistence/docs_pages.rs)는 보관·휴지통 자손까지 포함한다. 공유 편집자에게는 관리가 제한된 가지의 `protectedBranch:true`를 전달하고 복구 목록에서 제한 항목을 제외한다. 이 표시는 ZIP에 넣지 않는다. 소유자는 기존 상위 페이지 잠금 해제와 루트 복구 경로를 계속 사용한다.
+5. 승인 응답은 기존 `seq`다. 같은 회원의 동일 요청은 권한 확인 뒤 최초 승인 순번을 반환한다. 다른 요청에 같은 변경 ID를 쓰거나 기준 순번이 오래됐거나 이미 적용된 상태를 새로 요청하면 409다. 다른 기기는 기존 문서 갱신으로 최신 권한을 읽는다. 구조 권한 변경 시 [편집기](../web/src/docs/editor.ts)는 미승인 입력을 남긴다. 드라이브 공유가 해제되거나 편집 권한이 사라지면 문서와 입력을 지운다. 회원별·행별·열별 제한은 별도 범위다.
 
 **후속 설계**
 

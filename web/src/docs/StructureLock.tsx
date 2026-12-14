@@ -69,8 +69,8 @@ export function StructureLock({ sourceId, locked, view, ready }: Props) {
                   <p>
                     {locked
                       ? label(
-                          '편집자가 이 데이터베이스의 속성을 다시 추가하거나 이름을 바꾸고 삭제할 수 있습니다.',
-                          'Editors will be able to add, rename and delete properties again.',
+                          '구조 편집 권한이 있는 사용자가 속성을 다시 추가하거나 이름을 바꾸고 삭제할 수 있습니다.',
+                          'Editors with structure access will be able to add, rename and delete properties again.',
                         )
                       : label(
                           '속성 추가·이름 변경·삭제를 막습니다. 편집자는 행을 추가하고 제목·본문·값을 수정할 수 있습니다.',

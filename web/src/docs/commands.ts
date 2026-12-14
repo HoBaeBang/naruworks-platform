@@ -16,6 +16,7 @@ export type Replace = {
 export type PageState = 'active' | 'locked' | 'archived' | 'trashed';
 export type PropertyKind = 'text' | 'number' | 'checkbox';
 export type DatabaseChange =
+  | { action: 'setSharedStructure'; editable: boolean }
   | { action: 'setStructureLock'; locked: boolean }
   | { action: 'createProperty'; kind: PropertyKind; name: string }
   | { action: 'renameProperty'; propertyId: string; name: string }

@@ -341,6 +341,9 @@ try {
     await devices(browser, url, input, sockets, step);
   } else if (input.concurrency) {
     await concurrency(await open(input.owner), await open(input.guest), input, step);
+  } else if (input.databaseAccessSuite) {
+    const { databaseAccess } = await import('./database-access.mjs');
+    await databaseAccess(await open(input.owner), await open(input.guest), address, step, input.file, input.member);
   } else if (input.databaseCopySuite) {
     const { databaseCopy } = await import('./database-copy.mjs');
     await databaseCopy(
@@ -445,7 +448,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|database-copy|properties|structure|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
+      /(?:visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|database-access|database-copy|properties|structure|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

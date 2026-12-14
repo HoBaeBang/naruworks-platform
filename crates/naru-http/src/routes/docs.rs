@@ -164,6 +164,10 @@ pub enum PropertyInput {
 #[serde(rename_all = "camelCase")]
 pub struct PageInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
+    shared_structure_editable: Option<bool>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    protected_branch: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     structure_locked: Option<bool>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     properties: Vec<PropertyInfo>,
@@ -302,6 +306,8 @@ pub async fn get_document(
         .await
         .map_err(|e| ApiError::from_domain(e, request_id))?;
     let page_info = |p: naru_core::application::docs::Page| PageInfo {
+        shared_structure_editable: p.shared_structure_editable,
+        protected_branch: doc.head.can_edit && !doc.head.is_owner && p.protected_branch,
         structure_locked: p.structure_locked,
         properties: p
             .properties
@@ -339,7 +345,7 @@ pub async fn get_document(
         document_id: id,
         drive_file_id: doc.file_id,
         title: doc.title,
-        is_owner: doc.is_owner,
+        is_owner: doc.head.is_owner,
         schema_version: 1,
         can_edit: doc.head.can_edit && doc.page_state == PageState::Active,
         head_seq: doc.head.head_seq,
@@ -616,6 +622,9 @@ pub struct FormatRange {
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum DatabaseCommand {
+    SetSharedStructure {
+        editable: bool,
+    },
     SetStructureLock {
         locked: bool,
     },
@@ -651,6 +660,9 @@ pub enum DatabaseCommand {
 impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
     fn from(command: DatabaseCommand) -> Self {
         match command {
+            DatabaseCommand::SetSharedStructure { editable } => {
+                Self::SetSharedStructure { editable }
+            }
             DatabaseCommand::SetStructureLock { locked } => Self::SetStructureLock { locked },
             DatabaseCommand::CreateProperty { kind, name } => Self::CreateProperty { kind, name },
             DatabaseCommand::RenameProperty { property_id, name } => {

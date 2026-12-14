@@ -467,10 +467,18 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
    - **일일 백업 (매일 03:00 KST)**: 회원 정보, 드라이브 파일과 나루닥스 복원 데이터(구조·변경·DB·댓글·제안·첨부·접근 제한)를 백업한다. 공유 허용·공개 링크·개인 설정은 제외하고 복원 시 내부 작업의 재실행을 막는다. 30일 자동 만료. 복원 스크립트는 `deletion_events`를 재적용해 삭제 데이터 부활 방지
    - **운영 경보**: 가입자 80·100명 도달 경보, 전체 저장 용량 임계치 경보(업로드·가입 차단 없음)
    - **로그 30일 만료 & 성공 지표 집계 분리**: 운영 로그 30일 후 삭제, PRD 성공 지표 일별 비식별 집계는 별도 보존
-2. **CI 파이프라인 (GitHub Actions)**:
-   - Rust: `cargo fmt --all -- --check` · `cargo clippy --workspace --all-targets -- -D warnings` · 임시 PostgreSQL `sqlx migrate run` · `cargo test --workspace`
-   - Frontend: `npm ci` · `npm run lint` · `npm run typecheck` · `npm run build`
-   - Container: `naru-api` · `naru-worker` · `web` 다단계 Docker 빌드 검증
+2. **[PR CI](../.github/workflows/pr-ci.yml)**
+
+   - 백엔드 작업은 Rust 포맷, Clippy, 워크스페이스 테스트를 검사한다. 나루닥스 실서버 브라우저 검사 두 묶음은 순서대로 실행한다. 두 브라우저의 동시 편집과 읽기 전용 접근은 각 시나리오 안에서 검증한다.
+   - 마이그레이션 작업은 백엔드 테스트와 별도 러너에서 PostgreSQL 16을 띄운다. 러너의 루프백에만 포트를 연결하고, 다른 작업과 DB나 볼륨을 공유하지 않는다. SQLx CLI 0.8.6으로 빈 DB에 마이그레이션을 적용하고 한 번 더 실행해 이력을 확인한다.
+   - 웹 작업은 의존성 잠금 파일로 설치한 뒤 ESLint, 타입 검사, 빌드, Chromium 회귀 검사를 실행한다. ESLint는 TypeScript 권장 규칙과 React 훅 호출 순서를 검사하고, 훅 의존성 누락은 경고한다.
+   - 컨테이너 작업은 [Rust 빌드](../Dockerfile)에서 API와 워커 바이너리를 함께 컴파일하고 각각 별도 이미지로 복사한다. 두 이미지에서 저장 경로 쓰기 권한, Poppler와 FFprobe 설치 여부, FFmpeg의 `fd` 지원을 검사한다. [웹 빌드](../web/Dockerfile)는 Vite 산출물을 Caddy 이미지로 복사하고 [서버 설정](../web/Caddyfile)을 검사한다. 빌드 입력은 [Rust](../.dockerignore)와 [웹](../web/.dockerignore)별 허용 목록으로 제한하며, 이미지를 게시하거나 배포하지 않는다.
+
+3. **컨테이너 실행 계약**
+
+   - 세 이미지 모두 UID·GID 10001로 실행한다. API와 워커는 같은 DB와 쓰기 가능한 `/data/storage`를 사용한다. API가 시작할 때 마이그레이션을 실행하므로 새 DB에서는 API 준비 후 워커를 시작한다. 접속 정보와 비밀 값은 실행 시 주입한다.
+   - 웹과 API는 각 컨테이너의 8080 포트를 사용한다. 웹의 `/api`, `/oidc`, `/livez`, `/readyz` 요청은 기본값 `naru-api:8080`으로 전달한다. API 주소는 `NARU_API_UPSTREAM`으로 지정할 수 있다. 문서 WebSocket도 같은 출처를 사용한다.
+   - SPA 직접 접속은 `index.html`로 연결한다. HTML과 브랜드 파일은 재검증하고 해시가 붙은 `/assets/` 응답만 1년간 캐시한다. 누락된 자산은 404를 반환한다.
 
 ---
 

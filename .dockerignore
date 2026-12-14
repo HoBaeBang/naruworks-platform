@@ -1,0 +1,17 @@
+**
+!Cargo.toml
+!Cargo.lock
+!crates/naru-core/Cargo.toml
+!crates/naru-core/src/**/*.rs
+!crates/naru-adapters/Cargo.toml
+!crates/naru-adapters/src/**/*.rs
+!crates/naru-http/Cargo.toml
+!crates/naru-http/src/**/*.rs
+!crates/naru-api/Cargo.toml
+!crates/naru-api/src/**/*.rs
+!crates/naru-worker/Cargo.toml
+!crates/naru-worker/src/**/*.rs
+!crates/naru-adapters/migrations/*.sql
+**/.env*
+**/*.key
+**/*.pem

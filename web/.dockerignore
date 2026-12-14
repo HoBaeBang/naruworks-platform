@@ -1,0 +1,14 @@
+**
+!package.json
+!package-lock.json
+!index.html
+!tsconfig.json
+!vite.config.ts
+!src/**/*.ts
+!src/**/*.tsx
+!src/**/*.css
+!public/brand/*.svg
+!Caddyfile
+**/.env*
+**/*.key
+**/*.pem

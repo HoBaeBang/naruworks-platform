@@ -44,9 +44,51 @@ export async function publicLinks(owner, visitor, step) {
       (await visitor.request.get(local + '/api/v1/drive/files/' + id + '/edit-content')).status(),
     ).toBe(401);
     const endpoint = local + '/api/v1/public/links/' + new URL(address).hash.slice(1);
-    const status = async (path) => (await visitor.request.get(endpoint + path)).status();
-    expect(await status('/download')).toBe(403);
-    return { address, image, status };
+    const get = (path) => visitor.request.get(endpoint + path);
+    expect((await get('/download')).status()).toBe(403);
+    return { address, image, get, id, name };
+  }
+
+  async function unavailable(link) {
+    for (const path of ['', '/view', '/download']) {
+      const response = await link.get(path);
+      expect(response.status()).toBe(404);
+      expect(response.headers()['content-disposition']).toBeUndefined();
+      expect(await response.json()).toEqual({
+        code: 'PUBLIC_LINK_UNAVAILABLE',
+        message: '열 수 없는 링크입니다.',
+        requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      });
+    }
+    await visitor.reload();
+    expect(visitor.url() === link.address).toBe(true);
+    await expect(alert).toBeVisible();
+    await expect(alert.locator('h1, p')).toHaveText([
+      '이 링크를 열 수 없습니다.',
+      '파일 소유자에게 새 링크를 요청해 주세요.',
+    ]);
+    await expect(visitor.getByRole('article')).toHaveCount(0);
+    const body = await visitor.locator('body').textContent();
+    expect(body.includes(link.name) || body.includes(new URL(link.address).hash.slice(1))).toBe(false);
+    await expect(download).toHaveCount(0);
+  }
+
+  async function enableDownload(link) {
+    await allow.click();
+    await expect(allow).toBeChecked();
+    await visitor.reload();
+    await expect(download).toBeVisible();
+    expect((await link.get('/download')).status()).toBe(200);
+    await owner.keyboard.press('Escape');
+  }
+
+  async function expire(link, reason) {
+    // 공개 주소는 브라우저 시험 안에만 두고 임시 서버에는 파일 ID만 전달한다.
+    const origin = new URL(owner.url()).origin;
+    const result = await owner.request.post(origin + '/api/test/expiry/' + link.id);
+    expect(result.status()).toBe(200);
+    expect(await result.text()).toBe(reason);
+    await unavailable(link);
   }
 
   step('다운로드 금지 이미지 링크의 복사와 실제 WebP 축소본');
@@ -93,26 +135,18 @@ export async function publicLinks(owner, visitor, step) {
 
   step('공개 파일을 휴지통에 옮긴 뒤 접근 차단과 복원 후 같은 주소 열람');
   await owner.keyboard.press('Escape');
-  await trashAndRestore(owner, name, async () => {
-    for (const path of ['', '/view', '/download']) expect(await picture.status(path)).toBe(404);
-    await visitor.reload();
-    await expect(alert.getByText('이 링크를 열 수 없습니다.')).toBeVisible();
-    await expect(visitor.getByRole('article')).toHaveCount(0);
-  });
-  const blocked = await alert.textContent();
+  await trashAndRestore(owner, name, () => unavailable(picture));
   await visitor.reload();
   expect(visitor.url() === picture.address).toBe(true);
   await expect(picture.image).toBeVisible();
   await expect(download).toHaveCount(0);
-  expect(await picture.status('/download')).toBe(403);
+  expect((await picture.get('/download')).status()).toBe(403);
 
   step('링크 중단·재개·삭제와 열람 불가 안내 일치');
   await click(owner, '공개 링크');
   await click(dialog, '링크 끄기');
   await expect(dialog.getByRole('button', { name: '링크 다시 켜기' })).toBeVisible();
-  await visitor.reload();
-  await expect(alert).toHaveText(blocked);
-  await expect(visitor.getByRole('article')).toHaveCount(0);
+  await unavailable(picture);
   await click(dialog, '링크 다시 켜기');
   await expect(dialog.getByLabel('공유 주소')).toBeVisible();
   await visitor.reload();
@@ -120,10 +154,20 @@ export async function publicLinks(owner, visitor, step) {
   await click(dialog, '링크 삭제');
   await click(dialog, '링크 삭제');
   await expect(dialog.getByRole('button', { name: '링크 만들기' })).toBeVisible();
-  await visitor.reload();
-  await expect(alert).toHaveText(blocked);
-  await expect(visitor.getByRole('article')).toHaveCount(0);
+  await unavailable(picture);
   await owner.keyboard.press('Escape');
+
+  step('다운로드를 허용한 파일을 휴지통에 옮기고 30일 만료 후 같은 주소 차단');
+  const trashed = await publish('보관.png', 'image/png', Buffer.from(png, 'base64'));
+  await enableDownload(trashed);
+  await click(owner, '휴지통으로 이동');
+  const [removed] = await Promise.all([
+    owner.waitForResponse('**/drive/items/' + trashed.id),
+    click(dialog, '휴지통으로 이동'),
+  ]);
+  expect(removed.status()).toBe(204);
+  await unavailable(trashed);
+  await expire(trashed, 'trash');
 
   step('다운로드 금지 PDF의 첫 쪽과 둘째 쪽 렌더링 및 복귀');
   const baseline = originalRequests;
@@ -172,4 +216,37 @@ export async function publicLinks(owner, visitor, step) {
     await visitor.goto(pdf.address);
     await expect(pdf.image).toBeVisible();
   }
+
+  step('소유자 탈퇴 보관 중 기존 PDF 링크의 보기 유지와 원본 차단');
+  await enableDownload(pdf);
+  await owner.goto(new URL('/profile', owner.url()).href);
+  await owner.getByRole('link', { name: '계정 설정' }).click();
+  await click(owner, '회원 탈퇴');
+  const [withdrawn] = await Promise.all([
+    owner.waitForResponse('**/api/v1/account'),
+    click(owner, '탈퇴 확정'),
+  ]);
+  expect(withdrawn.status()).toBe(204);
+  await expect(owner.getByText('회원 탈퇴가 완료되었습니다.')).toBeVisible();
+  await visitor.reload();
+  expect(visitor.url() === pdf.address).toBe(true);
+  await expect.poll(displayed).toBe(true);
+  expect(first === (await pdf.image.getAttribute('src'))).toBe(true);
+  await expect(download).toHaveCount(0);
+  for (const path of ['', '/view']) {
+    const response = await pdf.get(path);
+    expect(response.status()).toBe(200);
+    expect((await response.json()).downloadAllowed).toBe(false);
+  }
+  const denied = await pdf.get('/download');
+  expect(denied.status()).toBe(403);
+  expect(denied.headers()['content-disposition']).toBeUndefined();
+  expect(await denied.json()).toEqual({
+    code: 'DOWNLOAD_FORBIDDEN',
+    message: '이 링크는 화면 보기 전용이며 원본 파일을 내려받을 수 없습니다.',
+    requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+  });
+
+  step('소유자 탈퇴 30일 만료 후 기존 PDF 링크 차단');
+  await expire(pdf, 'withdrawal');
 }

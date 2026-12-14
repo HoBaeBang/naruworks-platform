@@ -52,13 +52,21 @@ export async function pageState(page, guest, other, address, step, shot) {
   await output(page);
   await expect(text(page)).toHaveText('미승인 관람 안내');
 
+  // 상위 페이지의 실행 취소는 자손 화면에 보이지 않는다. 그 뒤 저장한 자손 본문으로
+  // 열람자가 최신 순번을 반영했는지 확인한다. 조회 중에도 ‘보기 전용’ 표시는 유지된다.
+  const directions = '지하철 3번 출구에서 안내 표지를 따라 5분 정도 걸어오세요.';
+  await text(other).fill(directions);
+  await output(other);
+
   for (const [action, restore] of [
     ['페이지 보관', '보관 해제'],
     ['휴지통으로 이동', '복원'],
   ]) {
     step(action + ' 후 열린 자손·발표 화면과 이전 주소 정리');
+    await expect(text(guest)).toHaveText(directions);
+    await output(guest, '보기 전용');
     await button(guest, '발표 시작').click();
-    await expect(guest.locator('.doc-stage')).toContainText('지하철');
+    await expect(guest.locator('.doc-stage')).toContainText(directions);
     await manage(page, action);
     for (const tab of [guest, other]) {
       await expect(tab.locator('.page-inactive')).toBeVisible({ timeout: 10000 });

@@ -36,3 +36,17 @@ test('URL은 웹 주소만 허용하고 연락처에 잘못된 문자가 있으�
     expect(valid('phone', phone)).toBe(false);
   }
 });
+
+test('위치의 경계 소수와 장소명의 선택적 좌표를 구별한다', () => {
+  for (const pair of ['0,0', '-90,180.000', '90,-180', '89.99999999999999999999,0']) {
+    expect(valid('location', pair)).toBe(true);
+    expect(valid('place', '한글, 이름\n' + pair)).toBe(true);
+  }
+  for (const pair of ['0', '0,', '0,1,2', '1e2,0', '0,NaN', '90.00000000000000000001,0', '0,-180.00000000000000000001']) {
+    expect(valid('location', pair)).toBe(false);
+    expect(valid('place', '극장\n' + pair)).toBe(false);
+  }
+  expect(valid('place', '한글, 이름')).toBe(true);
+  for (const name of [' ', '가'.repeat(201), '\n0,0', '극장\n', '극장\n0,0\n0,0'])
+    expect(valid('place', name)).toBe(false);
+});

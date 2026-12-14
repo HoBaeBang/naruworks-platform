@@ -15,7 +15,7 @@ export type Replace = {
 };
 export type PageState = 'active' | 'locked' | 'archived' | 'trashed';
 export type PropertyKind = 'text' | 'number' | 'checkbox' | 'select' | 'multiSelect' | 'status'
-  | 'date' | 'dateRange' | 'url' | 'email' | 'phone' | 'assignee' | keyof typeof rowRecords;
+  | 'date' | 'dateRange' | 'url' | 'email' | 'phone' | 'location' | 'place' | 'assignee' | keyof typeof rowRecords;
 export const rowRecords = {
   autoNumber: ['자동 번호', 'Auto number'],
   createdBy: ['생성자', 'Created by'],

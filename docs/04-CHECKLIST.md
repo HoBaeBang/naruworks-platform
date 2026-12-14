@@ -304,6 +304,8 @@
 
 [#179](https://github.com/HoBaeBang/naruworks-platform/pull/179)에서 [자동 번호와 생성·수정 기록](../web/tests/docs/database-records.mjs)의 표·모바일 표시, 행 편집과 열 재생성, 숨긴 열 삭제 후 수정 정보 보호를 검증했다. [통합 시험](../crates/naru-http/tests/docs/database_records.rs)에서 이전 이력 이행, 읽기 전용 보호, 동시 생성과 재전송, 복제·복원·탈퇴 처리를 확인했다. 이 범위는 `DOC-B2`의 일부다.
 
+[#180](https://github.com/HoBaeBang/naruworks-platform/pull/180)에서 [담당자 속성](../web/tests/docs/database-assignees.mjs)의 회원 검색과 동명이인 구별, 모바일 지정·해제, 동시 변경 시 재선택과 열 숨김 시 초안 폐기를 검증했다. [통합 시험](../crates/naru-http/tests/docs/database_assignees.rs)에서 문서·행·열 권한, 후보 참조 재사용 제한, 복제와 복원 ZIP을 확인했다. 이 범위는 `DOC-B2`의 일부다.
+
 - [ ] `DOC-B1`　인라인·전체 페이지 전환, 행 본문·배치, 여러 원본 연결과 이동, 데이터 포함·제외 복제, 구조 잠금 상태의 행 입력을 확인한다.
 - [ ] `DOC-B2`　스펙의 모든 속성에 대해 입력·수정·삭제·재열기를 검증한다. 양방향 관계와 수식·롤업의 변경 전파, 순환 참조·삭제·접근 제한을 확인한다.
 - [ ] `DOC-B6`　행·열 권한을 다르게 설정한 사용자로 조회·수정해 보고 집계·수식·검색·내보내기·실시간 응답·이력에서 제한한 값이 노출되지 않는지 확인한다.

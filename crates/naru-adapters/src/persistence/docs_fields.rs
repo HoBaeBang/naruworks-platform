@@ -2,7 +2,10 @@ use chrono::NaiveDate;
 use url::Url;
 
 pub(super) fn supported(kind: &str) -> bool {
-    matches!(kind, "date" | "dateRange" | "url" | "email" | "phone")
+    matches!(
+        kind,
+        "date" | "dateRange" | "url" | "email" | "phone" | "location" | "place"
+    )
 }
 
 pub(super) fn valid(kind: &str, text: &str) -> bool {
@@ -14,8 +17,40 @@ pub(super) fn valid(kind: &str, text: &str) -> bool {
         "url" => web_url(text),
         "email" => email(text),
         "phone" => phone(text),
+        "location" => coordinates(text),
+        "place" => {
+            let (name, pair) = text
+                .split_once('\n')
+                .map_or((text, None), |(n, p)| (n, Some(p)));
+            !name.trim().is_empty()
+                && name.chars().count() <= 200
+                && !name.contains(char::is_control)
+                && pair.is_none_or(coordinates)
+        }
         _ => false,
     }
+}
+
+fn coordinates(pair: &str) -> bool {
+    fn within(raw: &str, limit: u16) -> bool {
+        let unsigned = raw.strip_prefix('-').unwrap_or(raw);
+        let (integer, fraction) = unsigned.split_once('.').unwrap_or((unsigned, "0"));
+        if !(1..=3).contains(&integer.len())
+            || !(1..=20).contains(&fraction.len())
+            || !integer
+                .bytes()
+                .chain(fraction.bytes())
+                .all(|b| b.is_ascii_digit())
+        {
+            return false;
+        }
+        // 경계값에 붙은 작은 소수도 반올림하지 않는다.
+        integer
+            .parse::<u16>()
+            .is_ok_and(|n| n < limit || n == limit && fraction.bytes().all(|b| b == b'0'))
+    }
+    pair.split_once(',')
+        .is_some_and(|(lat, lon)| within(lat, 90) && within(lon, 180))
 }
 
 fn date(text: &str) -> bool {

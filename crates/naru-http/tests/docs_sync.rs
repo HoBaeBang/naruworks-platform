@@ -1076,8 +1076,8 @@ async fn docs_database_property_options() {
 mod database_fields;
 
 #[tokio::test]
-async fn docs_database_schedule_and_contacts() {
-    isolated(database_fields::verify).await;
+async fn docs_database_schedule_contacts_and_locations() {
+    isolated_at(Some(20261215000009), database_fields::verify).await;
 }
 
 #[path = "docs/database_records.rs"]

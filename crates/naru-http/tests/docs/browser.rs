@@ -75,6 +75,20 @@ async fn browser_live_concurrency() {
     super::isolated(verify_concurrency).await;
 }
 
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_database() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_database).await;
+}
+
+async fn verify_database(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Database).await;
+}
+
 async fn verify_concurrency(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::Concurrency).await;
 }
@@ -83,6 +97,7 @@ enum Suite {
     Concurrency,
     Toc,
     Pages,
+    Database,
     PublicLinks,
     MemberSharing,
     Visibility,
@@ -145,7 +160,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 || editor_suite
                 || toc_suite
                 || media_suite
-                || matches!(suite, Suite::Pages)
+                || matches!(suite, Suite::Pages | Suite::Database)
             {
                 "view"
             } else {
@@ -226,6 +241,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             "templates": matches!(suite, Suite::Templates),
             "origin": format!("http://{addr}"),"doc":doc,"file":file,"member":guest.member,
             "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite,"tocSuite":toc_suite, "mediaSuite":media_suite,
+            "databaseSuite":matches!(suite,Suite::Database),
             "pagesSuite":matches!(suite,Suite::Pages),
             "concurrency":matches!(suite,Suite::Concurrency)
         })
@@ -342,7 +358,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     if presentation
         || toc_suite
         || media_suite
-        || matches!(suite, Suite::Pages | Suite::Concurrency)
+        || matches!(suite, Suite::Pages | Suite::Database | Suite::Concurrency)
     {
         return;
     }

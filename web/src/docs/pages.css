@@ -125,6 +125,7 @@
   font-weight: 600;
 }
 .doc-page-title {
+  overflow-wrap: anywhere;
   max-width: 720px;
   margin: clamp(20px, 4vw, 48px) auto 16px;
   font-size: clamp(24px, 4vw, 38px);
@@ -209,4 +210,63 @@
 }
 .page-inactive a {
   color: var(--nw-accent-text);
+}
+.doc-path > div {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.doc-database {
+  width: 100%;
+  max-width: 720px;
+  margin: auto;
+  table-layout: fixed;
+  text-align: start;
+  font-size: 15px;
+}
+.doc-database caption,
+.doc-database th,
+.doc-database a {
+  text-align: start;
+  font-weight: 500;
+}
+.doc-database caption,
+.doc-database th,
+.doc-database p {
+  color: var(--nw-text-muted);
+  font-size: 14px;
+}
+.doc-database caption {
+  padding-bottom: 14px;
+}
+.doc-database th,
+.doc-database td {
+  border: 1px solid var(--nw-border-subtle);
+}
+.doc-database th {
+  background: var(--nw-bg-sidebar);
+}
+.doc-database svg {
+  display: inline;
+  vertical-align: middle;
+  margin-inline-end: 8px;
+  color: var(--nw-text-muted);
+  flex-shrink: 0;
+}
+.doc-database a,
+.doc-database p,
+.doc-database th {
+  padding: 12px 16px;
+}
+.doc-database a {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  overflow-wrap: anywhere;
+}
+.doc-database a svg + svg {
+  margin-inline-start: auto;
+}
+.doc-database a:is(:hover, :focus-visible) {
+  color: var(--nw-accent-text);
+  background: var(--nw-bg-hover);
 }

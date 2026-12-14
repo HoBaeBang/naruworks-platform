@@ -21,8 +21,13 @@ pub(crate) async fn list(
     document: Uuid,
 ) -> Result<Vec<Page>, DomainError> {
     let rows = sqlx::query(
-        "SELECT id,parent_id,position,title,to_jsonb(state) AS state FROM docs_pages
-        WHERE document_id=$1 ORDER BY parent_id NULLS FIRST,position",
+        "SELECT p.id,p.parent_id,p.position,p.title,to_jsonb(p.state) AS state,
+                COALESCE(d.id,r.source_id) AS source_id,t.id AS title_property_id,r.id AS row_id
+         FROM docs_pages p
+         LEFT JOIN docs_databases d ON d.document_id=p.document_id AND d.page_id=p.id
+         LEFT JOIN docs_properties t ON t.document_id=d.document_id AND t.source_id=d.id AND t.kind='title'
+         LEFT JOIN docs_rows r ON r.document_id=p.document_id AND r.page_id=p.id
+         WHERE p.document_id=$1 ORDER BY p.parent_id NULLS FIRST,p.position",
     )
     .bind(document)
     .fetch_all(&mut **tx)
@@ -36,6 +41,9 @@ pub(crate) async fn list(
         children.entry(parent_id).or_default().push(Page {
             state: row.get::<Json<PageState>, _>("state").0,
             effective: PageState::Active,
+            source_id: row.get("source_id"),
+            title_property_id: row.get("title_property_id"),
+            row_id: row.get("row_id"),
             id: row.get("id"),
             parent_id,
             position: row.get("position"),
@@ -61,6 +69,40 @@ pub(crate) async fn list(
     Ok(pages)
 }
 
+fn database_guard() -> DomainError {
+    DomainError::Unprocessable {
+        code: "INVALID_DATABASE_OPERATION",
+        message: "데이터베이스와 행의 연결을 유지할 수 없는 작업입니다.".into(),
+    }
+}
+
+async fn source_for_page(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    page: Option<Uuid>,
+) -> Result<Option<Uuid>, DomainError> {
+    let Some(page) = page else { return Ok(None) };
+    sqlx::query_scalar("SELECT id FROM docs_databases WHERE document_id=$1 AND page_id=$2")
+        .bind(doc)
+        .bind(page)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db_error)
+}
+
+// 전체 페이지 DB의 빈 문단은 페이지 명령의 기준으로만 사용한다.
+pub(super) async fn ensure_body_editable(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    page: Option<Uuid>,
+) -> Result<(), DomainError> {
+    ensure_active(tx, doc, page).await?;
+    if source_for_page(tx, doc, page).await?.is_some() {
+        return Err(database_guard());
+    }
+    Ok(())
+}
+
 // 문서 잠금과 승인 순번 검사가 끝난 뒤 실행한다. 현재 페이지는 읽은 블록으로 한 번 더 확인한다.
 pub(super) async fn apply(
     tx: &mut Transaction<'_, Postgres>,
@@ -73,7 +115,18 @@ pub(super) async fn apply(
     sqlx::query("SELECT 1 FROM docs_blocks WHERE document_id=$1 AND id=$2 AND page_id IS NOT DISTINCT FROM $3")
         .bind(doc).bind(change.block_id).bind(current).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(resync)?;
     match &change.operation {
-        BlockOperation::CreatePage { id, title: name } => {
+        BlockOperation::CreatePage { id, title: name }
+        | BlockOperation::CreateDatabase { id, title: name }
+        | BlockOperation::CreateRow {
+            id, title: name, ..
+        } => {
+            let expected = match &change.operation {
+                BlockOperation::CreateRow { source_id, .. } => Some(*source_id),
+                _ => None,
+            };
+            if source_for_page(tx, doc, current).await? != expected {
+                return Err(database_guard());
+            }
             if *id == doc || id.is_nil() {
                 return Err(invalid());
             }
@@ -99,6 +152,26 @@ pub(super) async fn apply(
             .execute(&mut **tx)
             .await
             .map_err(db_error)?;
+            if let Some(source) = expected {
+                sqlx::query(
+                    "INSERT INTO docs_rows(document_id,source_id,source_page_id,page_id)
+                     VALUES ($1,$2,$3,$4)",
+                )
+                .bind(doc)
+                .bind(source)
+                .bind(current)
+                .bind(id)
+                .execute(&mut **tx)
+                .await
+                .map_err(db_error)?;
+            } else if matches!(change.operation, BlockOperation::CreateDatabase { .. }) {
+                sqlx::query(
+                    "WITH source AS (
+                        INSERT INTO docs_databases(document_id,page_id) VALUES ($1,$2) RETURNING id
+                     ) INSERT INTO docs_properties(document_id,source_id,kind) SELECT $1,id,'title' FROM source",
+                )
+                .bind(doc).bind(id).execute(&mut **tx).await.map_err(db_error)?;
+            }
         }
         BlockOperation::SetPageState { id, state } => {
             let pages = list(tx, doc).await?;
@@ -154,6 +227,13 @@ pub(super) async fn apply(
             ensure_active(tx, doc, *parent_id).await?;
             let pages = list(tx, doc).await?;
             let index: std::collections::HashMap<_, _> = pages.iter().map(|p| (p.id, p)).collect();
+            if index.get(&id).is_some_and(|p| p.row_id.is_some())
+                || parent_id
+                    .and_then(|parent| index.get(&parent))
+                    .is_some_and(|p| p.title_property_id.is_some())
+            {
+                return Err(database_guard());
+            }
             let mut cursor = *parent_id;
             while let Some(parent) = cursor {
                 if parent == id {
@@ -253,19 +333,24 @@ async fn duplicate(
 ) -> Result<(), DomainError> {
     // 원본의 상위 경로는 ensure_active에서 검사했다. 자손의 잠금이나 보관을
     // 활성 사본으로 우회하지 못하도록 같은 문서 잠금 안에서 전체 가지를 확인한다.
-    let blocked: bool = sqlx::query_scalar(
+    let (blocked, linked): (bool, bool) = sqlx::query_as(
         "WITH RECURSIVE branch(id,state) AS (
             SELECT id,state FROM docs_pages WHERE document_id=$1 AND id=$2
             UNION ALL
             SELECT p.id,p.state FROM docs_pages p JOIN branch b ON p.parent_id=b.id
             WHERE p.document_id=$1
-         ) SELECT EXISTS(SELECT 1 FROM branch WHERE state<>'active')",
+         ) SELECT EXISTS(SELECT 1 FROM branch WHERE state<>'active'),
+                  EXISTS(SELECT 1 FROM branch b JOIN docs_databases d ON d.page_id=b.id AND d.document_id=$1)
+                  OR EXISTS(SELECT 1 FROM docs_rows WHERE document_id=$1 AND page_id=$2)",
     )
     .bind(doc)
     .bind(source)
     .fetch_one(&mut **tx)
     .await
     .map_err(db_error)?;
+    if linked {
+        return Err(database_guard());
+    }
     if blocked {
         return Err(DomainError::Conflict {
             code: "PAGE_NOT_EDITABLE",

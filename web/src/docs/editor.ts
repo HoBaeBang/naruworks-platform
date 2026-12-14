@@ -38,6 +38,9 @@ export type FindControls = {
   result?: 'stale' | 'invalid' | 'done';
 };
 export type Page = {
+  sourceId?: string;
+  titlePropertyId?: string;
+  rowId?: string;
   state: PageState;
   id: string;
   parentId: string | null;
@@ -896,7 +899,15 @@ export function mountEditor(
         error instanceof ApiError &&
         (error.status === 409 || error.status === 422) &&
         task &&
-        ['createPage', 'duplicatePage', 'renamePage', 'movePage', 'setPageState'].includes(task.operation.action) &&
+        [
+          'createPage',
+          'createDatabase',
+          'createRow',
+          'duplicatePage',
+          'renamePage',
+          'movePage',
+          'setPageState',
+        ].includes(task.operation.action) &&
         task.payload &&
         !task.receipt &&
         !pending

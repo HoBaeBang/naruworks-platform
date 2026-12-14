@@ -341,6 +341,9 @@ try {
     await devices(browser, url, input, sockets, step);
   } else if (input.concurrency) {
     await concurrency(await open(input.owner), await open(input.guest), input, step);
+  } else if (input.databaseSuite) {
+    const { database } = await import('./database.mjs');
+    await database(await open(input.owner), address, step, () => open(input.guest, true));
   } else if (input.pagesSuite) {
     await pages(
       await open(input.owner),
@@ -415,7 +418,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
+      /(?:visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

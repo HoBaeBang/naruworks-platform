@@ -16,7 +16,8 @@ export type Replace = {
 export type PageState = 'active' | 'locked' | 'archived' | 'trashed';
 export type PageOperation =
   | { action: 'setPageState'; id: string; state: PageState }
-  | { action: 'createPage' | 'duplicatePage'; id: string; title: string }
+  | { action: 'createRow'; id: string; sourceId: string; title: string }
+  | { action: 'createPage' | 'createDatabase' | 'duplicatePage'; id: string; title: string }
   | { action: 'renamePage'; title: string }
   | { action: 'movePage'; parentId: string | null; position: number };
 export type Operation =

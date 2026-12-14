@@ -997,3 +997,11 @@ mod page_copy;
 async fn docs_page_copy_is_atomic_and_independent() {
     isolated(page_copy::verify).await;
 }
+
+#[path = "docs/database.rs"]
+mod database;
+
+#[tokio::test]
+async fn docs_database_source_rows_and_package() {
+    isolated(database::verify).await;
+}

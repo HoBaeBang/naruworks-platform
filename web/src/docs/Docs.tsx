@@ -20,6 +20,7 @@ import { FolderDialog, More } from '../drive/FolderDialog';
 import type { HistoryControls } from './history';
 import { Find } from './Find';
 import { Presentation } from './Presentation';
+import { DatabaseTable } from './DatabaseTable';
 import { PageTree } from './PageTree';
 import type { PageControls, PresentationView } from './editor';
 import { Templates, type Template } from './Templates';
@@ -438,6 +439,8 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   useDriveError(rename.error, scope.expire);
   const inactive = pages?.pageState === 'archived' || pages?.pageState === 'trashed';
   const synced = remoteSeq !== undefined && pages !== undefined && pages.headSeq >= remoteSeq;
+  const current = pages?.pages.find((p) => p.id === pageId);
+  const database = current?.titlePropertyId;
   const paper = (
     <section className="doc-paper">
       <div className="doc-tools">
@@ -445,7 +448,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
           <HardDrive size={17} />
           {t('files.my')}
         </Link>
-        {doc && pages?.canEdit && history && (
+        {doc && !database && pages?.canEdit && history && (
           <div
             className="doc-history"
             role="group"
@@ -471,15 +474,15 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
             </button>
           </div>
         )}
-        {doc && !inactive && find && slot && (
+        {doc && !inactive && !database && find && slot && (
           <Find key={id} view={find} slot={slot} ready={state === '저장됨'} />
         )}
-        {doc && !inactive && presentation && (
+        {doc && !inactive && !database && presentation && (
           <Presentation
             key={'presentation-' + (pageId ?? id)}
             view={presentation}
             synced={synced}
-            title={pages?.pages.find((p) => p.id === pageId)?.title ?? doc.title}
+            title={current?.title ?? doc.title}
             ready={
               (state === '저장됨' || state === '보기 전용') &&
               !rename.isPending &&
@@ -531,7 +534,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         </p>
       )}
       {pageId && pages && !inactive && (
-        <h1 className="doc-page-title">{pages.pages.find((p) => p.id === pageId)?.title}</h1>
+        <h1 className="doc-page-title">{current?.title}</h1>
       )}
       {doc && !pageId && (
         <form
@@ -582,7 +585,10 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
           )}
         </p>
       )}
-      <div className="doc-body" ref={root} />
+      {database && pages && current && (
+        <DatabaseTable documentId={id} source={current} view={pages} />
+      )}
+      <div className="doc-body" hidden={Boolean(database)} ref={root} />
     </section>
   );
   return (

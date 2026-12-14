@@ -148,6 +148,12 @@ pub struct Snapshot {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PageInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title_property_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    row_id: Option<Uuid>,
     #[schema(value_type = String)]
     state: PageState,
     id: Uuid,
@@ -274,6 +280,9 @@ pub async fn get_document(
         .await
         .map_err(|e| ApiError::from_domain(e, request_id))?;
     let page_info = |p: naru_core::application::docs::Page| PageInfo {
+        source_id: p.source_id,
+        title_property_id: p.title_property_id,
+        row_id: p.row_id,
         id: p.id,
         parent_id: p.parent_id,
         position: p.position,
@@ -574,6 +583,16 @@ pub struct FormatRange {
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockCommand {
+    CreateDatabase {
+        id: Uuid,
+        title: String,
+    },
+    CreateRow {
+        id: Uuid,
+        title: String,
+        #[serde(rename = "sourceId")]
+        source_id: Uuid,
+    },
     CreatePage {
         id: Uuid,
         title: String,
@@ -725,6 +744,16 @@ pub async fn edit_block(
 ) -> Result<Json<EditedBlock>, ApiError> {
     use naru_core::application::docs::{BatchAction, BlockChange, BlockOperation};
     let operation = match req.operation {
+        BlockCommand::CreateDatabase { id, title } => BlockOperation::CreateDatabase { id, title },
+        BlockCommand::CreateRow {
+            id,
+            title,
+            source_id,
+        } => BlockOperation::CreateRow {
+            id,
+            title,
+            source_id,
+        },
         BlockCommand::CreatePage { id, title } => BlockOperation::CreatePage { id, title },
         BlockCommand::SetPageState { id, state } => BlockOperation::SetPageState { id, state },
         BlockCommand::DuplicatePage { id, title } => BlockOperation::DuplicatePage { id, title },

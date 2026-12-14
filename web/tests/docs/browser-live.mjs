@@ -1,3 +1,4 @@
+import { visibility } from './visibility.mjs';
 import { devices } from './devices.mjs';
 import { pages } from './pages.mjs';
 import { toc } from './toc.mjs';
@@ -322,7 +323,9 @@ try {
   };
   const address = url + '/docs/' + input.doc;
   const reader = (track) => open(input.guest, true, track);
-  if (input.publicLinks) {
+  if (input.visibility) {
+    await visibility(browser, url, input, step);
+  } else if (input.publicLinks) {
     const { publicLinks } = await import('../public-links-live.mjs');
     const visitor = await browser.newContext({ locale: 'ko-KR' });
     await publicLinks(await open(input.owner), await visitor.newPage(), (label) => {
@@ -401,7 +404,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:public-links-live|drive-browser|member-sharing-live|devices|pages|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
+      /(?:visibility|public-links-live|drive-browser|member-sharing-live|devices|pages|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

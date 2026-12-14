@@ -34,7 +34,7 @@ pub(super) fn valid(kind: &str, text: &str) -> bool {
 fn coordinates(pair: &str) -> bool {
     fn within(raw: &str, limit: u16) -> bool {
         let unsigned = raw.strip_prefix('-').unwrap_or(raw);
-        let (integer, fraction) = unsigned.split_once('.').map_or((unsigned, "0"), |p| p);
+        let (integer, fraction) = unsigned.split_once('.').unwrap_or((unsigned, "0"));
         if !(1..=3).contains(&integer.len())
             || !(1..=20).contains(&fraction.len())
             || !integer

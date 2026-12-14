@@ -1,6 +1,8 @@
 use super::*;
 use naru_core::application::docs::{DatabaseChange, Page, Property, PropertyValue};
 use std::collections::HashMap;
+#[path = "docs_fields.rs"]
+mod fields;
 #[path = "docs_options.rs"]
 mod options;
 
@@ -37,6 +39,7 @@ fn valid(kind: &str, value: &PropertyValue) -> bool {
                 Some((whole, fraction)) => digits(whole) && digits(fraction),
             }
         }
+        (_, PropertyValue::Text(text)) => fields::valid(kind, text),
         _ => false,
     }
 }
@@ -339,6 +342,7 @@ pub(super) async fn apply(
             options,
         } => {
             if !(matches!(kind.as_str(), "text" | "number" | "checkbox")
+                || fields::supported(kind)
                 || options::selectable(kind))
                 || options::selectable(kind) != options.is_some()
             {

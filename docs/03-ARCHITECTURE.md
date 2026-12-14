@@ -429,6 +429,15 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 5. 전체·증분 조회의 `properties[].options`는 ID·이름과 상태의 단계가 든 목록이다. 빈 목록은 생략한다. `values`의 ID 배열은 선택지 정의 순서로 정렬한다. 숨긴 열의 선택지와 숨긴 행의 값은 응답에 넣지 않는다. [복제 SQL](../crates/naru-adapters/src/persistence/docs_duplicate.sql)은 두 복제 방식 모두 선택지마다 새 ID를 발급한다. 데이터 포함 사본은 새 행과 새 선택지를 연결한다. 복원 ZIP의 `document.json`에는 비활성 행까지 원래 ID로 보존한다.
 6. [편집창](../web/src/docs/PropertyDialog.tsx)은 다른 변경이 먼저 승인되면 저장을 멈춘다. [선택지 병합](../web/src/docs/optionMerge.ts)은 편집 전·현재 입력·최신 목록을 비교해 손대지 않은 속성명, 이름, 단계와 순서를 최신 값으로 유지한다. 같은 항목을 다르게 바꾼 경우 명시적으로 한쪽 변경을 선택한다. 다른 사용자가 삭제한 항목에 내 변경을 적용할 때는 새 ID를 발급한다.
 
+**4.4 날짜·기간과 연락처**
+
+1. [마이그레이션](../crates/naru-adapters/migrations/20261215000007_docs_property_fields.sql)은 PostgreSQL 16에서 기존 속성과 값의 검사 제약만 교체한다. 기존 ID·표시 순서·선택지·권한과 기본값은 유지한다. 새 유형도 `docs_property_values.value`의 JSON 문자열을 사용한다. [서버](../crates/naru-adapters/src/persistence/docs_fields.rs)와 [입력창](../web/src/docs/propertyFields.ts)은 다음 형식을 확인한다.
+   - `date`는 `YYYY-MM-DD`, `dateRange`는 `YYYY-MM-DD/YYYY-MM-DD`다. 그레고리력 0001~9999년의 실제 날짜만 허용한다. 양 끝 날짜를 포함하고 종료일은 시작일 이상이다. 시각이나 시간대 변환을 적용하지 않는다.
+   - `url`은 호스트가 있는 HTTP·HTTPS 절대 주소로 최대 2,048자다. 사용자 정보, 공백, 제어 문자, 역슬래시와 꺾쇠·큰따옴표는 거부한다. 파싱만 하고 입력한 대소문자와 경로를 보존한다. 브라우저와 서버 모두 주소로 요청을 보내지 않는다.
+   - `email`은 ASCII 254자 이내다. 앞부분은 1~64자로 처음과 끝에 점을 두거나 점을 연속으로 쓰지 않는다. 도메인은 점으로 나뉜 두 개 이상의 이름으로 구성한다. `phone`은 40자 이내며 숫자 3~15자, 맨 앞의 +, 공백·하이픈·점과 숫자 묶음을 감싼 괄호를 받는다. 끝은 숫자다. 숫자 변환이나 외부 확인을 하지 않는다.
+2. 기존 `POST /api/v1/docs/documents/{id}/blocks`의 `database` 명령을 쓴다. 구조 변경은 원본의 `createProperty`·`renameProperty`·`deleteProperty`로 처리한다. 원본 또는 해당 행에서 `setValue`로 한 값을 저장하고 `clearValue`로 지운다. 값이 잘못되면 422를 반환하며 오류 본문에 입력을 싣지 않는다. [승인 처리](../crates/naru-adapters/src/persistence/docs_blocks.rs)는 새 문자열 셀 변경에 대해 `docs_changes.block_operation`에 동작 구분과 변경 ID·직렬화한 명령의 SHA-256만 남긴다. 이전 명령 형식도 대조해 같은 변경을 재전송할 수 있다.
+3. 구조 잠금과 내용 편집 권한은 값 편집을 허용한다. 행·열별 읽기 전용과 숨김 제한은 조회와 재전송에도 적용한다. 복제 시 두 방식 모두 속성을 새 ID로 만들고 데이터 포함 사본에만 행 값을 연결한다. 복원 ZIP의 `document.json`은 승인된 문자열을 원래 ID에 연결한다.
+
 **4.4 원본별 구조 잠금**
 
 1. [구조 잠금 마이그레이션](../crates/naru-adapters/migrations/20261215000002_docs_database_structure.sql)은 `docs_databases.structure_locked`를 추가한다. 기존 원본과 새 원본 모두 기본값은 `false`다. 문서 조회의 `pages`와 복원 ZIP의 `document.json`은 원본 페이지에만 `structureLocked`를 담는다. 행은 부모 원본의 상태를 사용한다. 이 필드가 없는 이전 자료는 잠금 해제로 해석한다.

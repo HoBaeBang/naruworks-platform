@@ -1045,9 +1045,16 @@ pub async fn edit_block(
     State(state): State<AppState>,
     session: CsrfVerifiedSession,
     Path(id): Path<Uuid>,
-    Json(req): Json<EditBlock>,
+    input: Result<Json<EditBlock>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<EditedBlock>, ApiError> {
     use naru_core::application::docs::{BatchAction, BlockChange, BlockOperation};
+    // 역직렬화 실패에도 필드명이나 입력한 값을 응답에 포함하지 않는다.
+    let Json(req) = input.map_err(|error| ApiError {
+        status: error.status(),
+        code: "INVALID_BLOCK",
+        message: "변경 요청 형식을 확인해 주세요.".into(),
+        request_id: session.request_id.clone(),
+    })?;
     let operation = match req.operation {
         BlockCommand::Database { source_id, change } => BlockOperation::Database {
             source_id,

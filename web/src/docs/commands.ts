@@ -14,7 +14,8 @@ export type Replace = {
   sources: boolean;
 };
 export type PageState = 'active' | 'locked' | 'archived' | 'trashed';
-export type PropertyKind = 'text' | 'number' | 'checkbox' | 'select' | 'multiSelect' | 'status';
+export type PropertyKind = 'text' | 'number' | 'checkbox' | 'select' | 'multiSelect' | 'status'
+  | 'date' | 'dateRange' | 'url' | 'email' | 'phone';
 export const stageNames = {
   ko: { todo: '준비', inProgress: '진행', done: '완료' },
   en: { todo: 'To do', inProgress: 'In progress', done: 'Done' },

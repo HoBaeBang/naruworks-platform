@@ -146,7 +146,7 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         add("제목", "text"),
         add("새 제목", "title"),
         add(" ", "number"),
-        add("미지원", "date"),
+        add("미지원", "unknown"),
         rename(title, "변경"),
         remove(title, true),
         set(title, row, json!("우회")),
@@ -212,7 +212,21 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     assert_eq!(guest.request(&app, &url, Some(&write)).await.0, 403);
     check(&write, 200).await;
     check(&write, 200).await;
+    // 지문 도입 전 직렬화한 명령도 같은 변경 ID로 재전송할 수 있다.
+    let previous = format!(
+        r#"{{"action":"database","sourceId":"{source}","change":{{"action":"setValue","propertyId":"{text}","rowId":"{row}","value":"첫째 값"}}}}"#
+    );
+    sqlx::query("UPDATE docs_changes SET block_operation=$2 WHERE document_id=$1 AND seq=6")
+        .bind(doc)
+        .bind(previous)
+        .execute(pool)
+        .await
+        .unwrap();
     check(&op(6, db, source, set(number, row, json!(long))), 200).await;
+    check(&write, 200).await;
+    let mut reused = write.clone();
+    reused["operation"]["change"]["value"] = json!("다른 값");
+    check(&reused, 409).await;
     check(&op(7, one, source, set(flag, row, json!(false))), 200).await;
     check(
         &op(8, db, source, set(text, sibling, json!("둘째 값"))),

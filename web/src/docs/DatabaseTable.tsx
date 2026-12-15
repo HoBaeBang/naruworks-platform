@@ -15,6 +15,7 @@ import { StructureAccess } from './StructureAccess';
 import { StructureLock } from './StructureLock';
 import { DatabaseDisplay, InlineRow } from './DatabaseDisplay';
 import { sourceActive } from './SourceLinks';
+import { TableSummary, ColorMark } from './TableSummary';
 import { TableViews } from './TableViews';
 import './database.css';
 
@@ -297,7 +298,7 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
           </div>
           <TableViews key={current.sourceId + ':' + accessSeq} source={current}
             rows={rows} view={view} ready={ready} canShare={canShare}>
-            {(visibleRows) => (
+            {(visibleRows, { groups, overall, highlights }) => (
               <div className="db-scroll">
                 <table
                   className="doc-database"
@@ -326,8 +327,8 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
                       ))}
                     </tr>
                   </thead>
-                  <tbody>
-                    {!visibleRows.length && (
+                  {!visibleRows.length && (
+                    <tbody>
                       <tr>
                         <td colSpan={1 + properties.length}>
                           <p>
@@ -340,25 +341,33 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
                           </p>
                         </td>
                       </tr>
-                    )}
-                    {visibleRows.map((row) => (
-                      <tr key={row.rowId}>
-                        <td>
-                          <a data-page-link="" href={'/docs/' + documentId + '/pages/' + row.id}>
-                            <FileText size={17} aria-hidden />
-                            {row.title}
-                            {row.rowReadOnly && <small>{label('읽기 전용', 'Read only')}</small>}
-                            {row.state === 'locked' && (
-                              <LockKeyhole size={15} aria-label={label('잠김', 'Locked')} />
-                            )}
-                          </a>
-                        </td>
-                        {properties.map((prop) => (
-                          <td key={prop.id}>{cell(row, prop)}</td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
+                    </tbody>
+                  )}
+                  {groups.map(group => <tbody key={group.key}>
+                    {group.summary && <TableSummary summary={group.summary} columns={1 + properties.length} />}
+                    {group.rows.map(row => {
+                      const highlight = highlights.get(row.id);
+                      return (
+                        <tr key={row.rowId} data-tone={highlight?.color}>
+                          <td>
+                            <a data-page-link="" href={'/docs/' + documentId + '/pages/' + row.id}>
+                              <FileText size={17} aria-hidden />
+                              {row.title}
+                              {row.rowReadOnly && <small>{label('읽기 전용', 'Read only')}</small>}
+                              {row.state === 'locked' && (
+                                <LockKeyhole size={15} aria-label={label('잠김', 'Locked')} />
+                              )}
+                            </a>
+                            {highlight && <ColorMark highlight={highlight} />}
+                          </td>
+                          {properties.map((prop) => (
+                            <td key={prop.id}>{cell(row, prop)}</td>
+                          ))}
+                        </tr>
+                      );
+                    })}
+                  </tbody>)}
+                  {overall && <tfoot><TableSummary summary={overall} columns={1 + properties.length} total /></tfoot>}
                 </table>
               </div>
             )}

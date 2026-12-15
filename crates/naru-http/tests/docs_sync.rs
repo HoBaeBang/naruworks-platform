@@ -1169,3 +1169,8 @@ mod database_views;
 async fn docs_database_views() {
     isolated_at(Some(20261215000017), database_views::verify).await;
 }
+
+#[tokio::test]
+async fn docs_database_view_groups_upgrade() {
+    isolated_at(Some(20261215000018), database_views::upgrade).await;
+}

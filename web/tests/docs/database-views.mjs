@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 
-export async function databaseViews(page, mobile, address, step) {
+export function viewControls(page) {
   const source = '전시 준비';
   const host = '업무 목록';
   const saved = (tab = page) => expect(tab.locator('output')).toHaveText('저장됨');
@@ -24,7 +24,7 @@ export async function databaseViews(page, mobile, address, step) {
   const search = (tab = page) => field('표 검색', tab);
   const select = (name, tab = page) => field('보기 선택', tab).selectOption({ label: name });
   const settings = async (tab = page) => {
-    const toggle = views(tab).getByRole('button', { name: /보기 설정/ });
+    const toggle = views(tab).getByRole('button', { name: /^보기 설정/ });
     await saved(tab);
     await expect(toggle).toBeEnabled();
     if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.press('Enter');
@@ -58,6 +58,11 @@ export async function databaseViews(page, mobile, address, step) {
     await submit('보기 저장');
     await expect(field('보기 선택').locator('option:checked')).toContainText(name);
   };
+  return { source, host, saved, dialog, panel, views, table, links, press, submit, field, search, select, settings, add, open, shot, edit, saveAs };
+}
+
+export async function databaseViews(page, mobile, address, step) {
+  const { source, host, saved, dialog, panel, views, links, press, submit, field, search, select, settings, add, open, shot, edit, saveAs } = viewControls(page);
   await page.setViewportSize({ width: 1360, height: 980 });
   await mobile.setViewportSize({ width: 390, height: 830 });
   step('인라인 표에 행과 검색할 속성 추가');

@@ -32,7 +32,8 @@ pub(super) async fn load(
     let views = sqlx::query(
         "SELECT d.page_id,v.id,v.owner_id IS NULL AS shared,v.kind,v.name,v.search,v.match_any,
           COALESCE((SELECT jsonb_agg(jsonb_build_object(
-                'propertyId',r.property_id,'operator',r.operator,'value',coalesce(r.option_id::text,r.argument))
+                'propertyId',r.property_id,'operator',r.operator,'value',coalesce(r.option_id::text,r.argument),
+                'color',to_jsonb(r)->>'color')
                 ORDER BY r.position) FROM docs_view_rules r
                 WHERE r.document_id=$1 AND r.source_id=v.source_id AND r.view_id=v.id),'[]') AS rules
          FROM docs_views v JOIN docs_databases d ON d.document_id=v.document_id AND d.id=v.source_id
@@ -62,20 +63,30 @@ pub(super) async fn load(
         }) {
             continue;
         }
-        let (sorts, filters) = rules
-            .into_iter()
-            .partition(|r| matches!(r.operator.as_str(), "asc" | "desc"));
+        let mut settings = ViewSettings {
+            kind: row.get("kind"),
+            name: row.get("name"),
+            search: row.get("search"),
+            match_any: row.get("match_any"),
+            group_by: None,
+            aggregates: Vec::new(),
+            colors: Vec::new(),
+            filters: Vec::new(),
+            sorts: Vec::new(),
+        };
+        for rule in rules {
+            match rule.operator.as_str() {
+                "group" => settings.group_by = Some(rule.property_id),
+                "count" | "sum" | "average" | "min" | "max" => settings.aggregates.push(rule),
+                "asc" | "desc" => settings.sorts.push(rule),
+                _ if rule.color.is_some() => settings.colors.push(rule),
+                _ => settings.filters.push(rule),
+            }
+        }
         page.views.push(DatabaseView {
             id: row.get("id"),
             shared,
-            settings: ViewSettings {
-                kind: row.get("kind"),
-                name: row.get("name"),
-                search: row.get("search"),
-                match_any: row.get("match_any"),
-                filters,
-                sorts,
-            },
+            settings,
         });
     }
     Ok(())
@@ -183,16 +194,35 @@ pub(in crate::persistence::docs_repo) async fn edit(
         || (shared && !settings.search.is_empty())
         || settings.filters.len() > 8
         || settings.sorts.len() > 8
+        || settings.aggregates.len() > 8
+        || settings.colors.len() > 8
     {
         return Err(invalid_view());
     }
     // 숨겨진 열, 관계 반대편과 계산 입력은 일반 조회와 같은 그래프로 검사한다.
-    let ids: Vec<_> = settings
+    let group = settings.group_by.map(|property_id| ViewRule {
+        property_id,
+        operator: "group".into(),
+        value: String::new(),
+        color: None,
+    });
+    enum Purpose {
+        Filter,
+        Sort,
+        Group,
+        Aggregate,
+        Color,
+    }
+    let rules: Vec<_> = settings
         .filters
         .iter()
-        .chain(&settings.sorts)
-        .map(|r| r.property_id)
+        .map(|r| (Purpose::Filter, r))
+        .chain(settings.sorts.iter().map(|r| (Purpose::Sort, r)))
+        .chain(group.iter().map(|r| (Purpose::Group, r)))
+        .chain(settings.aggregates.iter().map(|r| (Purpose::Aggregate, r)))
+        .chain(settings.colors.iter().map(|r| (Purpose::Color, r)))
         .collect();
+    let ids: Vec<_> = rules.iter().map(|(_, rule)| rule.property_id).collect();
     let kinds: HashMap<Uuid, String> = sqlx::query_as(
         "SELECT id,kind FROM docs_properties WHERE document_id=$1 AND source_id=$2 AND id=ANY($3)
          AND kind<>'button' AND id<>ALL($4)",
@@ -207,17 +237,39 @@ pub(in crate::persistence::docs_repo) async fn edit(
     .into_iter()
     .collect();
     let mut sorted = HashSet::new();
+    let mut aggregates = HashSet::new();
     let mut records = Vec::new();
-    for (i, rule) in settings.filters.iter().chain(&settings.sorts).enumerate() {
+    for (purpose, rule) in rules {
         let kind = kinds.get(&rule.property_id).ok_or_else(invalid_view)?;
-        if i < settings.filters.len() {
-            if !filter_valid(kind, rule) {
-                return Err(invalid_view());
+        let plain = rule.color.is_none() && rule.value.is_empty();
+        let valid = match purpose {
+            Purpose::Filter => rule.color.is_none() && filter_valid(kind, rule),
+            Purpose::Color => {
+                matches!(
+                    rule.color.as_deref(),
+                    Some("blue" | "green" | "amber" | "red" | "purple")
+                ) && filter_valid(kind, rule)
             }
-        } else if !sorted.insert(rule.property_id)
-            || !rule.value.is_empty()
-            || !matches!(rule.operator.as_str(), "asc" | "desc")
-        {
+            Purpose::Sort => {
+                plain
+                    && matches!(rule.operator.as_str(), "asc" | "desc")
+                    && sorted.insert(rule.property_id)
+            }
+            Purpose::Group => true,
+            Purpose::Aggregate => {
+                plain
+                    && aggregates.insert((rule.property_id, &rule.operator))
+                    && (rule.operator == "count"
+                        || (matches!(
+                            kind.as_str(),
+                            "number" | "autoNumber" | "formula" | "rollup"
+                        ) && matches!(
+                            rule.operator.as_str(),
+                            "sum" | "average" | "min" | "max"
+                        )))
+            }
+        };
+        if !valid {
             return Err(invalid_view());
         }
         let option = if rule.operator == "has" {
@@ -279,10 +331,10 @@ pub(in crate::persistence::docs_repo) async fn edit(
         .map_err(entry_error)?
     };
     for (i, (rule, kind, option)) in records.into_iter().enumerate() {
-        sqlx::query("INSERT INTO docs_view_rules(document_id,source_id,view_id,position,property_id,kind,operator,argument,option_id)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+        sqlx::query("INSERT INTO docs_view_rules(document_id,source_id,view_id,position,property_id,kind,operator,argument,option_id,color)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
             .bind(doc).bind(source).bind(view).bind(i as i32).bind(rule.property_id).bind(kind).bind(&rule.operator)
-            .bind(if option.is_some(){""}else{&rule.value}).bind(option)
+            .bind(if option.is_some(){""}else{&rule.value}).bind(option).bind(&rule.color)
             .execute(&mut **tx).await.map_err(db_error)?;
     }
     Ok(())

@@ -166,6 +166,8 @@ pub enum PropertyValue {
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ViewRule {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     pub property_id: Uuid,
     pub operator: String,
     pub value: String,
@@ -180,6 +182,12 @@ pub struct ViewSettings {
     pub match_any: bool,
     pub filters: Vec<ViewRule>,
     pub sorts: Vec<ViewRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_by: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aggregates: Vec<ViewRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<ViewRule>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]

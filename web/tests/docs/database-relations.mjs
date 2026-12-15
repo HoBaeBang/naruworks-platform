@@ -11,7 +11,9 @@ export async function databaseRelations(page, mobile, address, step) {
       await tab.screenshot({ path: process.env.DOCS_PAGE_SHOTS + '/' + name + '.png' });
   };
   const submit = async (action, tab = page) => {
-    await button(action, dialog(tab)).press('Enter');
+    const target = button(action, dialog(tab));
+    await expect(target).toBeEnabled();
+    await target.press('Enter');
     await expect(dialog(tab)).toHaveCount(0);
     await saved(tab);
   };
@@ -60,6 +62,8 @@ export async function databaseRelations(page, mobile, address, step) {
   await expect(dialog().getByRole('alert')).toBeVisible();
   await expect(dialog().getByLabel('반대편 속성 이름')).toHaveValue('관련 공연');
   await expect(reverse()).toHaveCount(0);
+  // 오류 안내가 먼저 뜬다. 문서 재조회가 끝난 뒤에만 재제출한다.
+  await saved();
   await submit('저장');
   await expect(reverse()).toBeEnabled();
   step('키보드 다중 선택 및 검색, 응답 유실 후 동일 변경 재전송');
@@ -80,7 +84,9 @@ export async function databaseRelations(page, mobile, address, step) {
   });
   await submit('저장');
   await page.unroute('**/blocks');
-  expect(changes.length === 2 && changes[0] === changes[1]).toBe(true);
+  expect(changes).toHaveLength(2);
+  expect(changes[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+  expect(changes[1]).toBe(changes[0]);
   await expect(related()).toHaveText(['무대 설치', '현장 안내', '가을 음악회', '가을 음악회']);
   await panel(target).scrollIntoViewIfNeeded();
   await shot(page, 'tables');

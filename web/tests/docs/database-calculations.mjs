@@ -11,7 +11,9 @@ export async function databaseCalculations(page, mobile, address, step) {
       await tab.screenshot({ path: process.env.DOCS_PAGE_SHOTS + '/' + name + '.png' });
   };
   const submit = async (action, tab = page) => {
-    await button(action, dialog(tab)).press('Enter');
+    const target = button(action, dialog(tab));
+    await expect(target).toBeEnabled();
+    await target.press('Enter');
     await expect(dialog(tab)).toHaveCount(0);
     await saved(tab);
   };
@@ -77,6 +79,8 @@ export async function databaseCalculations(page, mobile, address, step) {
   await dialog().getByLabel('계산식').fill('$1 *');
   await button('저장', dialog()).press('Enter');
   await expect(dialog().getByRole('alert')).toContainText('참조');
+  // 오류 안내가 먼저 뜬다. 문서 재조회가 끝난 뒤에만 재제출한다.
+  await saved();
   await dialog().getByLabel('계산식').fill('$1 * 1.1');
   await expect(button('저장', dialog())).toBeEnabled();
   await shot(page, 'formula');
@@ -98,7 +102,9 @@ export async function databaseCalculations(page, mobile, address, step) {
   });
   await submit('저장');
   await page.unroute('**/blocks');
-  expect(ids.length === 2 && ids[0] === ids[1]).toBe(true);
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+  expect(ids[1]).toBe(ids[0]);
   await expect(total(table(source))).toHaveText('33000');
   await panel(target).scrollIntoViewIfNeeded();
   await shot(page, 'tables');

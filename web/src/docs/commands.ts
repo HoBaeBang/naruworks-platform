@@ -35,10 +35,11 @@ export type ButtonDefinition = { fieldId: string; argument: string; paused: bool
 export type RuleColor = 'blue' | 'green' | 'amber' | 'red' | 'purple';
 export type ViewRule = { color?: RuleColor; propertyId: string; operator: string; value: string };
 export type ChartKind = 'bar' | 'line' | 'donut' | 'number';
+export type ViewWidget = { kind: ChartKind; aggregate?: number };
 export type ViewSettings = {
-  kind: 'table' | 'list' | 'gallery' | 'board' | 'calendar' | 'timeline' | ChartKind; name: string; search: string; matchAny: boolean;
+  kind: 'table' | 'list' | 'gallery' | 'board' | 'calendar' | 'timeline' | 'dashboard' | ChartKind; name: string; search: string; matchAny: boolean;
   filters: ViewRule[]; sorts: ViewRule[]; groupBy?: string; dateBy?: string;
-  aggregates?: ViewRule[]; colors?: ViewRule[];
+  aggregates?: ViewRule[]; colors?: ViewRule[]; widgets?: ViewWidget[];
 };
 export type DatabaseView = { id: string; shared: boolean; missingMetric?: boolean; settings: ViewSettings };
 export type DatabaseChange =

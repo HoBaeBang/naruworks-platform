@@ -338,6 +338,8 @@
 
 [#192](https://github.com/HoBaeBang/naruworks-platform/pull/192)에서 [월간 캘린더와 타임라인](../web/tests/docs/database-calendar.mjs)의 개인·공용 보기, 날짜·기간 이동과 다른 기기의 표 반영을 검증했다. [날짜 시험](../web/tests/docs/schedule.spec.ts)에서 윤일과 월·연도 경계를, [통합 시험](../crates/naru-http/tests/docs/database_views.rs)과 실서버에서 시간대, 이동 중 권한 회수, 기준 열 삭제, 경합·재전송과 두 복제 방식·복원 ZIP을 확인했다. `DOC-B3`·`DOC-B4`·`DOC-B6`는 후속 검증이 남아 있다.
 
+[#193](https://github.com/HoBaeBang/naruworks-platform/pull/193)에서 [막대·선·도넛·숫자 차트](../web/tests/docs/database-charts.mjs)의 개인·공용 저장과 재열기, 원본·인라인·연결한 표의 동기화, 모바일 행·열 권한 회수를 검증했다. [수치 시험](../web/tests/docs/chart.spec.ts)과 [통합 시험](../crates/naru-http/tests/docs/database_views.rs)에서 긴 십진수와 비중, 삭제한 지표의 재선택, 이행·복제와 복원 ZIP을 확인했다. `DOC-B3`·`DOC-B4`·`DOC-B6`는 후속 검증이 남아 있다.
+
 - [ ] `DOC-B3`　표·보드·목록·갤러리·캘린더·타임라인·차트·대시보드·폼·지도·피드와 위키 홈을 모두 연다. 개인·공용 보기, 검색·필터·그룹·정렬·집계·조건부 색 저장을 검증한다.
 - [ ] `DOC-B4`　보드 상태 변경과 달력·타임라인 일정 이동을 다른 보기에서 대조한다. 차트 유형과 위젯·지도 핀·피드 반응을 검증한다. 피드 댓글은 4.6에서 통합 확인한다.
 - [ ] `DOC-B4`　S-04F 내부·링크 응답을 행으로 저장하고 중복 제출 방지, 링크 회수, 다른 응답과 DB 원본 접근 차단을 검증한다.

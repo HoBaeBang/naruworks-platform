@@ -882,8 +882,17 @@ pub struct ViewRule {
 
 #[derive(ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewWidget {
+    pub kind: String,
+    /// 이 보기의 집계 순번이다. 참조가 삭제된 경우 응답에서 생략한다.
+    #[schema(required = false)]
+    pub aggregate: Option<usize>,
+}
+
+#[derive(ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ViewSettings {
-    /// table, list, gallery, board, calendar, timeline, bar, line, donut 또는 number.
+    /// table, list, gallery, board, calendar, timeline, bar, line, donut, number 또는 dashboard.
     /// board에는 상태·단일 선택 속성이 필요하며, 차트 네 종류는 첫 집계를 지표로 사용한다.
     pub kind: String,
     pub name: String,
@@ -896,6 +905,8 @@ pub struct ViewSettings {
     pub date_by: Option<Uuid>,
     #[schema(required = false)]
     pub aggregates: Vec<ViewRule>,
+    #[schema(required = false)]
+    pub widgets: Vec<ViewWidget>,
     #[schema(required = false)]
     pub colors: Vec<ViewRule>,
 }

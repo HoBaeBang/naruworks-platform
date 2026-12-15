@@ -48,12 +48,12 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
     INSERT INTO docs_property_options(document_id,id,source_id,property_id,kind,name,position,stage)
     SELECT $1,dst,source_id,property_id,kind,name,position,stage FROM option_ids
 ), view_ids AS MATERIALIZED (
-    SELECT v.id AS src,gen_random_uuid() AS dst,s.dst AS source_id,v.kind,v.name,v.match_any,v.position
+    SELECT v.id AS src,gen_random_uuid() AS dst,s.dst AS source_id,v.kind,v.name,v.match_any,v.position,v.widgets
     FROM sources s JOIN docs_views v ON v.document_id=$1 AND v.source_id=s.src
     WHERE v.owner_id IS NULL
 ), new_views AS (
-    INSERT INTO docs_views(document_id,source_id,id,kind,name,search,match_any)
-    SELECT $1,source_id,dst,kind,name,'',match_any FROM view_ids ORDER BY position
+    INSERT INTO docs_views(document_id,source_id,id,kind,name,search,match_any,widgets)
+    SELECT $1,source_id,dst,kind,name,'',match_any,widgets FROM view_ids ORDER BY position
 ), new_rules AS (
     -- 복제 범위 밖 관계처럼 사본에 없는 속성의 조건은 제외한다.
     INSERT INTO docs_view_rules(document_id,source_id,view_id,position,property_id,kind,operator,argument,option_id,color)

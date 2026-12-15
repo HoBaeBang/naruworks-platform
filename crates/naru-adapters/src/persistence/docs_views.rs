@@ -1,5 +1,5 @@
 use super::*;
-use naru_core::application::docs::{DatabaseView, ViewRule, ViewSettings};
+use naru_core::application::docs::{DatabaseView, ViewRule, ViewSettings, ViewWidget};
 use std::collections::HashSet;
 
 fn is_chart(kind: &str) -> bool {
@@ -35,8 +35,10 @@ pub(super) async fn load(
     };
     let views = sqlx::query(
         "SELECT d.page_id,v.id,v.owner_id IS NULL AS shared,v.kind,v.name,v.search,v.match_any,
-          EXISTS(SELECT 1 FROM docs_view_rules m
-              WHERE m.document_id=$1 AND m.source_id=v.source_id AND m.view_id=v.id AND m.position=0) AS primary_present,
+          COALESCE(to_jsonb(v)->'widgets','[]') AS widgets,
+          ARRAY(SELECT m.position FROM docs_view_rules m
+              WHERE m.document_id=$1 AND m.source_id=v.source_id AND m.view_id=v.id
+              AND m.operator IN ('count','sum','average','min','max') ORDER BY m.position) AS positions,
           COALESCE((SELECT jsonb_agg(jsonb_build_object(
                 'propertyId',r.property_id,'operator',r.operator,'value',coalesce(r.option_id::text,r.argument),
                 'color',to_jsonb(r)->>'color')
@@ -69,6 +71,17 @@ pub(super) async fn load(
         }) {
             continue;
         }
+        // 원래 규칙 순번을 응답 배열의 순번으로 바꾼다. 삭제된 자리에는 다음 지표를 넣지 않는다.
+        let positions: Vec<i32> = row.get("positions");
+        let mut widgets = row
+            .try_get::<Json<Vec<ViewWidget>>, _>("widgets")
+            .map_err(db_error)?
+            .0;
+        for widget in &mut widgets {
+            widget.aggregate = widget
+                .aggregate
+                .and_then(|index| positions.iter().position(|&p| p as usize == index));
+        }
         let mut settings = ViewSettings {
             kind: row.get("kind"),
             name: row.get("name"),
@@ -77,6 +90,7 @@ pub(super) async fn load(
             group_by: None,
             date_by: None,
             aggregates: Vec::new(),
+            widgets,
             colors: Vec::new(),
             filters: Vec::new(),
             sorts: Vec::new(),
@@ -94,7 +108,7 @@ pub(super) async fn load(
         page.views.push(DatabaseView {
             id: row.get("id"),
             shared,
-            missing_metric: is_chart(&settings.kind) && !row.get::<bool, _>("primary_present"),
+            missing_metric: is_chart(&settings.kind) && positions.first() != Some(&0),
             settings,
         });
     }
@@ -195,8 +209,24 @@ pub(in crate::persistence::docs_repo) async fn edit(
         return Ok(());
     };
     let name = settings.name.trim();
+    let dashboard = settings.kind == "dashboard";
+    if dashboard {
+        let len = settings.aggregates.len();
+        if !(1..=8).contains(&settings.widgets.len())
+            || settings
+                .widgets
+                .iter()
+                .any(|w| !is_chart(&w.kind) || !matches!(w.aggregate, Some(i) if i < len))
+            || (0..len).any(|i| !settings.widgets.iter().any(|w| w.aggregate == Some(i)))
+        {
+            return Err(invalid_view());
+        }
+    } else if !settings.widgets.is_empty() {
+        return Err(invalid_view());
+    }
     let chart = is_chart(&settings.kind);
     if (!chart
+        && !dashboard
         && !matches!(
             settings.kind.as_str(),
             "table" | "list" | "gallery" | "board" | "calendar" | "timeline"
@@ -313,7 +343,7 @@ pub(in crate::persistence::docs_repo) async fn edit(
     }
     let view: Uuid = if let Some(id) = id {
         let updated = sqlx::query(
-            "UPDATE docs_views SET name=$5,search=$6,match_any=$7,kind=$8
+            "UPDATE docs_views SET name=$5,search=$6,match_any=$7,kind=$8,widgets=$9
             WHERE document_id=$1 AND source_id=$2 AND id=$3 AND owner_id IS NOT DISTINCT FROM $4",
         )
         .bind(doc)
@@ -324,6 +354,7 @@ pub(in crate::persistence::docs_repo) async fn edit(
         .bind(&settings.search)
         .bind(settings.match_any)
         .bind(&settings.kind)
+        .bind(Json(&settings.widgets))
         .execute(&mut **tx)
         .await
         .map_err(entry_error)?;
@@ -342,8 +373,8 @@ pub(in crate::persistence::docs_repo) async fn edit(
         id
     } else {
         sqlx::query_scalar(
-            "INSERT INTO docs_views(document_id,source_id,owner_id,kind,name,search,match_any)
-            VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id",
+            "INSERT INTO docs_views(document_id,source_id,owner_id,kind,name,search,match_any,widgets)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
         )
         .bind(doc)
         .bind(source)
@@ -352,6 +383,7 @@ pub(in crate::persistence::docs_repo) async fn edit(
         .bind(name)
         .bind(&settings.search)
         .bind(settings.match_any)
+        .bind(Json(&settings.widgets))
         .fetch_one(&mut **tx)
         .await
         .map_err(entry_error)?

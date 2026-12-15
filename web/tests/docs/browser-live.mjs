@@ -354,6 +354,9 @@ try {
   } else if (input.databaseCalculationsSuite) {
     const { databaseCalculations } = await import('./database-calculations.mjs');
     await databaseCalculations(await open(input.owner), await open(input.guest), address, step);
+  } else if (input.databaseDashboardSuite) {
+    const { databaseDashboard } = await import('./database-dashboard.mjs');
+    await databaseDashboard(await open(input.owner), await open(input.guest), address, step);
   } else if (input.databaseChartsSuite) {
     const { databaseCharts } = await import('./database-charts.mjs');
     await databaseCharts(await open(input.owner), await open(input.guest), address, step);
@@ -506,7 +509,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|database-options|database-fields|database-locations|database-files|database-sources|database-relations|database-charts|database-calendar|database-cards|database-groups|database-views|database-actions|database-calculations|database-inline|database-order|database-records|database-assignees|database-rows|database-columns|database-access|database-copy|properties|structure|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
+      /(?:visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|database-options|database-fields|database-locations|database-files|database-sources|database-relations|database-dashboard|database-charts|database-calendar|database-cards|database-groups|database-views|database-actions|database-calculations|database-inline|database-order|database-records|database-assignees|database-rows|database-columns|database-access|database-copy|properties|structure|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

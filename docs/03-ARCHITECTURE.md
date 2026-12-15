@@ -602,6 +602,13 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 3. 전체·증분 조회 시 개인 보기는 본인만 받는다. 숨긴 속성·계산 참조가 있으면 해당 보기를 제외하고 행·열을 제한한 회원에게 공용 보기를 내리지 않는다. 권한 재확인 중에는 차트와 설정을 내린다. [보기 전환](../web/src/docs/TableViews.tsx)은 원본·인라인·연결한 표에서 같은 검색·필터·정렬·그룹을 사용한다. [차트](../web/src/docs/ChartView.tsx)는 승인된 행의 집계로 다시 그리며 결과를 저장하거나 기기 간 전송하지 않는다.
 4. [좌표 계산](../web/src/docs/chart.ts)은 십진수의 소수 자릿수를 맞춘 정수로 최솟값·최댓값과 비중을 구한다. 도넛의 경계는 누적 비율로 계산하고 표의 백분율은 그룹별로 소수 첫째 자리까지 반올림한다. 0으로 반올림되는 작은 양수는 0.1% 미만으로 안내한다. 원래 정밀도의 집계는 표에서 확인할 수 있다.
 
+**4.5 대시보드 보기**
+
+1. [대시보드 이행](../crates/naru-adapters/migrations/20261215000023_docs_view_dashboard.sql)은 `docs_views.kind`에 `dashboard`를 추가하고 `widgets` JSONB의 기본값을 빈 배열로 둔다. [보기 설정](../web/src/docs/TableViews.tsx)은 기존 `POST /api/v1/docs/documents/{id}/blocks`의 `database` → `saveView`에서 `settings.widgets`에 차트 종류 `kind`와 0부터 시작하는 집계 순번 `aggregate`를 표시 순서대로 보낸다.
+2. [저장소](../crates/naru-adapters/src/persistence/docs_views.rs)는 대시보드에서만 위젯을 1~8개 허용한다. 모든 위젯은 같은 보기의 집계를 참조하며 사용하지 않는 집계, 잘못된 종류나 순번을 거부한다. 속성은 기존 `docs_view_rules`의 외래 키와 권한 검사를 거친다. 잠금·권한·변경 순번·재전송은 기존 보기와 동일하게 검사한다.
+3. 전체·증분 조회와 복원 ZIP에는 남은 규칙의 원래 순번을 현재 집계 배열의 순번으로 바꿔 담는다. 속성 삭제로 규칙이 사라진 위젯은 `aggregate`를 생략한다. 해당 위젯은 비우고 재선택 또는 제거하기 전에는 저장을 막는다. [두 복제 방식](../crates/naru-adapters/src/persistence/docs_duplicate.sql)은 공용 위젯과 순번을 유지하고 복제한 속성 ID로 규칙을 연결한다. 권한 제한으로 조회할 수 없는 보기는 위젯까지 응답에서 제외한다.
+4. [위젯 구성](../web/src/docs/dashboard.ts)은 위젯 순서와 지표가 바뀌면 중복 참조를 합치고 쓰지 않는 집계를 제거한다. [대시보드](../web/src/docs/DashboardView.tsx)는 권한을 통과한 같은 행·그룹의 집계 결과를 공유하고 [차트](../web/src/docs/ChartView.tsx)마다 지정된 지표만 표시한다.
+
 **후속 설계**
 
 - **조회와 계산**　DB 원본·속성·행 페이지와 보기 설정을 분리한다. 동일 원본의 서로 다른 보기에서 같은 행 ID를 쓴다. 관계·수식·롤업의 의존성을 추적해 변경된 값만 다시 계산하고 순환·삭제된 대상을 오류로 표시한다. 지도 공급자나 공동 편집 엔진은 아직 선정하지 않았다.

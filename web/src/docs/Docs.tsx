@@ -10,7 +10,6 @@ import {
   FolderPlus,
   ChevronRight,
   ArrowRight,
-  FileText,
   HardDrive,
 } from 'lucide-react';
 import { ApiError, change, get } from '../api';
@@ -24,6 +23,7 @@ import { SourceLinks } from './SourceLinks';
 import { DatabaseTable } from './DatabaseTable';
 import { PageTree } from './PageTree';
 import type { PageControls, PresentationView } from './editor';
+import { DocsHome, type Home, type HomeDocument } from './DocsHome';
 import { Templates, type Template } from './Templates';
 import { mountEditor, type Snapshot, type State, type FindControls } from './editor';
 import 'prosemirror-view/style/prosemirror.css';
@@ -46,6 +46,7 @@ function useLabels() {
   return {
     t,
     label,
+    english: i18n.language === 'en',
     title: label('문서 제목', 'Document title'),
     location: label('저장 폴더', 'Storage folder'),
     error: label(
@@ -60,11 +61,13 @@ function Folders({
   close,
   choose,
   busy,
+  guide,
 }: {
   scope: Scope;
   close: () => void;
   choose: (id: string | null) => void;
   busy: boolean;
+  guide: boolean;
 }) {
   const { t, label, location } = useLabels();
   const [target, go] = useState<string | null>(null);
@@ -118,9 +121,13 @@ function Folders({
           disabled={busy || !query.isSuccess}
           onClick={() => choose(target)}
         >
-          {target
-            ? label('이 폴더 사용', 'Use this folder')
-            : label('/naru-docs 사용', 'Use /naru-docs')}
+          {guide
+            ? target
+              ? label('이 폴더에 만들고 열기', 'Create here and open')
+              : label('/naru-docs에 만들고 열기', 'Create in /naru-docs and open')
+            : target
+              ? label('이 폴더 사용', 'Use this folder')
+              : label('/naru-docs 사용', 'Use /naru-docs')}
         </button>
       </div>
       {adding && (
@@ -136,7 +143,7 @@ function Folders({
   );
 }
 function Create({ scope }: { scope: Scope }) {
-  const { t, label, title, location, error } = useLabels();
+  const { t, label, title, location, error, english } = useLabels();
   const [enteredTitle, setTitle] = useState<string>();
   const [template, selectTemplate] = useState<Template>();
   const name = enteredTitle ?? template?.title ?? '';
@@ -151,7 +158,23 @@ function Create({ scope }: { scope: Scope }) {
       titleInput.current?.select();
     });
   }
-  const [picking, pick] = useState(false);
+  const [picking, pick] = useState<{ guide: boolean; copyId?: string }>();
+  const [copy, setCopy] = useState<string>();
+  const home = useQuery({
+    refetchInterval: 10_000,
+    refetchOnWindowFocus: 'always',
+    queryKey: ['docs-home', scope.sessionId],
+    queryFn: ({ signal }) => get<Home>('/docs/home', signal),
+    retry: false,
+    gcTime: 0,
+  });
+  const favorite = useMutation({
+    mutationFn: (doc: HomeDocument) =>
+      save(scope, documents + '/' + doc.id + '/favorite', 'PUT', { favorite: !doc.favorite }),
+    onSettled: async () => {
+      await home.refetch();
+    },
+  });
   const navigate = useNavigate();
   const client = useQueryClient();
   const key = ['docs-folder', scope.sessionId];
@@ -167,50 +190,88 @@ function Create({ scope }: { scope: Scope }) {
       await client.cancelQueries({ queryKey: key });
       client.setQueryData(key, data);
       void client.invalidateQueries({ queryKey: ['drive', scope.sessionId] });
-      pick(false);
+      pick(undefined);
     },
   });
   const create = useMutation({
-    mutationFn: () =>
-      save<{ documentId: string }>(scope, documents, 'POST', {
-        title: name.trim(),
-        templateId: template?.id,
-        folderId: folder.data?.folderId ?? null,
-      }),
-    onError: () => {
+    mutationFn: (guide?: { folderId: string | null; copyId?: string }) =>
+      guide
+        ? save<{ documentId: string }>(scope, '/docs/getting-started', 'POST', {
+            ...guide,
+            english,
+          })
+        : save<{ documentId: string }>(scope, documents, 'POST', {
+            title: name.trim(),
+            templateId: template?.id,
+            folderId: folder.data?.folderId ?? null,
+          }),
+    onError: (err) => {
       submitting.current = false;
+      if (
+        err instanceof ApiError &&
+        ['DOCS_ALREADY_STARTED', 'DOCUMENT_UNAVAILABLE'].includes(err.code)
+      ) {
+        pick(undefined);
+        void home.refetch();
+        void folder.refetch();
+      }
     },
     onSuccess: (doc) => {
       void client.invalidateQueries({ queryKey: ['drive', scope.sessionId] });
       navigate('/docs/' + doc.documentId, { replace: true });
     },
   });
-  const problem = folder.error || update.error || create.error;
+  function start(folderId: string | null, copyId?: string) {
+    if (submitting.current) return;
+    submitting.current = true;
+    create.mutate({ folderId, copyId });
+  }
+  const problem = folder.error || home.error || update.error || create.error || favorite.error;
   useDriveError(problem, scope.expire);
   // 기존 메뉴로 진입하는 사이 서비스가 숨겨졌다면 현재 노출 상태를 다시 확인한다.
   useEffect(() => {
     if (problem instanceof ApiError && problem.code === 'DOCUMENT_UNAVAILABLE')
       void client.invalidateQueries({ queryKey: ['catalog', scope.sessionId] });
   }, [client, problem, scope.sessionId]);
-  if (folder.error instanceof ApiError && folder.error.code === 'DOCUMENT_UNAVAILABLE')
+  if (
+    [folder.error, home.error].some(
+      (e) => e instanceof ApiError && e.code === 'DOCUMENT_UNAVAILABLE',
+    )
+  )
     return <Feedback text={t('denied')} />;
-  if (folder.isPending) return <Feedback text={t('loading')} />;
+  if (folder.isPending || home.isPending) return <Feedback text={t('loading')} />;
+  if (home.isError)
+    return <Feedback text={t('files.listError')} retry={() => void home.refetch()} />;
   if (folder.isError)
     return <Feedback text={t('files.listError')} retry={() => void folder.refetch()} />;
   return (
     <div className={picking ? 'doc-start' : 'doc-start with-templates'}>
-      <div className="doc-brand">
-        <FileText size={19} />
-        {label('나루닥스', 'Naru Docs')}
-      </div>
+      {!picking && (
+        <DocsHome
+          copy={copy}
+          setCopy={setCopy}
+          data={home.data}
+          folder={folder.data.name ?? '/naru-docs'}
+          busy={create.isPending || favorite.isPending}
+          start={(copyId) => start(folder.data.folderId, copyId)}
+          changeFolder={(copyId) => {
+            create.reset();
+            pick({ guide: true, copyId });
+          }}
+          favorite={(doc) => favorite.mutate(doc)}
+          resetError={() => create.reset()}
+        />
+      )}
       {picking ? (
         <Folders
           scope={scope}
-          choose={(id) => update.mutate(id)}
-          busy={update.isPending}
+          guide={picking.guide}
+          choose={(id) => (picking.guide ? start(id, picking.copyId) : update.mutate(id))}
+          busy={update.isPending || create.isPending}
           close={() => {
             update.reset();
-            pick(false);
+            create.reset();
+            pick(undefined);
           }}
         />
       ) : (
@@ -219,7 +280,7 @@ function Create({ scope }: { scope: Scope }) {
             e.preventDefault();
             if (!name.trim() || submitting.current) return;
             submitting.current = true;
-            create.mutate();
+            create.mutate(undefined);
           }}
         >
           <h1>{label('새 문서', 'New document')}</h1>
@@ -235,7 +296,6 @@ function Create({ scope }: { scope: Scope }) {
             {title}
             <input
               ref={titleInput}
-              autoFocus
               value={name}
               onChange={(e) => setTitle(e.target.value)}
               disabled={create.isPending}
@@ -250,7 +310,7 @@ function Create({ scope }: { scope: Scope }) {
               disabled={create.isPending}
               onClick={() => {
                 create.reset();
-                pick(true);
+                pick({ guide: false });
               }}
             >
               <Folder size={19} />
@@ -293,7 +353,21 @@ function Create({ scope }: { scope: Scope }) {
           choose={chooseTemplate}
         />
       )}
-      {(create.isError || update.isError) && <p role="alert">{error}</p>}
+      {favorite.isError && (
+        <p role="alert">
+          {label('즐겨찾기를 변경하지 못했습니다.', 'Could not update favorites.')}
+        </p>
+      )}
+      {(create.isError || update.isError) && (
+        <p role="alert">
+          {create.error instanceof ApiError && create.error.code === 'DOCS_ALREADY_STARTED'
+            ? label(
+                '이미 시작한 계정입니다. 도움말에서 새 사본을 만들 수 있습니다.',
+                'Already started. Create another copy from Help.',
+              )
+            : error}
+        </p>
+      )}
     </div>
   );
 }

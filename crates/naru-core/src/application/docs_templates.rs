@@ -188,3 +188,7 @@ pub fn initial_blocks(template_id: Option<&str>) -> Result<Vec<Paragraph>, Domai
             message: "템플릿을 다시 선택해 주세요.".into(),
         })
 }
+
+#[path = "docs_guide.rs"]
+mod getting_started;
+pub use getting_started::{Guide, guide};

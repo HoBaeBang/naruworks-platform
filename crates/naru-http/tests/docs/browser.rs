@@ -482,6 +482,7 @@ enum Suite {
     Sessions,
     Media,
     KoreanIme,
+    GettingStarted,
     Templates,
     Presentation,
 }
@@ -670,6 +671,17 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     } else {
         None
     };
+    if matches!(suite, Suite::GettingStarted) {
+        let ko = Client::new(pool, &key, Uuid::new_v4()).await;
+        let en = Client::new(pool, &key, Uuid::new_v4()).await;
+        sqlx::query("INSERT INTO member_settings(member_id,language) VALUES($1,'ko'),($2,'en')")
+            .bind(ko.member)
+            .bind(en.member)
+            .execute(pool)
+            .await
+            .unwrap();
+        config["guides"] = json!([ko.cookie, en.cookie]);
+    }
     if sessions {
         let other = Client::new(pool, &key, owner.member).await;
         config["devices"] =
@@ -693,7 +705,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         std::fs::remove_dir_all(root).unwrap();
     }
     assert!(status.success(), "브라우저 통합 검사 실패");
-    if public_links || matches!(suite, Suite::MemberSharing) {
+    if public_links || matches!(suite, Suite::MemberSharing | Suite::GettingStarted) {
         return;
     }
     if matches!(suite, Suite::KoreanIme) {
@@ -814,4 +826,11 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .await
         .unwrap();
     assert_eq!(head, 5, "중복 재전송은 순번을 늘리지 않는다.");
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_getting_started() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    super::isolated(async |pool, fixture| run(pool, fixture, Suite::GettingStarted).await).await;
 }

@@ -40,7 +40,12 @@ pub(crate) mod pages;
 pub(crate) mod properties;
 use super::drive_repo::PgDriveRepository;
 use super::sharing_repo::PgSharingRepository;
-use naru_core::application::docs::{StorageFolder, templates};
+#[path = "docs_guide.rs"]
+mod guide;
+#[path = "docs_home.rs"]
+mod home;
+use naru_core::application::docs::{DocsHome, HomeDocument, StorageFolder, templates};
+use naru_core::domain::auth::Language;
 use naru_core::domain::auth::SessionRecord;
 use naru_core::domain::drive::{resolve_conflict_name, validate_entry_name};
 
@@ -384,6 +389,71 @@ impl DocsRepository for PgDocsRepository {
         self.download_attachment(access, attachment, cell.map(attachments::Preview::Cell))
             .await
     }
+    async fn home(&self, session: &SessionRecord) -> Result<DocsHome, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        self.authorize_member(&mut tx, session).await?;
+        let result = home::load(&mut tx, session.member_id).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(result)
+    }
+
+    async fn favorite(&self, access: DocumentAccess, favorite: bool) -> Result<(), DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        self.authorize_document(&mut tx, access, false).await?;
+        sqlx::query("UPDATE docs_visits SET favorite=$3 WHERE member_id=$1 AND document_id=$2 RETURNING document_id")
+            .bind(access.member_id).bind(access.document_id).bind(favorite)
+            .fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or_else(unavailable)?;
+        tx.commit().await.map_err(db_error)
+    }
+
+    async fn start(
+        &self,
+        session: &SessionRecord,
+        folder: Option<Uuid>,
+        copy_id: Option<Uuid>,
+        language: Language,
+    ) -> Result<Uuid, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        self.authorize_member(&mut tx, session).await?;
+        let owner = session.member_id;
+        if !home::claim(&mut tx, owner, copy_id).await? {
+            let doc=sqlx::query_scalar::<_,Option<Uuid>>("SELECT document_id FROM docs_starts WHERE member_id=$1 AND copy_id IS NOT DISTINCT FROM $2")
+                .bind(owner).bind(copy_id).fetch_one(&mut *tx).await.map_err(db_error)?
+                .ok_or_else(||DomainError::Conflict{code:"DOCS_ALREADY_STARTED",message:"이미 나루닥스를 이용했습니다.".into()})?;
+            self.authorize_document(
+                &mut tx,
+                DocumentAccess {
+                    session_id: session.id,
+                    member_id: owner,
+                    document_id: doc,
+                    page_id: None,
+                },
+                false,
+            )
+            .await?;
+            tx.commit().await.map_err(db_error)?;
+            return Ok(doc);
+        }
+        // 일반 생성과 도움말 사본도 최초 기록을 먼저 확보하여 폴더 잠금 순서를 통일한다.
+        if copy_id.is_some() {
+            home::claim(&mut tx, owner, None).await?;
+        }
+        let guide = templates::guide(language);
+        let doc = home::insert(&mut tx, owner, folder, guide.title, &guide.blocks).await?;
+        let access = DocumentAccess {
+            session_id: session.id,
+            member_id: owner,
+            document_id: doc,
+            page_id: None,
+        };
+        let (_, head) = self.authorize_document(&mut tx, access, true).await?;
+        guide::populate(&mut tx, access, &head, guide).await?;
+        sqlx::query("UPDATE docs_starts SET document_id=$3 WHERE member_id=$1 AND copy_id IS NOT DISTINCT FROM $2")
+            .bind(owner).bind(copy_id).bind(doc).execute(&mut *tx).await.map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(doc)
+    }
+
     async fn templates(
         &self,
         session: &SessionRecord,
@@ -437,45 +507,10 @@ impl DocsRepository for PgDocsRepository {
         self.authorize_member(&mut tx, session).await?;
         let blocks = templates::initial_blocks(template_id)?;
         let owner = session.member_id;
-        let parent = Self::select_folder(&mut tx, owner, folder).await?.id;
-        let siblings =
-            PgDriveRepository::fetch_active_sibling_names(&mut tx, owner, Some(parent), None)
-                .await?;
-        let name = resolve_conflict_name(&siblings, &title, false);
-        let file = Uuid::new_v4();
-        let doc = Uuid::new_v4();
-        sqlx::query(
-            "INSERT INTO drive_items(id,owner_id,parent_id,kind,name) VALUES($1,$2,$3,'file',$4)",
-        )
-        .bind(file)
-        .bind(owner)
-        .bind(parent)
-        .bind(name)
-        .execute(&mut *tx)
-        .await
-        .map_err(entry_error)?;
-        sqlx::query("INSERT INTO drive_files(item_id,mime_type,thumbnail_status) VALUES($1,'application/vnd.naruworks.document','unsupported')")
-            .bind(file).execute(&mut *tx).await.map_err(db_error)?;
-        sqlx::query("INSERT INTO docs_documents(id,file_id) VALUES($1,$2)")
-            .bind(doc)
-            .bind(file)
-            .execute(&mut *tx)
-            .await
-            .map_err(db_error)?;
-        let mut insert = sqlx::QueryBuilder::new(
-            "INSERT INTO docs_blocks(document_id,id,position,parent_id,kind,body,marks,checked) ",
-        );
-        insert.push_values(blocks.iter().enumerate(), |mut row, (position, block)| {
-            row.push_bind(doc)
-                .push_bind(block.id)
-                .push_bind(position as i32)
-                .push_bind(block.parent_id)
-                .push_bind(&block.kind)
-                .push_bind(&block.text)
-                .push_bind(Json(&block.marks))
-                .push_bind(block.checked);
-        });
-        insert.build().execute(&mut *tx).await.map_err(db_error)?;
+        if home::installed(&mut tx).await? {
+            home::claim(&mut tx, owner, None).await?;
+        }
+        let doc = home::insert(&mut tx, owner, folder, &title, &blocks).await?;
         tx.commit().await.map_err(db_error)?;
         Ok(doc)
     }
@@ -677,6 +712,18 @@ impl DocsRepository for PgDocsRepository {
         } else {
             (None, None)
         };
+        if after.is_none() && home::installed(&mut tx).await? {
+            home::claim(&mut tx, access.member_id, None).await?;
+            sqlx::query(
+                "INSERT INTO docs_visits(member_id,document_id) VALUES($1,$2)
+                ON CONFLICT(member_id,document_id) DO UPDATE SET opened_at=clock_timestamp()",
+            )
+            .bind(access.member_id)
+            .bind(access.document_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        }
         tx.commit().await.map_err(db_error)?;
         Ok(DocumentSnapshot {
             page_state,

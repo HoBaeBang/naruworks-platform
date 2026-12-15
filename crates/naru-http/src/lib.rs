@@ -103,6 +103,15 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/docs/documents/{id}",
             get(routes::docs::get_document).patch(routes::docs::rename_document),
         )
+        .route("/api/v1/docs/home", get(routes::docs::docs_home))
+        .route(
+            "/api/v1/docs/getting-started",
+            post(routes::docs::start_guide),
+        )
+        .route(
+            "/api/v1/docs/documents/{id}/favorite",
+            put(routes::docs::set_favorite),
+        )
         .route(
             "/api/v1/docs/templates",
             get(routes::docs::document_templates),

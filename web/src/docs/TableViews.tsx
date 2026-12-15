@@ -1,0 +1,221 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
+import { ListFilter, RotateCcw, Search, X } from 'lucide-react';
+import { Modal } from '../Common';
+import type { DatabaseChange, DatabaseView, ViewRule, ViewSettings } from './commands';
+import type { Page, PageControls, Property } from './editor';
+import { category, needsValue, operators, queryRows, validRule } from './tableQuery';
+
+type Props = {
+  source: Page; rows: Page[]; view: PageControls; ready: boolean;
+  canShare: boolean; children: (rows: Page[]) => ReactNode;
+};
+const blank: ViewSettings = { name: '', kind: 'table', search: '', matchAny: false, filters: [], sorts: [] };
+type PickView = { id: string } | { name: string; shared: boolean };
+type Mode = 'new' | 'edit' | 'delete';
+
+function useLabel() {
+  const { i18n } = useTranslation();
+  return (ko: string, en: string) => i18n.language === 'en' ? en : ko;
+}
+
+export function TableViews(props: Props) {
+  const { source } = props;
+  // 탭을 다시 열 때 불러올 ID만 보관한다. 이름·검색어·조건은 항상 서버 권한을 통과해야 한다.
+  const key = 'docs.table.' + source.sourceId;
+  const [pick, choose] = useState<PickView>(() => {
+    try { return { id: sessionStorage.getItem(key) ?? '' }; } catch { return { id: '' }; }
+  });
+  const current = source.views?.find(v => 'id' in pick ? v.id === pick.id
+    : v.shared === pick.shared && v.settings.name === pick.name);
+  const id = current?.id ?? '';
+  if (!('id' in pick) || pick.id !== id) choose({ id });
+  useEffect(() => {
+    try {
+      if (id) sessionStorage.setItem(key, id);
+      else sessionStorage.removeItem(key);
+    } catch { /* 브라우저 저장이 차단되면 현재 화면에서만 선택을 유지한다. */ }
+  }, [key, id]);
+  // 다른 기기의 저장·삭제, 권한 회수 또는 참조 삭제 시 이전 초안을 새 설정에 덮어쓰지 않는다.
+  const refs = source.properties?.map(p => [p.id, p.options?.map(o => o.id).sort()]).sort();
+  return <TableQuery {...props} key={JSON.stringify([current, refs])} current={current} choose={choose} />;
+}
+
+function TableQuery({ source, view, rows, ready, canShare, current, choose, children }:
+  Props & { current?: DatabaseView; choose: (pick: PickView) => void }) {
+  const label = useLabel();
+  const fields: Property[] = [{ id: source.titlePropertyId!, kind: 'text', name: label('제목', 'Title') },
+    ...(source.properties ?? []).filter(p => p.kind !== 'button')];
+  const [settings, set] = useState(current?.settings ?? blank);
+  const [expanded, expand] = useState(false);
+  const [mode, manage] = useState<Mode>();
+  const { filters, sorts, search, matchAny } = settings;
+  const invalid = filters.some(rule => !validRule(fields.find(f => f.id === rule.propertyId)!, rule));
+  const { i18n } = useTranslation();
+  const visible = queryRows(rows, source, view.pages, fields, settings, i18n.language === 'en' ? 'en' : 'ko');
+  const count = filters.length + sorts.length;
+  const canModify = current && view.canEdit && (!current.shared || canShare);
+  const clear = () => set({ ...blank, name: settings.name });
+  const edit = (group: 'filters' | 'sorts', index: number, rule?: ViewRule) => {
+    const rules = [...settings[group]];
+    if (rule) rules[index] = rule;
+    else rules.splice(index, 1);
+    set({ ...settings, [group]: rules });
+  };
+  const ruleRow = (rule: ViewRule, i: number, sort: boolean) => {
+    const group = sort ? 'sorts' : 'filters';
+    const prop = fields.find(p => p.id === rule.propertyId)!;
+    const type = category(prop);
+    const title = (sort ? label('정렬', 'Sort') : label('필터', 'Filter')) + ' ' + (i + 1);
+    const ops: Record<string, string> = {
+      asc: label('오름차순', 'Ascending'), desc: label('내림차순', 'Descending'),
+      contains: label('포함', 'Contains'), equals: label('같음', 'Equals'),
+      gt: type === 'date' ? label('이후', 'After') : label('보다 큼', 'Greater than'),
+      lt: type === 'date' ? label('이전', 'Before') : label('보다 작음', 'Less than'),
+      has: label('선택 항목', 'Includes'), checked: label('선택됨', 'Checked'),
+      unchecked: label('해제됨', 'Unchecked'), empty: label('비어 있음', 'Empty'),
+      present: label('값 있음', 'Not empty'),
+    };
+    const update = (value: string) => edit(group, i, { ...rule, value });
+    return <div className="db-rule" key={title}>
+      <select aria-label={title + label(' 속성', ' property')} value={rule.propertyId} onChange={e => {
+        const field = fields.find(p => p.id === e.target.value)!;
+        edit(group, i, { propertyId: field.id, operator: sort ? rule.operator : operators(field)[0], value: '' });
+      }}>
+        {fields.map(p => <option key={p.id} value={p.id}
+          disabled={sort && sorts.some((r, index) => index !== i && r.propertyId === p.id)}>{p.name}</option>)}
+      </select>
+      <select aria-label={title + label(' 기준', ' operator')} value={rule.operator}
+        onChange={e => edit(group, i, { ...rule, operator: e.target.value, value: '' })}>
+        {(sort ? ['asc', 'desc'] : operators(prop)).map(op => <option key={op} value={op}>{ops[op]}</option>)}
+      </select>
+      {rule.operator === 'has' ? (
+        <select aria-label={title + label(' 값', ' value')} value={rule.value} onChange={e => update(e.target.value)}>
+          <option value="">{label('선택하세요', 'Select')}</option>
+          {prop.options?.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+        </select>
+      ) : needsValue(rule.operator) && (
+        <input type={type === 'date' ? 'date' : 'text'} inputMode={type === 'number' ? 'decimal' : undefined}
+          maxLength={type === 'number' ? 128 : 200} aria-label={title + label(' 값', ' value')}
+          value={rule.value} onChange={e => update(e.target.value)} />
+      )}
+      <button aria-label={title + label(' 제거', ' remove')} onClick={() => edit(group, i)}>
+        <X size={16} aria-hidden />
+      </button>
+    </div>;
+  };
+  const nextSort = fields.find(p => !sorts.some(s => s.propertyId === p.id));
+  return <>
+    <div className="db-views" role="group" aria-label={source.title + label(' 표 보기', ' table views')}>
+      <div className="db-view-tools">
+        <select aria-label={label('보기 선택', 'Select view')} value={current?.id ?? ''}
+          onChange={e => choose({ id: e.target.value })}>
+          <option value="">{label('기본 표', 'Default table')}</option>
+          {source.views?.map(v => <option key={v.id} value={v.id}>
+            {v.shared ? label('공용', 'Shared') : label('개인', 'Private')} · {v.settings.name}
+          </option>)}
+        </select>
+        <label className="db-search">
+          <Search aria-hidden size={16} />
+          <input type="search" aria-label={label('표 검색', 'Search table')} placeholder={label('제목과 속성 검색', 'Search titles and properties')}
+            maxLength={200} value={search} onChange={e => set({ ...settings, search: e.target.value })} />
+        </label>
+        <span aria-live="polite">{visible.length} / {rows.length}</span>
+        <button aria-expanded={expanded} className="drive-btn" onClick={() => expand(!expanded)}>
+          <ListFilter size={16} aria-hidden />{label('보기 설정', 'View settings')}{count > 0 && ' (' + count + ')'}
+        </button>
+        {(search || count > 0) && <button aria-label={label('검색·필터·정렬 초기화', 'Clear search, filters and sorts')}
+          onClick={clear}><RotateCcw size={16} aria-hidden /></button>}
+      </div>
+      {expanded && <div className="db-view-options">
+        {filters.length > 0 && <select aria-label={label('필터 결합', 'Combine filters')} value={matchAny ? 'or' : 'and'}
+          onChange={e => set({ ...settings, matchAny: e.target.value === 'or' })}>
+          <option value="and">{label('모두 만족 (AND)', 'All (AND)')}</option>
+          <option value="or">{label('하나 이상 만족 (OR)', 'Any (OR)')}</option>
+        </select>}
+        {filters.map((rule, i) => ruleRow(rule, i, false))}
+        {invalid && <small role="alert">{label('필터 값을 확인해 주세요.', 'Check the filter values.')}</small>}
+        {filters.some(rule => fields.some(p => p.kind === 'dateRange' && p.id === rule.propertyId)) &&
+          <small>{label('기간은 시작일로 비교합니다.', 'Ranges use the start date.')}</small>}
+        {sorts.length > 0 && <small>{label('위에서부터 차례로 정렬합니다. 빈 값은 마지막에 표시합니다.', 'Sorts run in order. Empty values appear last.')}</small>}
+        {sorts.map((rule, i) => ruleRow(rule, i, true))}
+        <div className="db-view-tools">
+          <button className="drive-btn" disabled={filters.length >= 8}
+            onClick={() => edit('filters', filters.length, { propertyId: fields[0].id, operator: 'contains', value: '' })}>
+            {label('필터 추가', 'Add filter')}</button>
+          <button className="drive-btn" disabled={!nextSort || sorts.length >= 8}
+            onClick={() => nextSort && edit('sorts', sorts.length, { propertyId: nextSort.id, operator: 'asc', value: '' })}>
+            {label('정렬 추가', 'Add sort')}</button>
+          {canModify && <>
+            <button className="drive-btn" disabled={!ready || invalid} onClick={() => manage('edit')}>{label('보기 편집', 'Edit view')}</button>
+            <button className="drive-btn" disabled={!ready} onClick={() => manage('delete')}>{label('보기 삭제', 'Delete view')}</button>
+          </>}
+          {view.canEdit && <button className="drive-btn primary" disabled={!ready || invalid}
+            onClick={() => manage('new')}>{label('새 보기 저장', 'Save new view')}</button>}
+        </div>
+        <small>{view.canEdit
+          ? label('저장 전에는 이 화면에만 적용됩니다. 검색어는 개인 보기에만 저장됩니다.', 'Changes are temporary until saved. Only private views save searches.')
+          : label('이 화면에서만 적용됩니다. 편집 권한이 있어야 보기를 저장할 수 있습니다.', 'Changes are temporary. Saving requires edit access.')}</small>
+      </div>}
+    </div>
+    {children(visible)}
+    {mode && createPortal(<ViewDialog mode={mode} current={current} settings={settings} source={source}
+      view={view} ready={ready} canShare={canShare} choose={choose} close={() => manage(undefined)} />, document.body)}
+  </>;
+}
+
+function ViewDialog({ mode, current, settings, source, view, ready, canShare, choose, close }:
+  Pick<Props, 'source' | 'view' | 'ready' | 'canShare'> & { mode: Mode; current?: DatabaseView; settings: ViewSettings;
+    choose: (pick: PickView) => void; close: () => void }) {
+  const label = useLabel();
+  const [name, rename] = useState(mode === 'new' ? '' : settings.name);
+  const [shared, share] = useState(mode !== 'new' && Boolean(current?.shared));
+  const [busy, pending] = useState(false);
+  const [failed, fail] = useState(false);
+  const [seq] = useState(view.headSeq);
+  const stale = seq !== view.headSeq || !view.canEdit || (shared && !canShare);
+  const remove = mode === 'delete';
+  const disabled = !ready || busy || stale || !name.trim();
+  const title = remove ? label('보기 삭제', 'Delete view') : mode === 'new'
+    ? label('새 보기 저장', 'Save new view') : label('보기 편집', 'Edit view');
+  const cancel = () => { if (!busy) close(); };
+  return <Modal title={title} close={cancel}>
+    <form className="page-form db-form" onSubmit={e => {
+      e.preventDefault();
+      if (disabled || !source.sourceId) return;
+      const change: DatabaseChange = remove
+        ? { action: 'deleteView', viewId: current!.id, shared, confirm: true }
+        : { action: 'saveView', viewId: mode === 'new' ? undefined : current?.id, shared,
+          settings: { ...settings, name: name.trim(), search: shared ? '' : settings.search } };
+      const accepted = view.run({ action: 'database', sourceId: source.sourceId, change }, error => {
+        pending(false);
+        if (error) { fail(true); return; }
+        choose(remove ? { id: '' } : { name: name.trim(), shared });
+        close();
+      });
+      pending(accepted);
+      fail(!accepted);
+    }}>
+      {remove ? <p>{name}{label(' 보기를 삭제할까요? 원본 행과 속성은 유지됩니다.', ' will be deleted. Rows and properties are preserved.')}</p> : <>
+        <label>{label('보기 이름', 'View name')}
+          <input autoFocus required maxLength={80} value={name} disabled={busy} onChange={e => rename(e.target.value)} />
+        </label>
+        {mode === 'new' && canShare && <label>{label('공유 범위', 'Visibility')}
+          <select value={shared ? 'shared' : 'private'} disabled={busy} onChange={e => share(e.target.value === 'shared')}>
+            <option value="private">{label('개인', 'Private')}</option>
+            <option value="shared">{label('공용', 'Shared')}</option>
+          </select>
+        </label>}
+        <small>{shared
+          ? label('이름·필터 값·정렬을 다른 회원과 공유합니다. 검색어는 저장하지 않습니다.', 'Name, filter values and sorts are shared. Search is discarded.')
+          : label('이름·검색어·필터 값·정렬은 나에게만 저장됩니다.', 'Name, search, filter values and sorts are private.')}</small>
+      </>}
+      {(failed || (stale && !busy)) && <p role="alert">{label('이름과 최신 보기 설정을 확인한 뒤 다시 시도해 주세요.', 'Check the name and latest settings, then try again.')}</p>}
+      <div className="drive-controls">
+        <button type="button" className="drive-btn" disabled={busy} onClick={cancel}>{label('취소', 'Cancel')}</button>
+        <button className="drive-btn primary" disabled={disabled}>{remove ? label('삭제 확인', 'Confirm deletion') : label('보기 저장', 'Save view')}</button>
+      </div>
+    </form>
+  </Modal>;
+}

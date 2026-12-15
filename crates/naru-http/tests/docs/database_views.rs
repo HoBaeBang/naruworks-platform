@@ -1,0 +1,417 @@
+use super::*;
+use naru_adapters::persistence::docs_packages;
+use naru_core::application::ports::ObjectStore;
+use std::io::Cursor;
+
+fn page(data: &Value, id: Uuid) -> &Value {
+    data["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == json!(id))
+        .unwrap()
+}
+
+pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
+    let Fixture {
+        owner,
+        guest,
+        key,
+        doc,
+        file,
+        ..
+    } = fixture;
+    let other = Client::new(pool, &key, Uuid::new_v4()).await;
+    sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs'")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO member_file_shares(file_id,grantee_member_id,role,download_allowed)
+        VALUES ($1,$2,'edit',true),($1,$3,'view',true)",
+    )
+    .bind(file)
+    .bind(guest.member)
+    .bind(other.member)
+    .execute(pool)
+    .await
+    .unwrap();
+    let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let store = LocalObjectStore::new(&root);
+    let app = router_with_store(pool, &key, store.clone());
+    let path = format!("/api/v1/docs/documents/{doc}");
+    let ops = format!("{path}/blocks");
+    let [_, db, row, nested, _, _, _, _] = database_copy::seed(pool, doc).await;
+    let read = async |user: &Client, id: Uuid| {
+        let url = if id == doc {
+            path.clone()
+        } else {
+            format!("{path}?pageId={id}")
+        };
+        let (status, data) = user.request(&app, &url, None).await;
+        assert_eq!(status, 200);
+        data
+    };
+    let request = async |id: Uuid, op: Value| {
+        let snapshot = read(&owner, id).await;
+        let mut input = json!({"blockId":snapshot["blocks"][0]["blockId"],"changeId":Uuid::new_v4(),
+            "baseSeq":snapshot["headSeq"], "operation":op});
+        if id != doc {
+            input["pageId"] = json!(id);
+        }
+        input
+    };
+    let send =
+        async |user: &Client, input: &Value| user.request(&app, &ops, Some(input)).await.0.as_u16();
+    let check = async |user: &Client, id: Uuid, op: Value, code: u16| {
+        let input = request(id, op).await;
+        assert_eq!(
+            send(user, &input).await,
+            code,
+            "{}",
+            input["operation"]["change"]["action"]
+        );
+    };
+    let before = read(&owner, db).await;
+    let source = &page(&before, db)["sourceId"];
+    let first = &page(&before, row)["rowId"];
+
+    let change =
+        |source: &Value, c: Value| json!({"action":"database","sourceId":source,"change":c});
+    let lock = |s: &Value, locked| change(s, json!({"action":"setStructureLock","locked":locked}));
+    let state = |id: Uuid, state: &str| json!({"action":"setPageState","id":id,"state":state});
+    check(&owner, db, lock(source, false), 200).await;
+    let property = async |id: Uuid, name: &str| {
+        page(&read(&owner, id).await, id)["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    run_migrations(pool).await.unwrap();
+    let cost = property(db, "비용").await;
+    let other_field = property(nested, "장소").await;
+    let title = &page(&before, db)["titlePropertyId"];
+    let action = |cmd: Value| change(source, cmd);
+    check(&owner,db,action(json!({"action":"createProperty","name":"분류","kind":"select","options":[{"name":"낮"},{"name":"밤"}]})),200).await;
+    let tag = property(db, "분류").await;
+    let options = async |id| {
+        page(&read(&owner, id).await, id)["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "분류")
+            .unwrap()["options"]
+            .clone()
+    };
+    let opts = options(db).await;
+    let settings = json!({"kind":"table","name":"공개 조건","search":"","matchAny":true,
+        "filters":[{"propertyId":tag,"operator":"has","value":opts[0]["id"]},
+            {"propertyId":cost,"operator":"gt","value":"0"}],
+        "sorts":[{"propertyId":cost,"operator":"desc","value":""},{"propertyId":title,"operator":"asc","value":""}]});
+    let save = |shared: bool, data: &Value| {
+        action(json!({"action":"saveView","shared":shared,"settings":data}))
+    };
+    let mut private = settings.clone();
+    private["search"] = json!("개인 검색어");
+    private["name"] = json!("개인 이름");
+    let views = async |user: &Client| page(&read(user, db).await, db)["views"].clone();
+    check(&other, db, save(false, &private), 403).await;
+    check(&guest, db, save(true, &private), 422).await;
+    for (key, value) in [
+        ("propertyId", json!(other_field)),
+        ("operator", json!("gt")),
+        ("value", json!(Uuid::new_v4())),
+    ] {
+        let mut invalid = settings.clone();
+        invalid["filters"][0][key] = value;
+        check(&owner, db, save(true, &invalid), 422).await;
+    }
+    let approved = request(db, save(false, &private)).await;
+    assert_eq!(send(&guest, &approved).await, 200);
+    assert_eq!(send(&guest, &approved).await, 200);
+    let mut reused = approved.clone();
+    reused["operation"]["change"]["settings"]["name"] = json!("다른 이름");
+    assert_eq!(send(&guest, &reused).await, 409);
+    let mine = &views(&guest).await[0];
+    assert_eq!(mine["settings"], private);
+    assert!(views(&owner).await.is_null());
+    let delete = |view: &Value| {
+        action(
+            json!({"action":"deleteView","viewId":view["id"],"shared":view["shared"],"confirm":true}),
+        )
+    };
+    check(&owner, db, delete(mine), 422).await;
+    let shared = request(db, save(true, &settings)).await;
+    assert_eq!(send(&guest, &shared).await, 200);
+    let public = &views(&owner).await[0];
+    assert_eq!(public["settings"], settings);
+    assert_eq!(views(&other).await[0], *public);
+    assert_eq!(views(&guest).await.as_array().unwrap().len(), 2);
+    let update = |name: &str| {
+        let mut op = save(true, &settings);
+        op["change"]["viewId"] = public["id"].clone();
+        op["change"]["settings"]["name"] = json!(name);
+        op
+    };
+    let a = request(db, update("보기 가")).await;
+    let b = request(db, update("보기 나")).await;
+    let race = tokio::join!(send(&owner, &a), send(&guest, &b));
+    assert!(matches!(race, (200, 409) | (409, 200)));
+    assert_eq!(views(&owner).await[0]["id"], public["id"]);
+    let access =
+        |editable: bool| action(json!({"action":"setSharedStructure","editable":editable}));
+    check(&owner, db, access(false), 200).await;
+    assert_eq!(send(&guest, &shared).await, 403);
+    check(&guest, db, delete(public), 403).await;
+    check(&owner, db, lock(source, true), 200).await;
+    check(&owner, db, update("공용"), 409).await;
+    check(&guest, db, save(false, &settings), 200).await;
+    check(&owner, db, lock(source, false), 200).await;
+    check(&owner, db, access(true), 200).await;
+    check(&owner, db, state(db, "locked"), 200).await;
+    assert_ne!(send(&guest, &approved).await, 200);
+    check(&owner, db, state(db, "active"), 200).await;
+    let column = |mode: &str| {
+        action(
+            json!({"action":"setColumnAccess","propertyId":cost,"memberId":guest.member,"mode":mode}),
+        )
+    };
+    let restrict = |mode: &str| {
+        action(json!({"action":"setRowAccess","rowId":first,"memberId":guest.member,"mode":mode}))
+    };
+    check(&owner, db, column("hidden"), 200).await;
+    assert!(views(&guest).await.is_null());
+    assert_ne!(send(&guest, &approved).await, 200);
+    check(&guest, db, save(false, &settings), 422).await;
+    let (_, delta) = guest
+        .request(&app, &format!("{path}?pageId={db}&afterSeq=0"), None)
+        .await;
+    assert!(!delta.to_string().contains("개인 검색어"));
+    check(&owner, db, column("inherit"), 200).await;
+    check(&owner, db, restrict("hidden"), 200).await;
+    assert!(
+        views(&guest)
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v["shared"] == false)
+    );
+    check(&owner, db, restrict("inherit"), 200).await;
+    check(
+        &owner,
+        db,
+        action(json!({"action":"renameProperty","propertyId":cost,"name":"금액"})),
+        200,
+    )
+    .await;
+    let history:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM docs_changes WHERE document_id=$1 AND block_operation ~ '개인 검색어|개인 이름|공개 조건')").bind(doc).fetch_one(pool).await.unwrap();
+    assert!(!history);
+    for data in [false, true] {
+        let copy = Uuid::new_v4();
+        check(
+            &owner,
+            db,
+            json!({"action":"duplicatePage","id":copy,"includeData":data,"title":"행사 사본"}),
+            200,
+        )
+        .await;
+        let snapshot = read(&guest, copy).await;
+        let copied = &page(&snapshot, copy)["views"];
+        assert_eq!(copied.as_array().unwrap().len(), 1);
+        assert_ne!(copied[0]["id"], public["id"]);
+        let config = &copied[0]["settings"];
+        assert_eq!(config["filters"][0]["value"], options(copy).await[0]["id"]);
+        assert_ne!(config["filters"][0]["value"], opts[0]["id"]);
+        assert_eq!(
+            config["sorts"][0]["propertyId"],
+            property(copy, "금액").await
+        );
+        assert_eq!(
+            config["sorts"][1]["propertyId"],
+            page(&snapshot, copy)["titlePropertyId"]
+        );
+    }
+    assert!(
+        docs_packages::capture(pool, doc)
+            .await
+            .unwrap()
+            .unwrap()
+            .publish(pool, &store)
+            .await
+            .unwrap()
+    );
+    let object:String=sqlx::query_scalar("SELECT object_key FROM file_revisions WHERE id=(SELECT current_revision_id FROM drive_files WHERE item_id=$1)").bind(file).fetch_one(pool).await.unwrap();
+    let mut zip =
+        zip::ZipArchive::new(Cursor::new(store.get_bytes(&object).await.unwrap())).unwrap();
+    let saved: Value = serde_json::from_reader(zip.by_name("document.json").unwrap()).unwrap();
+    assert_eq!(page(&saved, db)["views"], views(&owner).await);
+    assert!(!saved.to_string().contains("개인 검색어"));
+    assert!(!saved.to_string().contains("개인 이름"));
+    check(
+        &owner,
+        db,
+        action(
+            json!({"action":"renameProperty","propertyId":tag,"name":"분류","options":[opts[1]]}),
+        ),
+        200,
+    )
+    .await;
+    check(
+        &owner,
+        db,
+        action(json!({"action":"deleteProperty","propertyId":cost,"confirm":true})),
+        200,
+    )
+    .await;
+    let after = views(&owner).await;
+    assert_eq!(after[0]["settings"]["filters"], json!([]));
+    assert_eq!(after[0]["settings"]["sorts"], json!([settings["sorts"][1]]));
+    // 체크·기록·롤업을 참조해 둔 뒤 값 변경과 열 삭제가 각 조건에만 반영되는지 확인한다.
+    let flag = property(db, "확정").await;
+    let mut references = vec![flag.clone()];
+    for (kind, label) in [
+        ("autoNumber", "번호"),
+        ("createdBy", "생성자"),
+        ("createdAt", "생성일"),
+        ("editedBy", "수정자"),
+        ("editedAt", "수정일"),
+    ] {
+        check(
+            &owner,
+            db,
+            action(json!({"action":"createProperty","kind":kind,"name":label})),
+            200,
+        )
+        .await;
+        let id = property(db, label).await;
+        let renamed = format!("기록 {label}");
+        check(
+            &owner,
+            db,
+            action(json!({"action":"renameProperty","propertyId":id,"name":renamed})),
+            200,
+        )
+        .await;
+        assert_eq!(property(db, &renamed).await, id);
+        references.push(id);
+    }
+    let target = &page(&before, nested)["sourceId"];
+    check(
+        &owner,
+        db,
+        action(json!({"action":"createRelation","targetId":target,
+        "name":"촬영 목록","inverseName":"행사 목록"})),
+        200,
+    )
+    .await;
+    let relation = property(db, "촬영 목록").await;
+    let inverse = property(nested, "행사 목록").await;
+    check(
+        &owner,
+        db,
+        action(
+            json!({"action":"saveCalculation","kind":"rollup","name":"촬영 수",
+        "expression":"count","inputIds":[relation]}),
+        ),
+        200,
+    )
+    .await;
+    let count = property(db, "촬영 수").await;
+    let sorts: Vec<_> = references
+        .iter()
+        .chain([&relation, &count])
+        .map(|id| json!({"propertyId":id,"operator":"asc","value":""}))
+        .collect();
+    let config = json!({"kind":"table","name":"촬영 기록","search":"","matchAny":false,
+        "filters":[{"propertyId":flag,"operator":"checked","value":""},
+        {"propertyId":relation,"operator":"contains","value":"공유 필터 문구"}],"sorts":sorts});
+    check(&owner, db, save(true, &config), 200).await;
+    let audit = views(&owner).await[1].clone();
+    assert_eq!(audit["settings"], config);
+    let limit = |mode: &str| {
+        change(
+            target,
+            json!({"action":"setColumnAccess","memberId":guest.member,"propertyId":inverse,"mode":mode}),
+        )
+    };
+    check(&owner, nested, limit("hidden"), 200).await;
+    let restricted = read(&guest, db).await.to_string();
+    for text in [
+        "공유 필터 문구",
+        "촬영 수",
+        relation.as_str(),
+        count.as_str(),
+    ] {
+        assert!(!restricted.contains(text));
+    }
+    check(&guest, db, save(false, &config), 422).await;
+    check(&owner, nested, limit("inherit"), 200).await;
+    check(
+        &owner,
+        db,
+        action(json!({"action":"setValue","rowId":first,"propertyId":flag,"value":true})),
+        200,
+    )
+    .await;
+    assert_eq!(page(&read(&owner, db).await, row)["values"][&flag], true);
+    check(
+        &owner,
+        db,
+        action(json!({"action":"clearValue","rowId":first,"propertyId":flag})),
+        200,
+    )
+    .await;
+    assert!(page(&read(&owner, db).await, row)["values"][&flag].is_null());
+    check(
+        &owner,
+        db,
+        action(
+            json!({"action":"saveCalculation","propertyId":count,"kind":"rollup",
+        "name":"촬영 건수","expression":"count","inputIds":[relation]}),
+        ),
+        200,
+    )
+    .await;
+    assert_eq!(property(db, "촬영 건수").await, count);
+    check(
+        &owner,
+        db,
+        action(json!({"action":"deleteCalculation","propertyId":count,"confirm":true})),
+        200,
+    )
+    .await;
+    check(&owner,db,action(json!({"action":"deleteRelation","propertyId":relation,"targetId":target,"confirm":true})),200).await;
+    for id in references {
+        check(
+            &owner,
+            db,
+            action(json!({"action":"deleteProperty","propertyId":id,"confirm":true})),
+            200,
+        )
+        .await;
+        assert!(!page(&read(&owner, db).await, db).to_string().contains(&id));
+    }
+    let cleared = views(&owner).await;
+    assert_eq!(cleared[1]["settings"]["sorts"], json!([]));
+    assert_eq!(cleared[1]["settings"]["filters"], json!([]));
+    check(&owner, db, delete(&audit), 200).await;
+    let deleted = request(db, delete(mine)).await;
+    assert_eq!(send(&guest, &deleted).await, 200);
+    assert_eq!(send(&guest, &deleted).await, 200);
+    sqlx::query("DELETE FROM member_file_shares WHERE file_id=$1 AND grantee_member_id=$2")
+        .bind(file)
+        .bind(guest.member)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_ne!(send(&guest, &deleted).await, 200);
+    check(&owner, db, delete(public), 200).await;
+    assert!(views(&owner).await.is_null());
+    std::fs::remove_dir_all(root).unwrap();
+}

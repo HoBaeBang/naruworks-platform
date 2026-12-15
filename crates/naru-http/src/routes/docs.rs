@@ -243,6 +243,9 @@ pub enum PropertyInput {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PageInfo {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schema(value_type=Vec<DatabaseView>)]
+    views: Vec<naru_core::application::docs::DatabaseView>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     #[schema(value_type=std::collections::HashMap<String, VerificationInfo>)]
     verifications: std::collections::BTreeMap<Uuid, naru_core::application::docs::Verification>,
@@ -518,6 +521,7 @@ pub async fn get_document(
         .await
         .map_err(|e| ApiError::from_domain(e, request_id))?;
     let page_info = |p: naru_core::application::docs::Page| PageInfo {
+        views: p.views,
         verifications: p.verifications,
         button_runs: p.button_runs,
         files: p.files,
@@ -867,9 +871,49 @@ pub struct FormatRange {
     end: i32,
 }
 
+#[derive(ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewRule {
+    pub property_id: Uuid,
+    pub operator: String,
+    pub value: String,
+}
+
+#[derive(ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewSettings {
+    pub kind: String,
+    pub name: String,
+    pub search: String,
+    pub match_any: bool,
+    pub filters: Vec<ViewRule>,
+    pub sorts: Vec<ViewRule>,
+}
+
+#[derive(ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseView {
+    pub id: Uuid,
+    pub shared: bool,
+    pub settings: ViewSettings,
+}
+
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum DatabaseCommand {
+    SaveView {
+        #[serde(rename = "viewId")]
+        view_id: Option<Uuid>,
+        shared: bool,
+        #[schema(value_type=ViewSettings)]
+        settings: naru_core::application::docs::ViewSettings,
+    },
+    DeleteView {
+        #[serde(rename = "viewId")]
+        view_id: Uuid,
+        shared: bool,
+        confirm: bool,
+    },
     SetRowAccess {
         #[serde(rename = "rowId")]
         row_id: Uuid,
@@ -1021,6 +1065,24 @@ pub enum DatabaseCommand {
 impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
     fn from(command: DatabaseCommand) -> Self {
         match command {
+            DatabaseCommand::SaveView {
+                view_id,
+                shared,
+                settings,
+            } => Self::SaveView {
+                view_id,
+                shared,
+                settings,
+            },
+            DatabaseCommand::DeleteView {
+                view_id,
+                shared,
+                confirm,
+            } => Self::DeleteView {
+                view_id,
+                shared,
+                confirm,
+            },
             DatabaseCommand::SetRowAccess {
                 row_id,
                 member_id,

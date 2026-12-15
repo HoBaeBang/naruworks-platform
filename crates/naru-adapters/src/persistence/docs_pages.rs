@@ -45,6 +45,7 @@ pub(crate) async fn list(
         let parent_id = row.get("parent_id");
         children.entry(parent_id).or_default().push(Page {
             state: row.get::<Json<PageState>, _>("state").0,
+            views: Vec::new(),
             verifications: Default::default(),
             button_runs: Default::default(),
             files: Default::default(),
@@ -174,7 +175,9 @@ pub(super) async fn database_target(
             inline: false,
             source_id,
             change:
-                DatabaseChange::ChangeRelations { .. }
+                DatabaseChange::SaveView { .. }
+                | DatabaseChange::DeleteView { .. }
+                | DatabaseChange::ChangeRelations { .. }
                 | DatabaseChange::VerifyRow { .. }
                 | DatabaseChange::CancelVerification { .. }
                 | DatabaseChange::RunButton { .. }
@@ -215,6 +218,8 @@ pub(super) async fn database_target(
                         ..
                     }
                     | DatabaseChange::CreateRelation { .. }
+                    | DatabaseChange::SaveView { .. }
+                    | DatabaseChange::DeleteView { .. }
                     | DatabaseChange::ChangeRelations { .. }
                     | DatabaseChange::CreateProperty { .. }
             ) {
@@ -266,6 +271,21 @@ pub(super) async fn apply(
         BlockOperation::Database {
             source_id, change, ..
         } => {
+            if matches!(
+                change,
+                DatabaseChange::SaveView { .. } | DatabaseChange::DeleteView { .. }
+            ) {
+                return properties::views::edit(
+                    tx,
+                    access,
+                    head,
+                    current.ok_or_else(invalid)?,
+                    *source_id,
+                    change,
+                    false,
+                )
+                .await;
+            }
             if links::is_link_change(change) {
                 return links::edit(tx, access, head, *source_id, change, false).await;
             }

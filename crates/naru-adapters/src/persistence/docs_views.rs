@@ -1,0 +1,289 @@
+use super::*;
+use naru_core::application::docs::{DatabaseView, ViewRule, ViewSettings};
+use std::collections::HashSet;
+
+fn invalid_view() -> DomainError {
+    DomainError::Unprocessable {
+        code: "INVALID_DATABASE_VIEW",
+        message: "보기 이름과 사용할 수 있는 조건을 확인해 주세요.".into(),
+    }
+}
+
+// 검색어는 개인 보기에서만 저장한다. 공용 보기의 자유 입력 조건과 이름도 제한된 원본에서 감춘다.
+// 한 조건이라도 보이지 않으면 일부만 적용한 결과로 오해하지 않도록 보기 전체를 제외한다.
+pub(super) async fn load(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    scope: &Scope<'_>,
+    sources: &[Uuid],
+    index: &mut HashMap<Uuid, &mut Page>,
+) -> Result<(), DomainError> {
+    if !sqlx::query_scalar::<_, bool>("SELECT to_regclass('docs_views') IS NOT NULL")
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db_error)?
+    {
+        return Ok(());
+    }
+    let (actor, hidden) = match scope {
+        Scope::Package => (None, &[][..]),
+        Scope::Page(_, member, head) => (Some(*member), head.hidden_calculations.as_slice()),
+    };
+    let views = sqlx::query(
+        "SELECT d.page_id,v.id,v.owner_id IS NULL AS shared,v.kind,v.name,v.search,v.match_any,
+          COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                'propertyId',r.property_id,'operator',r.operator,'value',coalesce(r.option_id::text,r.argument))
+                ORDER BY r.position) FROM docs_view_rules r
+                WHERE r.document_id=$1 AND r.source_id=v.source_id AND r.view_id=v.id),'[]') AS rules
+         FROM docs_views v JOIN docs_databases d ON d.document_id=v.document_id AND d.id=v.source_id
+         WHERE v.document_id=$1 AND v.source_id=ANY($2) AND (v.owner_id IS NULL OR v.owner_id=$3)
+         ORDER BY v.position"
+    ).bind(doc).bind(sources).bind(actor).fetch_all(&mut **tx).await.map_err(db_error)?;
+    for row in views {
+        let page = index
+            .get_mut(&row.get::<Uuid, _>("page_id"))
+            .ok_or_else(invalid_view)?;
+        let shared = row.get("shared");
+        let rules = row
+            .try_get::<Json<Vec<ViewRule>>, _>("rules")
+            .map_err(db_error)?
+            .0;
+        if shared
+            && (page.columns_limited
+                || page.rows_limited
+                || page.properties.iter().any(|p| hidden.contains(&p.id)))
+        {
+            continue;
+        }
+        if rules.iter().any(|r| {
+            hidden.contains(&r.property_id)
+                || (Some(r.property_id) != page.title_property_id
+                    && !page.properties.iter().any(|p| p.id == r.property_id))
+        }) {
+            continue;
+        }
+        let (sorts, filters) = rules
+            .into_iter()
+            .partition(|r| matches!(r.operator.as_str(), "asc" | "desc"));
+        page.views.push(DatabaseView {
+            id: row.get("id"),
+            shared,
+            settings: ViewSettings {
+                kind: row.get("kind"),
+                name: row.get("name"),
+                search: row.get("search"),
+                match_any: row.get("match_any"),
+                filters,
+                sorts,
+            },
+        });
+    }
+    Ok(())
+}
+
+fn filter_valid(kind: &str, rule: &ViewRule) -> bool {
+    let value = &rule.value;
+    if value.chars().count() > 200 || value.contains(char::is_control) {
+        return false;
+    }
+    if matches!(rule.operator.as_str(), "empty" | "present") {
+        return value.is_empty();
+    }
+    let op = rule.operator.as_str();
+    match kind {
+        "select" | "multiSelect" | "status" => op == "has" && value.parse::<Uuid>().is_ok(),
+        "checkbox" => matches!(op, "checked" | "unchecked") && value.is_empty(),
+        "number" | "autoNumber" | "formula" | "rollup" => {
+            matches!(op, "equals" | "gt" | "lt")
+                && valid("number", &PropertyValue::Text(value.clone()))
+        }
+        "date" | "dateRange" | "createdAt" | "editedAt" => {
+            matches!(op, "equals" | "gt" | "lt") && fields::valid("date", value)
+        }
+        _ => matches!(op, "contains" | "equals") && !value.trim().is_empty(),
+    }
+}
+
+pub(in crate::persistence::docs_repo) async fn edit(
+    tx: &mut Transaction<'_, Postgres>,
+    access: DocumentAccess,
+    head: &DocumentHead,
+    page: Uuid,
+    source: Uuid,
+    change: &DatabaseChange,
+    replay: bool,
+) -> Result<(), DomainError> {
+    let doc = access.document_id;
+    pages::ensure_active(tx, doc, access.page_id).await?;
+    pages::ensure_active(tx, doc, Some(page)).await?;
+    let (id, shared, settings) = match change {
+        DatabaseChange::SaveView {
+            view_id,
+            shared,
+            settings,
+        } => (*view_id, *shared, Some(settings)),
+        DatabaseChange::DeleteView {
+            view_id,
+            shared,
+            confirm: true,
+        } => (Some(*view_id), *shared, None),
+        _ => return Err(invalid_view()),
+    };
+    let (locked, editable, blocked): (bool, bool, bool) = sqlx::query_as(
+        "SELECT structure_locked,shared_structure_editable,
+             EXISTS(SELECT 1 FROM docs_properties WHERE document_id=$1 AND source_id=$2 AND id=ANY($4))
+         FROM docs_databases WHERE document_id=$1 AND id=$2 AND page_id=$3",
+    )
+    .bind(doc)
+    .bind(source)
+    .bind(page)
+    .bind(&head.hidden_calculations)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_error)?
+    .ok_or_else(invalid_view)?;
+    if shared {
+        columns::authorize(tx, doc, source, access.member_id, change, head).await?;
+        if !head.is_owner && (!editable || blocked) {
+            return Err(pages::structure_forbidden());
+        }
+        if locked {
+            return Err(DomainError::Conflict {
+                code: "DATABASE_STRUCTURE_LOCKED",
+                message: "구조 잠금을 해제한 뒤 공용 보기를 변경해 주세요.".into(),
+            });
+        }
+    }
+    let owner = (!shared).then_some(access.member_id);
+    let Some(settings) = settings else {
+        if !replay {
+            let removed = sqlx::query(
+                "DELETE FROM docs_views WHERE document_id=$1 AND source_id=$2
+              AND id=$3 AND owner_id IS NOT DISTINCT FROM $4",
+            )
+            .bind(doc)
+            .bind(source)
+            .bind(id)
+            .bind(owner)
+            .execute(&mut **tx)
+            .await
+            .map_err(db_error)?;
+            if removed.rows_affected() != 1 {
+                return Err(invalid_view());
+            }
+        }
+        return Ok(());
+    };
+    let name = settings.name.trim();
+    if settings.kind != "table"
+        || !(1..=80).contains(&name.chars().count())
+        || settings.name.contains(char::is_control)
+        || settings.search.chars().count() > 200
+        || settings.search.contains(char::is_control)
+        || (shared && !settings.search.is_empty())
+        || settings.filters.len() > 8
+        || settings.sorts.len() > 8
+    {
+        return Err(invalid_view());
+    }
+    // 숨겨진 열, 관계 반대편과 계산 입력은 일반 조회와 같은 그래프로 검사한다.
+    let ids: Vec<_> = settings
+        .filters
+        .iter()
+        .chain(&settings.sorts)
+        .map(|r| r.property_id)
+        .collect();
+    let kinds: HashMap<Uuid, String> = sqlx::query_as(
+        "SELECT id,kind FROM docs_properties WHERE document_id=$1 AND source_id=$2 AND id=ANY($3)
+         AND kind<>'button' AND id<>ALL($4)",
+    )
+    .bind(doc)
+    .bind(source)
+    .bind(&ids)
+    .bind(&head.hidden_calculations)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(db_error)?
+    .into_iter()
+    .collect();
+    let mut sorted = HashSet::new();
+    let mut records = Vec::new();
+    for (i, rule) in settings.filters.iter().chain(&settings.sorts).enumerate() {
+        let kind = kinds.get(&rule.property_id).ok_or_else(invalid_view)?;
+        if i < settings.filters.len() {
+            if !filter_valid(kind, rule) {
+                return Err(invalid_view());
+            }
+        } else if !sorted.insert(rule.property_id)
+            || !rule.value.is_empty()
+            || !matches!(rule.operator.as_str(), "asc" | "desc")
+        {
+            return Err(invalid_view());
+        }
+        let option = if rule.operator == "has" {
+            let option = rule.value.parse::<Uuid>().map_err(|_| invalid_view())?;
+            sqlx::query("SELECT 1 FROM docs_property_options WHERE document_id=$1 AND source_id=$2 AND property_id=$3 AND id=$4")
+                .bind(doc).bind(source).bind(rule.property_id).bind(option)
+                .fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(invalid_view)?;
+            Some(option)
+        } else {
+            None
+        };
+        records.push((rule, kind, option));
+    }
+    if replay {
+        return Ok(());
+    }
+    let view: Uuid = if let Some(id) = id {
+        let updated = sqlx::query(
+            "UPDATE docs_views SET name=$5,search=$6,match_any=$7
+            WHERE document_id=$1 AND source_id=$2 AND id=$3 AND owner_id IS NOT DISTINCT FROM $4",
+        )
+        .bind(doc)
+        .bind(source)
+        .bind(id)
+        .bind(owner)
+        .bind(name)
+        .bind(&settings.search)
+        .bind(settings.match_any)
+        .execute(&mut **tx)
+        .await
+        .map_err(entry_error)?;
+        if updated.rows_affected() != 1 {
+            return Err(invalid_view());
+        }
+        sqlx::query(
+            "DELETE FROM docs_view_rules WHERE document_id=$1 AND source_id=$2 AND view_id=$3",
+        )
+        .bind(doc)
+        .bind(source)
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map_err(db_error)?;
+        id
+    } else {
+        sqlx::query_scalar(
+            "INSERT INTO docs_views(document_id,source_id,owner_id,kind,name,search,match_any)
+            VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id",
+        )
+        .bind(doc)
+        .bind(source)
+        .bind(owner)
+        .bind(&settings.kind)
+        .bind(name)
+        .bind(&settings.search)
+        .bind(settings.match_any)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(entry_error)?
+    };
+    for (i, (rule, kind, option)) in records.into_iter().enumerate() {
+        sqlx::query("INSERT INTO docs_view_rules(document_id,source_id,view_id,position,property_id,kind,operator,argument,option_id)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+            .bind(doc).bind(source).bind(view).bind(i as i32).bind(rule.property_id).bind(kind).bind(&rule.operator)
+            .bind(if option.is_some(){""}else{&rule.value}).bind(option)
+            .execute(&mut **tx).await.map_err(db_error)?;
+    }
+    Ok(())
+}

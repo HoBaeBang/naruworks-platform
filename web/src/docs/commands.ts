@@ -32,7 +32,15 @@ export type OptionDraft = { id?: string; name: string; stage?: Stage };
 export type PropertyValue = string | boolean | string[];
 export type AccessMode = 'inherit' | 'readOnly' | 'hidden';
 export type ButtonDefinition = { fieldId: string; argument: string; paused: boolean };
+export type ViewRule = { propertyId: string; operator: string; value: string };
+export type ViewSettings = {
+  kind: 'table'; name: string; search: string; matchAny: boolean;
+  filters: ViewRule[]; sorts: ViewRule[];
+};
+export type DatabaseView = { id: string; shared: boolean; settings: ViewSettings };
 export type DatabaseChange =
+  | { action: 'saveView'; viewId?: string; shared: boolean; settings: ViewSettings }
+  | { action: 'deleteView'; viewId: string; shared: boolean; confirm: true }
   | ({ action: 'saveButton'; propertyId?: string; name: string } & ButtonDefinition)
   | { action: 'runButton'; propertyId: string; rowId: string; confirm: true }
   | { action: 'verifyRow'; propertyId: string; rowId: string; expiresOn: string }

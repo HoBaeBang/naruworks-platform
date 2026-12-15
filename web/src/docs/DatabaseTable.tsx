@@ -15,6 +15,7 @@ import { StructureAccess } from './StructureAccess';
 import { StructureLock } from './StructureLock';
 import { DatabaseDisplay, InlineRow } from './DatabaseDisplay';
 import { sourceActive } from './SourceLinks';
+import { TableViews } from './TableViews';
 import './database.css';
 
 type Props = { linked?: boolean; embedded?: boolean; documentId: string; current?: Page; view: PageControls; ready: boolean };
@@ -68,6 +69,8 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
       if (!source?.sourceId || !visible || !writable) open(undefined);
     }
   }
+  const canShare = view.canEdit && !restricted && !structureLocked &&
+    (view.isOwner || properties.every(p => p.kind !== 'relation' || p.canRollup));
   const order = !embedded && canManage && source?.sourceId && properties.length > 1 && !current?.rowReadOnly && (
     <PropertyOrder key={source.sourceId} sourceId={source.sourceId} properties={properties} view={view} ready={ready} />
   );
@@ -292,69 +295,74 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
               </div>
             )}
           </div>
-          <div className="db-scroll">
-            <table
-              className="doc-database"
-              aria-label={embedded ? current.title : label('데이터베이스', 'Database')}
-              style={{ minWidth: 184 + 160 * properties.length }}
-            >
-              <thead>
-                <tr>
-                  <th scope="col">
-                    <Type aria-hidden size={16} />
-                    {label('제목', 'Title')}
-                  </th>
-                  {properties.map((prop) => (
-                    <th key={prop.id} scope="col">
-                      {canManage && !embedded ? (
-                        <button
-                          disabled={!ready}
-                          onClick={() => open({ mode: 'manage', propertyId: prop.id })}
-                        >
-                          {header(prop)}
-                        </button>
-                      ) : (
-                        header(prop)
-                      )}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {!rows.length && (
-                  <tr>
-                    <td colSpan={1 + properties.length}>
-                      <p>
-                        {view.canEdit
-                          ? label(
-                              '위의 행 추가를 눌러 첫 페이지를 만드세요.',
-                              'Select Add row above to create the first page.',
-                            )
-                          : label('아직 행이 없습니다.', 'No rows yet.')}
-                      </p>
-                    </td>
-                  </tr>
-                )}
-                {rows.map((row) => (
-                  <tr key={row.rowId}>
-                    <td>
-                      <a data-page-link="" href={'/docs/' + documentId + '/pages/' + row.id}>
-                        <FileText size={17} aria-hidden />
-                        {row.title}
-                        {row.rowReadOnly && <small>{label('읽기 전용', 'Read only')}</small>}
-                        {row.state === 'locked' && (
-                          <LockKeyhole size={15} aria-label={label('잠김', 'Locked')} />
-                        )}
-                      </a>
-                    </td>
-                    {properties.map((prop) => (
-                      <td key={prop.id}>{cell(row, prop)}</td>
+          <TableViews key={current.sourceId + ':' + accessSeq} source={current}
+            rows={rows} view={view} ready={ready} canShare={canShare}>
+            {(visibleRows) => (
+              <div className="db-scroll">
+                <table
+                  className="doc-database"
+                  aria-label={embedded ? current.title : label('데이터베이스', 'Database')}
+                  style={{ minWidth: 184 + 160 * properties.length }}
+                >
+                  <thead>
+                    <tr>
+                      <th scope="col">
+                        <Type aria-hidden size={16} />
+                        {label('제목', 'Title')}
+                      </th>
+                      {properties.map((prop) => (
+                        <th key={prop.id} scope="col">
+                          {canManage && !embedded ? (
+                            <button
+                              disabled={!ready}
+                              onClick={() => open({ mode: 'manage', propertyId: prop.id })}
+                            >
+                              {header(prop)}
+                            </button>
+                          ) : (
+                            header(prop)
+                          )}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {!visibleRows.length && (
+                      <tr>
+                        <td colSpan={1 + properties.length}>
+                          <p>
+                            {rows.length ? label('조건에 맞는 행이 없습니다.', 'No matching rows.') : view.canEdit
+                              ? label(
+                                  '위의 행 추가를 눌러 첫 페이지를 만드세요.',
+                                  'Select Add row above to create the first page.',
+                                )
+                              : label('아직 행이 없습니다.', 'No rows yet.')}
+                          </p>
+                        </td>
+                      </tr>
+                    )}
+                    {visibleRows.map((row) => (
+                      <tr key={row.rowId}>
+                        <td>
+                          <a data-page-link="" href={'/docs/' + documentId + '/pages/' + row.id}>
+                            <FileText size={17} aria-hidden />
+                            {row.title}
+                            {row.rowReadOnly && <small>{label('읽기 전용', 'Read only')}</small>}
+                            {row.state === 'locked' && (
+                              <LockKeyhole size={15} aria-label={label('잠김', 'Locked')} />
+                            )}
+                          </a>
+                        </td>
+                        {properties.map((prop) => (
+                          <td key={prop.id}>{cell(row, prop)}</td>
+                        ))}
+                      </tr>
                     ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </TableViews>
         </>
       )}
       {target?.mode === 'cell' && target.file ? (

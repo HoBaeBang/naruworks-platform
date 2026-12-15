@@ -19,6 +19,8 @@ pub(super) mod order;
 pub(super) mod records;
 #[path = "docs_relations.rs"]
 pub(super) mod relations;
+#[path = "docs_views.rs"]
+pub(in crate::persistence::docs_repo) mod views;
 
 fn invalid() -> DomainError {
     DomainError::Unprocessable {
@@ -61,7 +63,7 @@ fn valid(kind: &str, value: &PropertyValue) -> bool {
 pub(crate) enum Scope<'a> {
     Package,
     // 소유자와 복원 ZIP은 공유 회원의 제한을 적용하지 않는다.
-    Page(Option<Uuid>, Option<Uuid>, &'a DocumentHead),
+    Page(Option<Uuid>, Uuid, &'a DocumentHead),
 }
 
 // HTTP는 활성·잠금 트리에서 현재 원본·행과 본문에 표시할 직속 원본만 선택한다. 복원 ZIP은 비활성 가지도 담는다.
@@ -73,7 +75,7 @@ pub(crate) async fn load(
 ) -> Result<(), DomainError> {
     let reader = match scope {
         Scope::Package => None,
-        Scope::Page(_, actor, _) => actor,
+        Scope::Page(_, actor, head) => (!head.is_owner).then_some(actor),
     };
     links::load(tx, doc, pages, &scope).await?;
     let (sources, rows): (Vec<Uuid>, Vec<Uuid>) = match scope {
@@ -187,6 +189,7 @@ pub(crate) async fn load(
     }) {
         actions::load(tx, doc, &scope, &rows, &mut index, &visible).await?;
     }
+    views::load(tx, doc, &scope, &sources, &mut index).await?;
     if rows.is_empty() {
         return Ok(());
     }

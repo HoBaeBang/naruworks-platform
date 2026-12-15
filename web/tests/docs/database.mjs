@@ -67,6 +67,13 @@ export async function database(page, address, step, reader) {
   const guest = await reader();
   await guest.goto(source);
   await expect(button('행 추가', guest)).toHaveCount(0);
+  await expect(guest.locator('output')).toHaveText('보기 전용');
+  await guest.getByLabel('표 검색').fill('관람');
+  await expect(guest.getByRole('table').getByRole('link')).toHaveCount(1);
+  await expect(button('보기 설정', guest)).toBeEnabled();
+  await button('보기 설정', guest).press('Enter');
+  await expect(button('새 보기 저장', guest)).toHaveCount(0);
+  await expect(button('필터 추가', guest)).toBeEnabled();
   await link('관람 안내', guest.getByRole('table')).click();
   await expect(guest.locator('output')).toHaveText('보기 전용');
   await expect(guest.locator('.ProseMirror')).toHaveText('전시장은 오전 10시에 문을 엽니다.');

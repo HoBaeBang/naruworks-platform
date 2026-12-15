@@ -9,8 +9,12 @@ export async function databaseFiles(page, mobile, address, step) {
     if (process.env.DOCS_PAGE_SHOTS)
       await tab.screenshot({ path: process.env.DOCS_PAGE_SHOTS + '/' + name + '.png' });
   };
+  const press = async (target) => {
+    await expect(target).toBeEnabled();
+    await target.press('Enter');
+  };
   const submit = async (action, tab = page) => {
-    await button(action, dialog(tab)).press('Enter');
+    await press(button(action, dialog(tab)));
     await expect(dialog(tab)).toHaveCount(0);
     await saved(tab);
   };
@@ -32,7 +36,7 @@ export async function databaseFiles(page, mobile, address, step) {
   });
   const download = async (tab, name, expected) => {
     const event = tab.waitForEvent('download');
-    await button(name + ' 다운로드', tab).press('Enter');
+    await press(button(name + ' 다운로드', tab));
     const file = await event;
     expect(file.suggestedFilename()).toBe(name);
     expect(await readFile(await file.path(), 'utf8')).toBe(expected);
@@ -52,7 +56,7 @@ export async function databaseFiles(page, mobile, address, step) {
   await button('행 추가').click();
   await dialog().getByLabel('행 제목').fill('개막식');
   await submit('행 추가');
-  await button(add).press('Enter');
+  await press(button(add));
   await choose(page, '빈 파일.txt', '');
   await expect(button('파일 첨부', dialog())).toBeDisabled();
   await expect(dialog().getByRole('alert')).toBeVisible();
@@ -60,9 +64,12 @@ export async function databaseFiles(page, mobile, address, step) {
   step('업로드 오류 후 선택한 파일 보존');
   await choose(page, '진행 순서.txt', '무대 점검');
   await page.route('**/attachments?*', (route) => route.fulfill({ status: 500, json: {} }), { times: 1 });
-  await button('파일 첨부', dialog()).press('Enter');
+  await press(button('파일 첨부', dialog()));
   await expect(dialog().getByRole('alert')).toContainText('저장하지 못했습니다');
   await expect(dialog().getByLabel('파일 선택')).toHaveValue(/진행 순서.txt/);
+  // 오류 안내는 문서 재조회보다 먼저 표시된다. 재조회 중에는 제출할 수 없다.
+  await saved();
+
   step('응답 유실 후 같은 파일 재전송, 재열기와 다운로드');
   const attempts = [];
   await page.route('**/attachments?*', async (route) => {
@@ -74,7 +81,9 @@ export async function databaseFiles(page, mobile, address, step) {
   });
   await submit('파일 첨부');
   await page.unroute('**/attachments?*');
-  expect(attempts.length === 2 && attempts[0] === attempts[1]).toBe(true);
+  expect(attempts.length).toBe(2);
+  expect(attempts[0]).toBeTruthy();
+  expect(attempts[1] === attempts[0]).toBe(true);
   await page.reload();
   await saved();
   await download(page, '진행 순서.txt', '무대 점검');

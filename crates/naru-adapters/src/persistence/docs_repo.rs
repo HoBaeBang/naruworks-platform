@@ -602,12 +602,15 @@ impl DocsRepository for PgDocsRepository {
                 pages.push(page);
             }
         }
-        if let Some(page) = access.page_id {
+        if !page_state.inactive() {
             properties::load(
                 &mut tx,
                 access.document_id,
                 &mut pages,
-                properties::Scope::Page(page, (!head.is_owner).then_some(access.member_id)),
+                properties::Scope::Page(
+                    access.page_id,
+                    (!head.is_owner).then_some(access.member_id),
+                ),
             )
             .await?;
         }

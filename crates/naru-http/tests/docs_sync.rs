@@ -1108,3 +1108,11 @@ mod database_assignees;
 async fn docs_database_assignees_and_visibility() {
     isolated(database_assignees::verify).await;
 }
+
+#[path = "docs/database_inline.rs"]
+mod database_inline;
+
+#[tokio::test]
+async fn docs_database_inline() {
+    isolated_at(Some(20261215000011), database_inline::verify).await;
+}

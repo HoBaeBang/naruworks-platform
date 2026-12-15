@@ -1,5 +1,5 @@
 use super::*;
-use naru_core::application::docs::{Page, PageState};
+use naru_core::application::docs::{DatabaseChange, Page, PageState};
 
 fn invalid() -> DomainError {
     DomainError::Unprocessable {
@@ -22,8 +22,10 @@ pub(crate) async fn list(
     limited_sources: &[Uuid],
     limits: &naru_core::application::docs::RowLimits,
 ) -> Result<Vec<Page>, DomainError> {
+    // 이전 스키마로 저장된 원본도 이행 전후 같은 조회 경로에서 전체 페이지로 읽는다.
     let rows = sqlx::query(
         "SELECT p.id,p.parent_id,p.position,p.title,to_jsonb(p.state) AS state,
+                COALESCE((to_jsonb(d)->>'is_inline')::boolean,false) AS is_inline,
                 d.shared_structure_editable,d.structure_locked,COALESCE(d.id,r.source_id) AS source_id,t.id AS title_property_id,r.id AS row_id
          FROM docs_pages p
          LEFT JOIN docs_databases d ON d.document_id=p.document_id AND d.page_id=p.id
@@ -43,6 +45,7 @@ pub(crate) async fn list(
         let parent_id = row.get("parent_id");
         children.entry(parent_id).or_default().push(Page {
             state: row.get::<Json<PageState>, _>("state").0,
+            inline: row.get("is_inline"),
             effective: PageState::Active,
             properties: Vec::new(),
             values: Default::default(),
@@ -149,6 +152,62 @@ pub(super) async fn ensure_body_editable(
     Ok(())
 }
 
+// 요청과 승인 기록은 부모에 남기되, DB 명령의 실행 대상만 직속 원본으로 좁힌다.
+// 재전송은 표시 해제를 이미 승인한 경우에만 해제된 원본과의 연결을 인정한다.
+pub(super) async fn database_target(
+    tx: &mut Transaction<'_, Postgres>,
+    access: DocumentAccess,
+    operation: &BlockOperation,
+    replay: bool,
+) -> Result<Option<Uuid>, DomainError> {
+    use BlockOperation::*;
+    let doc = access.document_id;
+    let parent = access.page_id;
+    let (source, created) = match operation {
+        Database {
+            inline: true,
+            source_id,
+            change,
+        } => {
+            if !matches!(
+                change,
+                DatabaseChange::SetInline { inline: false }
+                    | DatabaseChange::SetValue { .. }
+                    | DatabaseChange::ClearValue { .. }
+                    | DatabaseChange::CreateProperty { .. }
+            ) {
+                return Err(database_guard());
+            }
+            (Some(*source_id), None)
+        }
+        CreateRow {
+            inline: true,
+            source_id,
+            ..
+        } => (Some(*source_id), None),
+        CreateDatabase {
+            inline: true, id, ..
+        } if replay => (None, Some(*id)),
+        _ => return Ok(parent),
+    };
+    let converted = replay
+        && matches!(
+            operation,
+            Database {
+                change: DatabaseChange::SetInline { inline: false },
+                ..
+            }
+        );
+    let target: Uuid = sqlx::query_scalar(
+        "SELECT d.page_id FROM docs_databases d JOIN docs_pages p ON p.document_id=d.document_id AND p.id=d.page_id
+         WHERE d.document_id=$1 AND (d.id=$2 OR d.page_id=$3) AND p.parent_id IS NOT DISTINCT FROM $4
+           AND (d.is_inline OR $5)"
+    ).bind(doc).bind(source).bind(created).bind(parent).bind(converted)
+        .fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(database_guard)?;
+    ensure_active(tx, doc, Some(target)).await?;
+    Ok(Some(target))
+}
+
 // 문서 잠금과 승인 순번 검사가 끝난 뒤 실행한다. 현재 페이지는 읽은 블록으로 한 번 더 확인한다.
 pub(super) async fn apply(
     tx: &mut Transaction<'_, Postgres>,
@@ -160,8 +219,11 @@ pub(super) async fn apply(
     let current = access.page_id;
     sqlx::query("SELECT 1 FROM docs_blocks WHERE document_id=$1 AND id=$2 AND page_id IS NOT DISTINCT FROM $3")
         .bind(doc).bind(change.block_id).bind(current).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(resync)?;
+    let current = database_target(tx, access, &change.operation, false).await?;
     match &change.operation {
-        BlockOperation::Database { source_id, change } => {
+        BlockOperation::Database {
+            source_id, change, ..
+        } => {
             properties::apply(
                 tx,
                 doc,
@@ -174,7 +236,9 @@ pub(super) async fn apply(
             .await?;
         }
         BlockOperation::CreatePage { id, title: name }
-        | BlockOperation::CreateDatabase { id, title: name }
+        | BlockOperation::CreateDatabase {
+            id, title: name, ..
+        }
         | BlockOperation::CreateRow {
             id, title: name, ..
         } => {
@@ -223,13 +287,13 @@ pub(super) async fn apply(
                 .execute(&mut **tx)
                 .await
                 .map_err(db_error)?;
-            } else if matches!(change.operation, BlockOperation::CreateDatabase { .. }) {
+            } else if let BlockOperation::CreateDatabase { inline, .. } = change.operation {
                 sqlx::query(
                     "WITH source AS (
-                        INSERT INTO docs_databases(document_id,page_id) VALUES ($1,$2) RETURNING id
+                        INSERT INTO docs_databases(document_id,page_id,is_inline) VALUES ($1,$2,$3) RETURNING id
                      ) INSERT INTO docs_properties(document_id,source_id,kind) SELECT $1,id,'title' FROM source",
                 )
-                .bind(doc).bind(id).execute(&mut **tx).await.map_err(db_error)?;
+                .bind(doc).bind(id).bind(inline).execute(&mut **tx).await.map_err(db_error)?;
             }
         }
         BlockOperation::SetPageState { id, state } => {

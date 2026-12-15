@@ -53,10 +53,10 @@ fn valid(kind: &str, value: &PropertyValue) -> bool {
 pub(crate) enum Scope {
     Package,
     // 소유자와 복원 ZIP은 공유 회원의 제한을 적용하지 않는다.
-    Page(Uuid, Option<Uuid>),
+    Page(Option<Uuid>, Option<Uuid>),
 }
 
-// HTTP는 활성·잠금 트리에서 현재 원본 또는 행만 선택한다. 복원 ZIP은 비활성 가지도 담는다.
+// HTTP는 활성·잠금 트리에서 현재 원본·행과 본문에 표시할 직속 원본만 선택한다. 복원 ZIP은 비활성 가지도 담는다.
 pub(crate) async fn load(
     tx: &mut Transaction<'_, Postgres>,
     doc: Uuid,
@@ -77,21 +77,25 @@ pub(crate) async fn load(
             pages.iter().filter_map(|p| p.row_id).collect(),
         ),
         Scope::Page(id, _) => {
-            let Some(page) = pages.iter().find(|p| p.id == id) else {
-                return Ok(());
-            };
-            let Some(source) = page.source_id else {
-                return Ok(());
-            };
-            let rows = match page.row_id {
-                Some(row) => vec![row],
-                None => pages
-                    .iter()
-                    .filter(|p| p.parent_id == Some(id) && p.source_id == Some(source))
-                    .filter_map(|p| p.row_id)
-                    .collect(),
-            };
-            (vec![source], rows)
+            let current = pages.iter().find(|p| Some(p.id) == id);
+            let tables: std::collections::HashSet<_> = pages
+                .iter()
+                .filter(|p| {
+                    p.title_property_id.is_some()
+                        && (Some(p.id) == id || (p.inline && p.parent_id == id))
+                })
+                .filter_map(|p| p.source_id)
+                .collect();
+            let rows = pages
+                .iter()
+                .filter(|p| Some(p.id) == id || p.source_id.is_some_and(|s| tables.contains(&s)))
+                .filter_map(|p| p.row_id)
+                .collect();
+            let mut sources: Vec<_> = tables.into_iter().collect();
+            if let Some(row) = current.filter(|p| p.row_id.is_some()) {
+                sources.extend(row.source_id);
+            }
+            (sources, rows)
         }
     };
     if sources.is_empty() {
@@ -383,6 +387,9 @@ pub(super) async fn apply(
         });
     }
     let result = match change {
+        SetInline { inline } => sqlx::query(
+            "UPDATE docs_databases SET is_inline=$3 WHERE document_id=$1 AND id=$2 AND is_inline<>$3"
+        ).bind(doc).bind(source).bind(inline).execute(&mut **tx).await,
         CreateProperty {
             kind,
             name: raw,

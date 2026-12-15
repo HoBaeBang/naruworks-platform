@@ -198,6 +198,8 @@ pub enum PropertyInput {
 #[serde(rename_all = "camelCase")]
 pub struct PageInfo {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    inline: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     columns_limited: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     rows_limited: bool,
@@ -459,6 +461,7 @@ pub async fn get_document(
         .await
         .map_err(|e| ApiError::from_domain(e, request_id))?;
     let page_info = |p: naru_core::application::docs::Page| PageInfo {
+        inline: p.inline,
         shared_structure_editable: p.shared_structure_editable,
         rows_limited: p.rows_limited,
         row_read_only: p.row_read_only,
@@ -816,6 +819,9 @@ pub enum DatabaseCommand {
     SetSharedStructure {
         editable: bool,
     },
+    SetInline {
+        inline: bool,
+    },
     SetStructureLock {
         locked: bool,
     },
@@ -879,6 +885,7 @@ impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
             DatabaseCommand::SetSharedStructure { editable } => {
                 Self::SetSharedStructure { editable }
             }
+            DatabaseCommand::SetInline { inline } => Self::SetInline { inline },
             DatabaseCommand::SetStructureLock { locked } => Self::SetStructureLock { locked },
             DatabaseCommand::CreateProperty {
                 kind,
@@ -946,15 +953,21 @@ impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockCommand {
     Database {
+        #[serde(default)]
+        inline: bool,
         #[serde(rename = "sourceId")]
         source_id: Uuid,
         change: DatabaseCommand,
     },
     CreateDatabase {
+        #[serde(default)]
+        inline: bool,
         id: Uuid,
         title: String,
     },
     CreateRow {
+        #[serde(default)]
+        inline: bool,
         id: Uuid,
         title: String,
         #[serde(rename = "sourceId")]
@@ -1120,16 +1133,25 @@ pub async fn edit_block(
         request_id: session.request_id.clone(),
     })?;
     let operation = match req.operation {
-        BlockCommand::Database { source_id, change } => BlockOperation::Database {
+        BlockCommand::Database {
+            source_id,
+            change,
+            inline,
+        } => BlockOperation::Database {
+            inline,
             source_id,
             change: change.into(),
         },
-        BlockCommand::CreateDatabase { id, title } => BlockOperation::CreateDatabase { id, title },
+        BlockCommand::CreateDatabase { id, title, inline } => {
+            BlockOperation::CreateDatabase { id, title, inline }
+        }
         BlockCommand::CreateRow {
+            inline,
             id,
             title,
             source_id,
         } => BlockOperation::CreateRow {
+            inline,
             id,
             title,
             source_id,

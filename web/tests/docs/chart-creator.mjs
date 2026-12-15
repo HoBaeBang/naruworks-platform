@@ -188,8 +188,31 @@ export async function chartCreator(page, mobile, address, step) {
   await expect(mobile.locator('body')).not.toContainText(/전시 A|민감한 초안/);
   step('영문 모바일 다크 모드와 제한된 행만 집계');
   await press('회원 메뉴', mobile);
+  const html = mobile.locator('html');
+  const english = button('EN', mobile);
+  const profile = '**/api/v1/account/profile';
+  // 문서 저장과 계정 설정 저장은 별개다. 언어 전환이 잠길 때까지 실제 테마 응답을 보류한다.
+  await mobile.route(
+    profile,
+    async (route) => {
+      const response = await route.fetch();
+      await expect(english).toBeDisabled();
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  const themeSaved = mobile.waitForResponse(profile);
   await press('어둡게', mobile);
+  expect((await themeSaved).ok()).toBe(true);
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  await expect(button('어둡게', mobile)).toHaveAttribute('aria-pressed', 'true');
+  await expect(english).toBeEnabled();
+  const languageSaved = mobile.waitForResponse(profile);
   await press('EN', mobile);
+  expect((await languageSaved).ok()).toBe(true);
+  await expect(html).toHaveAttribute('lang', 'en');
+  await expect(english).toHaveAttribute('aria-pressed', 'true');
+  await expect(html).toHaveAttribute('data-theme', 'dark');
   await expect(mobile.locator('output')).toHaveText('Saved');
   await button('Create chart', mobile).click();
   await dialog(mobile).getByRole('radio', { name: 'Donut chart' }).check();

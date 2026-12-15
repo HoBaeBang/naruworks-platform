@@ -47,6 +47,13 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
 ), new_options AS (
     INSERT INTO docs_property_options(document_id,id,source_id,property_id,kind,name,position,stage)
     SELECT $1,dst,source_id,property_id,kind,name,position,stage FROM option_ids
+), new_buttons AS (
+    -- 복제한 원본의 필드와 선택지만 사용한다. 검증과 실행 이력은 복제하지 않는다.
+    INSERT INTO docs_buttons(document_id,source_id,property_id,field_id,field_kind,argument,option_id,paused,defined_seq)
+    SELECT $1,p.source_id,p.dst,f.dst,b.field_kind,b.argument,o.dst,b.paused,$5
+    FROM properties p JOIN docs_buttons b ON b.document_id=$1 AND b.property_id=p.src
+    JOIN properties f ON f.src=b.field_id AND f.source_id=p.source_id
+    LEFT JOIN option_ids o ON o.src=b.option_id
 ), new_limits AS (
     -- 공유가 회수된 회원의 제한도 새 속성에 연결한다. 공유 허가 자체는 생성하지 않는다.
     INSERT INTO docs_column_limits(document_id,source_id,property_id,kind,member_id,mode,changed_seq)

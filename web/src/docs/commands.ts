@@ -14,7 +14,7 @@ export type Replace = {
   sources: boolean;
 };
 export type PageState = 'active' | 'locked' | 'archived' | 'trashed';
-export type PropertyKind = 'text' | 'number' | 'checkbox' | 'select' | 'multiSelect' | 'status'
+export type PropertyKind = 'button' | 'verification' | 'text' | 'number' | 'checkbox' | 'select' | 'multiSelect' | 'status'
   | 'date' | 'dateRange' | 'url' | 'email' | 'phone' | 'location' | 'place' | 'assignee' | 'file' | 'relation' | 'formula' | 'rollup' | keyof typeof rowRecords;
 export const rowRecords = {
   autoNumber: ['자동 번호', 'Auto number'],
@@ -31,7 +31,12 @@ export type Stage = keyof typeof stageNames.ko;
 export type OptionDraft = { id?: string; name: string; stage?: Stage };
 export type PropertyValue = string | boolean | string[];
 export type AccessMode = 'inherit' | 'readOnly' | 'hidden';
+export type ButtonDefinition = { fieldId: string; argument: string; paused: boolean };
 export type DatabaseChange =
+  | ({ action: 'saveButton'; propertyId?: string; name: string } & ButtonDefinition)
+  | { action: 'runButton'; propertyId: string; rowId: string; confirm: true }
+  | { action: 'verifyRow'; propertyId: string; rowId: string; expiresOn: string }
+  | { action: 'cancelVerification'; propertyId: string; rowId: string }
   | { action: 'saveCalculation'; propertyId?: string; kind: 'formula' | 'rollup'; name: string; expression: string; inputIds: string[] }
   | { action: 'deleteCalculation'; propertyId: string; confirm: true }
   | { action: 'createRelation'; targetId: string; name: string; inverseName: string }

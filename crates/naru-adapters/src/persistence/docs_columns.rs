@@ -81,7 +81,10 @@ pub(super) async fn authorize(
     }
     if head.rows.sources.contains(&source) {
         let row_id = match change {
-            ChangeRelations { row_id, .. }
+            RunButton { row_id, .. }
+            | VerifyRow { row_id, .. }
+            | CancelVerification { row_id, .. }
+            | ChangeRelations { row_id, .. }
             | SetValue { row_id, .. }
             | ClearValue { row_id, .. } => row_id,
             _ => return Err(pages::structure_forbidden()),
@@ -98,7 +101,10 @@ pub(super) async fn authorize(
         return Ok(());
     }
     let property = match change {
-        ChangeRelations { property_id, .. }
+        RunButton { property_id, .. }
+        | VerifyRow { property_id, .. }
+        | CancelVerification { property_id, .. }
+        | ChangeRelations { property_id, .. }
         | SetValue { property_id, .. }
         | ClearValue { property_id, .. } => property_id,
         _ => return Err(pages::structure_forbidden()),

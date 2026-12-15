@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Modal } from '../Common';
 import { fieldError, displayField, readLocation, writeLocation } from './propertyFields';
+import { ButtonEditor } from './PropertyAction';
 import { CalculationEditor, type Calculation } from './PropertyCalculation';
 import { RelationPicker, relationTargets } from './PropertyRelation';
 import { sourceActive } from './SourceLinks';
@@ -48,6 +49,8 @@ export function PropertyDialog({
   const value = row && prop ? row.values?.[prop.id] : undefined;
   const [base, review] = useState(view.headSeq);
   const [kind, choose] = useState<PropertyKind>(prop ? prop.kind : 'text');
+  const [button, setButton] = useState(prop && prop.button || { fieldId: '', argument: '', paused: false });
+  const titleId = view.pages.find(p => p.sourceId === sourceId && p.titlePropertyId)?.titlePropertyId;
   const calculating = kind === 'formula' || kind === 'rollup';
   const [calculation, setCalculation] = useState<Calculation>({
     expression: prop && prop.expression || '', inputIds: prop && prop.inputIds || [],
@@ -138,10 +141,15 @@ export function PropertyDialog({
     (kind === 'rollup' && calculation.inputIds.length !== (calculation.expression === 'count' ? 1 : 2)));
   const invalidDraft = relation
     ? cell ? !add.length && !remove.length : !targetId || !inverseName.trim() || !String(draft).trim()
-    : invalidCalculation || invalidOptions || inputError !== '' || !String(draft).trim();
+    : (kind === 'button' && (!button.fieldId || !button.argument.trim())) || invalidCalculation || invalidOptions || inputError !== '' || !String(draft).trim();
   function submit() {
     if (!deleting && invalidDraft) return;
     const definition = selectable ? { options } : {};
+    if (kind === 'button' && !deleting) {
+      send({ action: 'saveButton', name: String(draft).trim(), ...button,
+        ...(target.mode === 'manage' ? { propertyId: target.propertyId } : {}) });
+      return;
+    }
     if (calculating) {
       if (target.mode === 'manage' && deleting)
         send({ action: 'deleteCalculation', propertyId: target.propertyId, confirm: true });
@@ -166,6 +174,9 @@ export function PropertyDialog({
     else send({ action: 'renameProperty', ...definition, propertyId: target.propertyId, name: String(draft).trim() });
   }
   const message = () => {
+    if (error === 'BUTTON_IN_USE')
+      return label('버튼이 사용 중입니다. 버튼 설정에서 이 열이나 선택지를 먼저 변경하세요.',
+        'A button uses this field or option. Update the button first.');
     if (error === 'INVALID_CALCULATION')
       return label('식의 문법과 참조를 확인하세요. 참조 16개, 식 512자, 연산·항 128개, 괄호 등 중첩 16단계까지 지원합니다.',
         'Check syntax and references. Use up to 16 references, 512 characters, 128 terms and operators, and 16 nesting levels.');
@@ -191,7 +202,10 @@ export function PropertyDialog({
     ? mergeDefinition(original, local, definition, true)
     : undefined;
   function keepDraft(preferLocal: boolean) {
-    if (calculating && prop) {
+    if (kind === 'button') {
+      if (prop) edit(prop.name);
+      setButton(prop && prop.button || { fieldId: '', argument: '', paused: false });
+    } else if (calculating && prop) {
       edit(prop.name);
       setCalculation({ expression: prop.expression ?? '', inputIds: prop.inputIds ?? [] });
     } else if (relation && cell) select(originalIds);
@@ -282,6 +296,8 @@ export function PropertyDialog({
                   <option value="phone">{label('전화번호', 'Phone')}</option>
                   <option value="location">{label('위치', 'Location')}</option>
                   <option value="place">{label('장소', 'Place')}</option>
+                  <option value="verification">{label('검증', 'Verification')}</option>
+                  <option value="button">{label('버튼', 'Button')}</option>
                   <option value="formula">{label('수식', 'Formula')}</option>
                   <option value="rollup">{label('롤업', 'Rollup')}</option>
                   <option value="relation">{label('양방향 관계', 'Two-way relation')}</option>
@@ -297,7 +313,8 @@ export function PropertyDialog({
             )}
             {deleting && prop ? (
               <p>
-                {calculating ? label(
+                {kind === 'button' ? label('버튼과 모든 행의 실행 기록을 삭제합니다. 이미 변경한 값과 생성한 행은 남습니다.',
+                  'Delete this button and its history? Existing changes and rows will remain.') : calculating ? label(
                   '‘' + prop.name + '’ 속성과 계산 결과를 삭제합니다. 이 속성을 참조하는 계산에는 참조 오류가 표시됩니다.',
                   'Delete this property and its results? Calculations using it will show a missing reference.',
                 ) : relation ? label(
@@ -410,6 +427,11 @@ export function PropertyDialog({
                     )}
                   </label>
                 )}
+                {kind === 'button' && !restricted && !stale && titleId && (
+                  <ButtonEditor properties={properties} titleId={titleId} draft={button} disabled={saving} update={setButton} />
+                )}
+                {kind === 'verification' && <small>{label('행마다 검증할 때 직접 만료일을 선택합니다. 한국시간(KST)을 적용합니다.',
+                  'Choose an expiry date in Korea Standard Time (KST) when verifying each row.')}</small>}
                 {calculating && !restricted && !stale && (
                   <CalculationEditor properties={properties} rollup={kind === 'rollup'} draft={calculation} disabled={saving}
                     update={next => { setCalculation(next); fail(''); }} />
@@ -491,7 +513,8 @@ export function PropertyDialog({
                   disabled={!ready || saving}
                   onClick={() => keepDraft(true)}
                 >
-                  {calculating && target.mode === 'manage' ? label('최신 계산으로 다시 편집', 'Edit latest calculation') :
+                  {kind === 'button' ? label('최신 설정으로 다시 편집', 'Edit latest settings') :
+                    calculating && target.mode === 'manage' ? label('최신 계산으로 다시 편집', 'Edit latest calculation') :
                     relation && target.mode === 'manage' ? label('최신 속성 이름으로 다시 편집', 'Edit latest names') :
                     assigning || (relation && cell) ? label('최신 내용 확인 후 다시 선택', 'Review and select again') : merged?.conflict
                     ? label('충돌한 항목에 내 변경 적용', 'Use my changes for conflicts')

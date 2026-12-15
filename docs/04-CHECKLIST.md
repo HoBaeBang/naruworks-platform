@@ -318,6 +318,8 @@
 
 [#186](https://github.com/HoBaeBang/naruworks-platform/pull/186)에서 [양방향 관계](../web/tests/docs/database-relations.mjs)의 양쪽 속성 생성·개명·삭제, 행 검색과 다중 선택·해제, 모바일 상세 및 다른 기기와의 동기화를 검증했다. [통합 시험](../crates/naru-http/tests/docs/database_relations.rs)에서 양쪽 권한과 잠금, 숨긴 연결 보존, 동시 편집·재전송, 두 복제 방식과 복원 ZIP을 확인했다. 이 범위는 `DOC-B2`와 `DOC-B6`의 일부다.
 
+[#187](https://github.com/HoBaeBang/naruworks-platform/pull/187)에서 [수식과 관계 롤업](../web/tests/docs/database-calculations.mjs)의 입력, 다른 기기로 변경 전파, 숨긴 값 보호와 참조 오류 표시를 검증했다. [통합 시험](../crates/naru-http/tests/docs/database_calculations.rs)에서 순환·삭제·정밀도·깊이 오류, 권한과 재전송, 영향 없는 결과 보존, 두 방식의 복제와 복원 ZIP을 확인했다. 이 범위는 `DOC-B2`와 `DOC-B6`의 일부다.
+
 - [x] `DOC-B1`　인라인·전체 페이지 전환, 행 본문·배치, 여러 원본 연결과 이동, 데이터 포함·제외 복제, 구조 잠금 상태의 행 입력을 확인한다.
 - [ ] `DOC-B2`　스펙의 모든 속성에 대해 입력·수정·삭제·재열기를 검증한다. 양방향 관계와 수식·롤업의 변경 전파, 순환 참조·삭제·접근 제한을 확인한다.
 - [ ] `DOC-B6`　행·열 권한을 다르게 설정한 사용자로 조회·수정해 보고 집계·수식·검색·내보내기·실시간 응답·이력에서 제한한 값이 노출되지 않는지 확인한다.

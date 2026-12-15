@@ -123,7 +123,14 @@ impl PgDocsRepository {
         }
         let doc = access.document_id;
         if upload.target.is_some() {
-            blocks::check_database_replay(&mut tx, access, &head, &change.operation).await?;
+            blocks::check_database_replay(
+                &mut tx,
+                access,
+                &head,
+                &change.operation,
+                head.head_seq + 1,
+            )
+            .await?;
         } else {
             pages::ensure_body_editable(&mut tx, doc, access.page_id).await?;
         }

@@ -40,7 +40,11 @@ impl PgDocsRepository {
         let fingerprint = matches!(
             &change.operation,
             BlockOperation::Database {
-                change: DatabaseChange::SaveCalculation { .. }
+                change: DatabaseChange::RunButton { .. }
+                    | DatabaseChange::VerifyRow { .. }
+                    | DatabaseChange::CancelVerification { .. }
+                    | DatabaseChange::SaveButton { .. }
+                    | DatabaseChange::SaveCalculation { .. }
                     | DatabaseChange::DeleteCalculation { .. }
                     | DatabaseChange::ChangeRelations { .. }
                     | DatabaseChange::CreateRelation { .. }
@@ -84,7 +88,7 @@ impl PgDocsRepository {
                 });
             }
             // 승인 응답이 유실된 사이 권한이 줄어들었을 수 있다.
-            check_database_replay(&mut tx, access, &head, &change.operation).await?;
+            check_database_replay(&mut tx, access, &head, &change.operation,row.get("seq")).await?;
             if head.rows.seq>0 {
                 rows::check_replay(&mut tx,access,&head,&change.operation).await?;
             }
@@ -238,6 +242,7 @@ pub(super) async fn check_database_replay(
     access: DocumentAccess,
     head: &DocumentHead,
     operation: &BlockOperation,
+    approved: i64,
 ) -> Result<(), DomainError> {
     let doc = access.document_id;
     let target = pages::database_target(tx, access, operation, head, true).await?;
@@ -258,6 +263,19 @@ pub(super) async fn check_database_replay(
         } => {
             if links::is_link_change(change) {
                 return links::edit(tx, access, head, *source_id, change, true).await;
+            }
+            if properties::actions::handles(change) {
+                pages::ensure_active(tx, doc, access.page_id).await?;
+                return properties::actions::edit(
+                    tx,
+                    access,
+                    head,
+                    target.ok_or_else(invalid)?,
+                    *source_id,
+                    change,
+                    Some(approved),
+                )
+                .await;
             }
             columns::authorize(tx, doc, *source_id, access.member_id, change, head).await?;
             if properties::relations::handles(change) {
@@ -287,9 +305,12 @@ pub(super) async fn check_database_replay(
                     properties::calculations::define(tx, doc, *source_id, change, head, true)
                         .await?;
                 }
-                MoveProperty { .. } | SetInline { .. } | CreateProperty { .. }
-                    if *inline || !matches!(change, CreateProperty { .. }) =>
-                {
+                MoveProperty { .. }
+                | SetInline { .. }
+                | CreateProperty { .. }
+                | SaveButton { .. }
+                | RenameProperty { .. }
+                | DeleteProperty { .. } => {
                     pages::ensure_active(tx, doc, target).await?;
                     properties::order::authorize(
                         tx,

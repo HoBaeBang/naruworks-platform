@@ -91,7 +91,40 @@ pub struct OptionDraft {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct Button {
+    pub field_id: Uuid,
+    pub argument: String,
+    pub paused: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Verification {
+    pub actor: String,
+    pub at: String,
+    pub expires_on: String,
+    pub cancelled: bool,
+    pub expired: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_ms: Option<i64>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ButtonRun {
+    pub actor: String,
+    pub at: String,
+    pub execution_id: Uuid,
+    pub field_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_row_id: Option<Uuid>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct Property {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button: Option<Button>,
     #[serde(skip)]
     pub can_rollup: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -166,6 +199,27 @@ pub enum DatabaseChange {
     SetStructureLock {
         locked: bool,
     },
+    SaveButton {
+        property_id: Option<Uuid>,
+        name: String,
+        field_id: Uuid,
+        argument: String,
+        paused: bool,
+    },
+    VerifyRow {
+        row_id: Uuid,
+        property_id: Uuid,
+        expires_on: String,
+    },
+    CancelVerification {
+        row_id: Uuid,
+        property_id: Uuid,
+    },
+    RunButton {
+        row_id: Uuid,
+        property_id: Uuid,
+        confirm: bool,
+    },
     SaveCalculation {
         property_id: Option<Uuid>,
         kind: String,
@@ -233,6 +287,10 @@ pub enum DatabaseChange {
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub verifications: std::collections::BTreeMap<Uuid, Verification>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub button_runs: std::collections::BTreeMap<Uuid, Vec<ButtonRun>>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub files: std::collections::BTreeMap<Uuid, Attachment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

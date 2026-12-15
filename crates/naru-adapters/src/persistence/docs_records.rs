@@ -20,7 +20,7 @@ pub(crate) async fn edit_page(
     Ok(())
 }
 
-fn member(name: Option<&str>, withdrawn: bool) -> String {
+pub(super) fn member(name: Option<&str>, withdrawn: bool) -> String {
     if withdrawn {
         return "탈퇴 회원".into();
     }

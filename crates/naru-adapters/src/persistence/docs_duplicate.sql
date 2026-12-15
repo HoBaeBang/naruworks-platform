@@ -27,14 +27,18 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
     JOIN sources h ON h.src=l.host_id JOIN sources t ON t.src=l.target_id
     WHERE l.document_id=$1 ORDER BY l.position
 ), properties AS MATERIALIZED (
-    SELECT p.id AS src,gen_random_uuid() AS dst,s.dst AS source_id,p.kind,p.name,p.position,t.dst AS target_id,p.inverse_id
+    SELECT p.id AS src,gen_random_uuid() AS dst,s.dst AS source_id,p.kind,p.name,p.position,t.dst AS target_id,p.inverse_id,p.expression,p.input_ids
     FROM sources s JOIN docs_properties p ON p.document_id=$1 AND p.source_id=s.src
     LEFT JOIN sources t ON t.src=p.target_id
     WHERE p.kind<>'relation' OR t.dst IS NOT NULL
 ), new_properties AS (
     -- position은 자동 발급된다. 원본의 표시 순서대로 제목을 포함한 새 속성을 넣는다.
-    INSERT INTO docs_properties(document_id,id,source_id,kind,name,target_id,inverse_id)
-    SELECT $1,p.dst,p.source_id,p.kind,p.name,p.target_id,i.dst
+    INSERT INTO docs_properties(document_id,id,source_id,kind,name,target_id,inverse_id,expression,input_ids)
+    SELECT $1,p.dst,p.source_id,p.kind,p.name,p.target_id,i.dst,p.expression,
+           CASE WHEN p.input_ids IS NOT NULL THEN ARRAY(
+               SELECT COALESCE(c.dst,gen_random_uuid()) FROM unnest(p.input_ids) WITH ORDINALITY u(id,n)
+               LEFT JOIN properties c ON c.src=u.id ORDER BY u.n
+           ) END
     FROM properties p LEFT JOIN properties i ON i.src=p.inverse_id ORDER BY p.position
 ), option_ids AS MATERIALIZED (
     SELECT o.id AS src,gen_random_uuid() AS dst,p.source_id,p.dst AS property_id,

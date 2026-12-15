@@ -21,6 +21,7 @@ pub struct RowLimits {
 
 #[derive(Clone)]
 pub struct DocumentHead {
+    pub hidden_calculations: Vec<Uuid>,
     pub rows: RowLimits,
     pub limited_sources: Vec<Uuid>,
     pub column_seq: i64,
@@ -91,6 +92,12 @@ pub struct OptionDraft {
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Property {
+    #[serde(skip)]
+    pub can_rollup: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expression: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub input_ids: Vec<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -158,6 +165,17 @@ pub enum DatabaseChange {
     },
     SetStructureLock {
         locked: bool,
+    },
+    SaveCalculation {
+        property_id: Option<Uuid>,
+        kind: String,
+        name: String,
+        expression: String,
+        input_ids: Vec<Uuid>,
+    },
+    DeleteCalculation {
+        property_id: Uuid,
+        confirm: bool,
     },
     CreateRelation {
         target_id: Uuid,

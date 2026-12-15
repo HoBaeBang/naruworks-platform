@@ -198,6 +198,10 @@ pub(super) async fn database_target(
                 DatabaseChange::SetInline { inline: false }
                     | DatabaseChange::SetValue { .. }
                     | DatabaseChange::ClearValue { .. }
+                    | DatabaseChange::SaveCalculation {
+                        property_id: None,
+                        ..
+                    }
                     | DatabaseChange::CreateRelation { .. }
                     | DatabaseChange::ChangeRelations { .. }
                     | DatabaseChange::CreateProperty { .. }

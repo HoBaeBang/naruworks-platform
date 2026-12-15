@@ -452,3 +452,17 @@ body.doc-checking-row dialog {
 .db-relation-options input {
   flex-shrink: 0;
 }
+
+.db-calculation-value {
+  font-variant-numeric: tabular-nums;
+}
+.db-calculation-error {
+  color: var(--nw-status-danger);
+  font-size: 14px;
+  word-break: keep-all;
+}
+.db-form small {
+  line-height: 1.5;
+  color: var(--nw-text-muted);
+  word-break: keep-all;
+}

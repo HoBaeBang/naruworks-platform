@@ -1,8 +1,12 @@
 use super::*;
 use naru_core::application::docs::{DatabaseChange, Page, Property, PropertyValue};
 use std::collections::HashMap;
+#[path = "docs_arithmetic.rs"]
+mod arithmetic;
 #[path = "docs_assignees.rs"]
 pub(super) mod assignees;
+#[path = "docs_calculations.rs"]
+pub(super) mod calculations;
 #[path = "docs_fields.rs"]
 mod fields;
 #[path = "docs_options.rs"]
@@ -52,10 +56,10 @@ fn valid(kind: &str, value: &PropertyValue) -> bool {
     }
 }
 
-pub(crate) enum Scope {
+pub(crate) enum Scope<'a> {
     Package,
     // 소유자와 복원 ZIP은 공유 회원의 제한을 적용하지 않는다.
-    Page(Option<Uuid>, Option<Uuid>),
+    Page(Option<Uuid>, Option<Uuid>, &'a DocumentHead),
 }
 
 // HTTP는 활성·잠금 트리에서 현재 원본·행과 본문에 표시할 직속 원본만 선택한다. 복원 ZIP은 비활성 가지도 담는다.
@@ -63,11 +67,11 @@ pub(crate) async fn load(
     tx: &mut Transaction<'_, Postgres>,
     doc: Uuid,
     pages: &mut [Page],
-    scope: Scope,
+    scope: Scope<'_>,
 ) -> Result<(), DomainError> {
     let reader = match scope {
         Scope::Package => None,
-        Scope::Page(_, actor) => actor,
+        Scope::Page(_, actor, _) => actor,
     };
     links::load(tx, doc, pages, &scope).await?;
     let (sources, rows): (Vec<Uuid>, Vec<Uuid>) = match scope {
@@ -79,7 +83,7 @@ pub(crate) async fn load(
                 .collect(),
             pages.iter().filter_map(|p| p.row_id).collect(),
         ),
-        Scope::Page(id, _) => {
+        Scope::Page(id, _, _) => {
             let current = pages.iter().find(|p| Some(p.id) == id);
             let mut tables: std::collections::HashSet<_> = pages
                 .iter()
@@ -146,10 +150,15 @@ pub(crate) async fn load(
                     .map_err(db_error)?
                     .map(|j| j.0)
                     .unwrap_or_default(),
+                can_rollup: false,
+                expression: None,
+                input_ids: Vec::new(),
                 target_id: None,
                 inverse_id: None,
                 inverse_name: None,
-                read_only: automatic || prop.get::<bool, _>("read_only"),
+                read_only: automatic
+                    || calculations::computed(prop.get("kind"))
+                    || prop.get::<bool, _>("read_only"),
                 id: prop.get("id"),
                 kind: prop.get("kind"),
                 name: prop.get("name"),
@@ -160,6 +169,13 @@ pub(crate) async fn load(
         .any(|p| p.properties.iter().any(|prop| prop.kind == "relation"))
     {
         relations::load(tx, doc, reader, &rows, &mut index, &mut visible).await?;
+    }
+    if index.values().any(|p| {
+        p.properties
+            .iter()
+            .any(|prop| calculations::computed(&prop.kind) || prop.kind == "relation")
+    }) {
+        calculations::load(tx, doc, &scope, &rows, &mut index).await?;
     }
     if rows.is_empty() {
         return Ok(());
@@ -272,7 +288,7 @@ pub(super) async fn cell_kind(
             message: "행의 페이지 상태를 확인해 주세요.".into(),
         });
     }
-    if kind == "relation" || records::computed(&kind) {
+    if calculations::computed(&kind) || kind == "relation" || records::computed(&kind) {
         return Err(invalid());
     }
     Ok(kind)
@@ -493,6 +509,9 @@ pub(super) async fn apply(
             message: "데이터베이스 구조 잠금을 해제한 뒤 속성을 변경해 주세요.".into(),
         });
     }
+    if matches!(change, SaveCalculation { .. } | DeleteCalculation { .. }) {
+        return calculations::define(tx, doc, source, change, head, false).await;
+    }
     let result = match change {
         SetInline { inline } => sqlx::query(
             "UPDATE docs_databases SET is_inline=$3 WHERE document_id=$1 AND id=$2 AND is_inline<>$3"
@@ -533,7 +552,7 @@ pub(super) async fn apply(
         } => {
             let kind: String = sqlx::query_scalar(
                 "UPDATE docs_properties SET name=$4
-                 WHERE document_id=$1 AND source_id=$2 AND id=$3 AND kind NOT IN ('title','relation') RETURNING kind",
+                 WHERE document_id=$1 AND source_id=$2 AND id=$3 AND kind NOT IN ('title','relation','formula','rollup') RETURNING kind",
             )
             .bind(doc)
             .bind(source)
@@ -582,7 +601,7 @@ pub(super) async fn apply(
             }
             sqlx::query(
                 "DELETE FROM docs_properties
-                 WHERE document_id=$1 AND source_id=$2 AND id=$3 AND kind NOT IN ('title','relation')",
+                 WHERE document_id=$1 AND source_id=$2 AND id=$3 AND kind NOT IN ('title','relation','formula','rollup')",
             )
             .bind(doc)
             .bind(source)

@@ -20,14 +20,29 @@ impl PgDocsRepository {
         change: BlockChange,
     ) -> Result<BlockApproval, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
-        let (file, head) = self.authorize(&mut tx, access, true).await?;
+        let (file, mut head) = self.authorize(&mut tx, access, true).await?;
+        if !head.is_owner
+            && matches!(
+                change.operation,
+                BlockOperation::Database { .. }
+                    | BlockOperation::CreateRow { .. }
+                    | BlockOperation::DuplicatePage { .. }
+                    | BlockOperation::MovePage { .. }
+                    | BlockOperation::RenamePage { .. }
+                    | BlockOperation::SetPageState { .. }
+            )
+        {
+            properties::calculations::restrictions(&mut tx, access, &mut head).await?;
+        }
         let id = access.document_id;
         let operation = serde_json::to_string(&change.operation).map_err(|_| invalid())?;
         // 셀 원문을 변경 이력에 중복 저장하지 않는다. 기존 이력의 재전송도 허용한다.
         let fingerprint = matches!(
             &change.operation,
             BlockOperation::Database {
-                change: DatabaseChange::ChangeRelations { .. }
+                change: DatabaseChange::SaveCalculation { .. }
+                    | DatabaseChange::DeleteCalculation { .. }
+                    | DatabaseChange::ChangeRelations { .. }
                     | DatabaseChange::CreateRelation { .. }
                     | DatabaseChange::EditRelation { .. }
                     | DatabaseChange::DeleteRelation { .. }
@@ -105,6 +120,9 @@ impl PgDocsRepository {
         }
         if page_command {
             pages::apply(&mut tx, access, &head, &change).await?;
+            if properties::calculations::affects_inputs(&change.operation) {
+                properties::calculations::refresh(&mut tx, id, &change.operation).await?;
+            }
             created_block_id = None;
             body = String::new();
         } else if let BlockOperation::Undo { target_seq } | BlockOperation::Redo { target_seq } =
@@ -256,6 +274,19 @@ pub(super) async fn check_database_replay(
             }
             use DatabaseChange::*;
             match change {
+                SaveCalculation { .. } | DeleteCalculation { .. } => {
+                    pages::ensure_active(tx, doc, target).await?;
+                    properties::order::authorize(
+                        tx,
+                        doc,
+                        *source_id,
+                        target.ok_or_else(invalid)?,
+                        head.is_owner,
+                    )
+                    .await?;
+                    properties::calculations::define(tx, doc, *source_id, change, head, true)
+                        .await?;
+                }
                 MoveProperty { .. } | SetInline { .. } | CreateProperty { .. }
                     if *inline || !matches!(change, CreateProperty { .. }) =>
                 {

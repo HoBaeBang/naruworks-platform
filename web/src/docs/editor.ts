@@ -41,6 +41,9 @@ export type FindControls = {
   result?: 'stale' | 'invalid' | 'done';
 };
 export type Property = {
+  expression?: string;
+  inputIds?: string[];
+  canRollup?: boolean;
   targetId?: string;
   inverseId?: string;
   inverseName?: string;

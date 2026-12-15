@@ -27,12 +27,15 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
     JOIN sources h ON h.src=l.host_id JOIN sources t ON t.src=l.target_id
     WHERE l.document_id=$1 ORDER BY l.position
 ), properties AS MATERIALIZED (
-    SELECT p.id AS src,gen_random_uuid() AS dst,s.dst AS source_id,p.kind,p.name,p.position
+    SELECT p.id AS src,gen_random_uuid() AS dst,s.dst AS source_id,p.kind,p.name,p.position,t.dst AS target_id,p.inverse_id
     FROM sources s JOIN docs_properties p ON p.document_id=$1 AND p.source_id=s.src
+    LEFT JOIN sources t ON t.src=p.target_id
+    WHERE p.kind<>'relation' OR t.dst IS NOT NULL
 ), new_properties AS (
     -- position은 자동 발급된다. 원본의 표시 순서대로 제목을 포함한 새 속성을 넣는다.
-    INSERT INTO docs_properties(document_id,id,source_id,kind,name)
-    SELECT $1,dst,source_id,kind,name FROM properties ORDER BY position
+    INSERT INTO docs_properties(document_id,id,source_id,kind,name,target_id,inverse_id)
+    SELECT $1,p.dst,p.source_id,p.kind,p.name,p.target_id,i.dst
+    FROM properties p LEFT JOIN properties i ON i.src=p.inverse_id ORDER BY p.position
 ), option_ids AS MATERIALIZED (
     SELECT o.id AS src,gen_random_uuid() AS dst,p.source_id,p.dst AS property_id,
            o.kind,o.name,o.position,o.stage
@@ -63,6 +66,13 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
     SELECT $1,r.source_id,r.dst,o.property_id,o.kind,o.dst
     FROM row_ids r JOIN docs_option_values v ON v.document_id=$1 AND v.row_id=r.src
     JOIN option_ids o ON o.src=v.option_id AND o.source_id=r.source_id
+), new_edges AS (
+    -- 새 속성 ID의 대소 관계는 원본과 다를 수 있으므로 두 방향 중 하나를 다시 선택한다.
+    INSERT INTO docs_relation_edges(document_id,source_id,property_id,row_id,target_id,inverse_id,related_id)
+    SELECT $1,p.source_id,p.dst,r.dst,p.target_id,i.dst,t.dst
+    FROM properties p JOIN properties i ON i.src=p.inverse_id AND p.dst<i.dst
+    JOIN docs_relation_values v ON v.document_id=$1 AND v.property_id=p.src
+    JOIN row_ids r ON r.src=v.row_id JOIN row_ids t ON t.src=v.related_id
 ), new_files AS (
     INSERT INTO docs_property_files(document_id,source_id,row_id,property_id,attachment_id)
     SELECT $1,r.source_id,r.dst,p.dst,f.attachment_id FROM row_ids r

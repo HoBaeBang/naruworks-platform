@@ -177,6 +177,12 @@ impl From<OptionInput> for naru_core::application::docs::OptionDraft {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PropertyInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inverse_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inverse_name: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     options: Vec<OptionInfo>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -488,6 +494,9 @@ pub async fn get_document(
                         stage: o.stage,
                     })
                     .collect(),
+                target_id: prop.target_id,
+                inverse_id: prop.inverse_id,
+                inverse_name: prop.inverse_name,
                 read_only: prop.read_only,
                 id: prop.id,
                 kind: prop.kind,
@@ -846,6 +855,37 @@ pub enum DatabaseCommand {
     SetStructureLock {
         locked: bool,
     },
+    CreateRelation {
+        #[serde(rename = "targetId")]
+        target_id: Uuid,
+        name: String,
+        #[serde(rename = "inverseName")]
+        inverse_name: String,
+    },
+    EditRelation {
+        #[serde(rename = "targetId")]
+        target_id: Uuid,
+        #[serde(rename = "propertyId")]
+        property_id: Uuid,
+        name: String,
+        #[serde(rename = "inverseName")]
+        inverse_name: String,
+    },
+    DeleteRelation {
+        #[serde(rename = "targetId")]
+        target_id: Uuid,
+        #[serde(rename = "propertyId")]
+        property_id: Uuid,
+        confirm: bool,
+    },
+    ChangeRelations {
+        #[serde(rename = "propertyId")]
+        property_id: Uuid,
+        #[serde(rename = "rowId")]
+        row_id: Uuid,
+        add: Vec<Uuid>,
+        remove: Vec<Uuid>,
+    },
     CreateProperty {
         kind: String,
         name: String,
@@ -917,6 +957,46 @@ impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
             DatabaseCommand::UnlinkSource { target_id } => Self::UnlinkSource { target_id },
             DatabaseCommand::SetInline { inline } => Self::SetInline { inline },
             DatabaseCommand::SetStructureLock { locked } => Self::SetStructureLock { locked },
+            DatabaseCommand::CreateRelation {
+                target_id,
+                name,
+                inverse_name,
+            } => Self::CreateRelation {
+                target_id,
+                name,
+                inverse_name,
+            },
+            DatabaseCommand::EditRelation {
+                target_id,
+                property_id,
+                name,
+                inverse_name,
+            } => Self::EditRelation {
+                target_id,
+                property_id,
+                name,
+                inverse_name,
+            },
+            DatabaseCommand::DeleteRelation {
+                target_id,
+                property_id,
+                confirm,
+            } => Self::DeleteRelation {
+                target_id,
+                property_id,
+                confirm,
+            },
+            DatabaseCommand::ChangeRelations {
+                property_id,
+                row_id,
+                add,
+                remove,
+            } => Self::ChangeRelations {
+                property_id,
+                row_id,
+                add,
+                remove,
+            },
             DatabaseCommand::CreateProperty {
                 kind,
                 name,

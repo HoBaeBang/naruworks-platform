@@ -81,7 +81,9 @@ pub(super) async fn authorize(
     }
     if head.rows.sources.contains(&source) {
         let row_id = match change {
-            SetValue { row_id, .. } | ClearValue { row_id, .. } => row_id,
+            ChangeRelations { row_id, .. }
+            | SetValue { row_id, .. }
+            | ClearValue { row_id, .. } => row_id,
             _ => return Err(pages::structure_forbidden()),
         };
         let allowed: bool = sqlx::query_scalar(
@@ -96,7 +98,9 @@ pub(super) async fn authorize(
         return Ok(());
     }
     let property = match change {
-        SetValue { property_id, .. } | ClearValue { property_id, .. } => property_id,
+        ChangeRelations { property_id, .. }
+        | SetValue { property_id, .. }
+        | ClearValue { property_id, .. } => property_id,
         _ => return Err(pages::structure_forbidden()),
     };
     // 불허한 열과 존재하지 않는 열을 같은 응답으로 처리한다.

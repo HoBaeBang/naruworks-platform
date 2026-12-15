@@ -91,6 +91,12 @@ pub struct OptionDraft {
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Property {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inverse_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inverse_name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<PropertyOption>,
     #[serde(skip)]
@@ -152,6 +158,28 @@ pub enum DatabaseChange {
     },
     SetStructureLock {
         locked: bool,
+    },
+    CreateRelation {
+        target_id: Uuid,
+        name: String,
+        inverse_name: String,
+    },
+    EditRelation {
+        target_id: Uuid,
+        property_id: Uuid,
+        name: String,
+        inverse_name: String,
+    },
+    DeleteRelation {
+        target_id: Uuid,
+        property_id: Uuid,
+        confirm: bool,
+    },
+    ChangeRelations {
+        property_id: Uuid,
+        row_id: Uuid,
+        add: Vec<Uuid>,
+        remove: Vec<Uuid>,
     },
     CreateProperty {
         kind: String,

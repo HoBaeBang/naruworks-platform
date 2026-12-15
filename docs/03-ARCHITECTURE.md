@@ -437,6 +437,16 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 4. `GET /api/v1/docs/documents/{id}?pageId={pageId}`의 `pages`에 현재 원본의 추가 속성 목록 `properties`(`id`, `kind`, `name`)과 행별 `values`(속성 ID에서 값으로의 대응)를 넣는다. DB 화면에서는 자체 원본과 직접 연결한 원본의 활성·잠금 행을 읽고, 행 상세는 자기 값만 읽는다. 문서 루트와 본문에서는 직속 인라인 원본에 한해 볼 수 있는 열과 행 값을 함께 받는다. 그 밖의 원본과 복원 목록에는 속성과 값을 보내지 않는다. 빈 목록과 빈 값 맵은 생략한다. 복원 ZIP의 `document.json`은 같은 승인 순번의 전체 원본과 비활성 행까지 보존한다.
 5. 현재 드라이브 권한과 페이지 상태를 검사한다. 잠금·보관·휴지통 행에 값이 남아 있으면 속성 삭제를 409로 거부한다. 삭제를 확정하면 해당 속성의 값도 같은 트랜잭션에서 삭제한다. 속성 명령은 본문 실행 취소 이력에서 제외한다. 같은 변경 재전송에는 최초 승인 순번을 반환하고 다른 요청의 ID 재사용과 오래된 기준 순번은 409로 거부한다. [편집창](../web/src/docs/PropertyDialog.tsx)은 최신 내용을 확인하기 전에는 재저장을 막고 입력을 유지한다.
 
+**4.4 양방향 관계 속성**
+
+1. [관계 이행](../crates/naru-adapters/migrations/20261215000015_docs_relations.sql)은 `docs_properties.kind='relation'`일 때만 `target_id`와 `inverse_id`를 받는다. 서로 다른 두 원본의 속성이 같은 문서에서 정확히 서로를 가리키도록 복합 외래 키로 검사한다. `docs_relation_edges`는 작은 속성 UUID 쪽을 기준으로 행 쌍 한 건만 저장한다. `docs_relation_values` 뷰는 같은 연결을 양쪽에서 읽는다. 원본을 전환하는 `docs_database_links`와 별개다.
+2. 기존 `POST /api/v1/docs/documents/{id}/blocks`의 `database` 명령에서 `createRelation`은 `targetId`, `name`, `inverseName`을 받는다. 두 열을 함께 만들고 양쪽에 새 속성 ID를 발급한다. `editRelation`은 같은 필드와 `propertyId`로 이름만 바꾼다. `deleteRelation`은 `targetId`, `propertyId`, `confirm:true`로 두 열과 연결을 모두 삭제한다. 잠금·보관·휴지통 상태인 행의 연결이 남아 있으면 409다. 일반 속성의 값 설정·지우기·개명·삭제 명령으로 관계를 바꿀 수 없다.
+3. 원본·인라인·연결한 표와 해당 행 상세는 `changeRelations`에 `propertyId`, `rowId`, 추가할 상대 행 `add`와 해제할 상대 행 `remove`를 보낸다. 두 배열 전체에서 중복 없이 한 개 이상을 지정한다. [저장소](../crates/naru-adapters/src/persistence/docs_relations.rs)는 문서 잠금 아래에서 양쪽 원본과 상위 경로·행·열을 검사한다. 다른 문서·원본의 ID, 중복 연결, 없는 연결 해제는 422다. 일부만 변경해도 숨긴 연결은 그대로 둔다. 변경된 양쪽 행에 같은 승인 순번과 각자의 수정 속성 ID를 기록한다. 한 건이라도 실패하면 전체를 되돌린다.
+4. 구조 변경에는 양쪽의 구조 편집 권한과 잠금 해제가 필요하다. 내용만 편집하거나 구조가 잠긴 경우에도 양쪽 셀이 쓰기 가능하면 행 연결을 바꿀 수 있다. 요청 지문은 변경 ID와 명령의 SHA-256이다. 재전송도 공유 및 양쪽 권한을 다시 확인한 뒤 같은 요청에는 최초 승인 순번만 돌려준다. 다른 요청의 ID 재사용이나 오래된 순번의 신규 변경은 409다.
+5. 전체·증분 조회에서 `properties`는 `targetId`, `inverseId`, `inverseName`을, 행별 `values`는 허용된 상대 행 ID 배열을 제공한다. [관계 셀](../web/src/docs/PropertyRelation.tsx)은 현재 페이지 목록에서 제목과 주소를 읽는다. 상대 열을 숨기거나 상대 원본을 열 수 없으면 관계 정의와 값을 뺀다. 공유 회원에게는 상대 행 제한이 있을 때 해당 관계를 통한 마지막 수정자와 시각도 감춘다. 숨어 있는 행의 실제 순번과 전체 연결 수도 보내지 않는다.
+6. [복제](../crates/naru-adapters/src/persistence/docs_duplicate.sql)는 양쪽 원본이 범위에 포함될 때만 두 속성의 새 ID를 연결한다. 데이터 포함 시에는 새 행 ID와 속성 UUID 순서를 기준으로 연결을 다시 만든다. 소유자 복원 ZIP의 `document.json`에는 비활성 행도 원래 ID로 보존한다.
+7. 양방향 조회 자체는 계산 의존성이 없다. 후속 롤업·수식은 참조한 속성 ID를 별도로 보존하고 해당 ID가 사라지면 삭제된 참조 오류를 표시한다. 같은 이름으로 다시 만든 속성은 다른 ID를 받는다. 계산 간 순환 검사는 계산 기능 도입 시 적용한다.
+
 **4.4 첨부 속성**
 
 1. 기존 원본 명령의 `createProperty`에서 `kind:"file"`을 받는다. [마이그레이션](../crates/naru-adapters/migrations/20261215000014_docs_property_files.sql)은 `docs_property_files(document_id, row_id, property_id)`를 기본 키로 두고 한 셀에 원본 하나를 연결한다. 행과 속성은 같은 문서·원본에 속해야 한다. 속성 유형과 첨부의 문서 ID도 복합 외래 키로 검사한다.

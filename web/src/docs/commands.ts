@@ -15,7 +15,7 @@ export type Replace = {
 };
 export type PageState = 'active' | 'locked' | 'archived' | 'trashed';
 export type PropertyKind = 'text' | 'number' | 'checkbox' | 'select' | 'multiSelect' | 'status'
-  | 'date' | 'dateRange' | 'url' | 'email' | 'phone' | 'location' | 'place' | 'assignee' | 'file' | keyof typeof rowRecords;
+  | 'date' | 'dateRange' | 'url' | 'email' | 'phone' | 'location' | 'place' | 'assignee' | 'file' | 'relation' | keyof typeof rowRecords;
 export const rowRecords = {
   autoNumber: ['자동 번호', 'Auto number'],
   createdBy: ['생성자', 'Created by'],
@@ -32,6 +32,10 @@ export type OptionDraft = { id?: string; name: string; stage?: Stage };
 export type PropertyValue = string | boolean | string[];
 export type AccessMode = 'inherit' | 'readOnly' | 'hidden';
 export type DatabaseChange =
+  | { action: 'createRelation'; targetId: string; name: string; inverseName: string }
+  | { action: 'editRelation'; targetId: string; propertyId: string; name: string; inverseName: string }
+  | { action: 'deleteRelation'; targetId: string; propertyId: string; confirm: true }
+  | { action: 'changeRelations'; propertyId: string; rowId: string; add: string[]; remove: string[] }
   | { action: 'linkSource' | 'unlinkSource'; targetId: string }
   | { action: 'moveSource'; targetId: string; destinationId: string }
   | { action: 'setInline'; inline: boolean }

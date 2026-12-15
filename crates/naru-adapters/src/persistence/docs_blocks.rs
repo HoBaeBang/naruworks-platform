@@ -27,10 +27,14 @@ impl PgDocsRepository {
         let fingerprint = matches!(
             &change.operation,
             BlockOperation::Database {
-                change: DatabaseChange::SetValue {
-                    value: PropertyValue::Text(_) | PropertyValue::File { .. },
-                    ..
-                },
+                change: DatabaseChange::ChangeRelations { .. }
+                    | DatabaseChange::CreateRelation { .. }
+                    | DatabaseChange::EditRelation { .. }
+                    | DatabaseChange::DeleteRelation { .. }
+                    | DatabaseChange::SetValue {
+                        value: PropertyValue::Text(_) | PropertyValue::File { .. },
+                        ..
+                    },
                 ..
             }
         )
@@ -238,6 +242,18 @@ pub(super) async fn check_database_replay(
                 return links::edit(tx, access, head, *source_id, change, true).await;
             }
             columns::authorize(tx, doc, *source_id, access.member_id, change, head).await?;
+            if properties::relations::handles(change) {
+                return properties::relations::edit(
+                    tx,
+                    access,
+                    head,
+                    target.ok_or_else(invalid)?,
+                    *source_id,
+                    change,
+                    true,
+                )
+                .await;
+            }
             use DatabaseChange::*;
             match change {
                 MoveProperty { .. } | SetInline { .. } | CreateProperty { .. }

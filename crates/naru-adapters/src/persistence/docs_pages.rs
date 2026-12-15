@@ -171,7 +171,10 @@ pub(super) async fn database_target(
             linked: true,
             inline: false,
             source_id,
-            change: DatabaseChange::SetValue { .. } | DatabaseChange::ClearValue { .. },
+            change:
+                DatabaseChange::ChangeRelations { .. }
+                | DatabaseChange::SetValue { .. }
+                | DatabaseChange::ClearValue { .. },
         }
         | CreateRow {
             linked: true,
@@ -195,6 +198,8 @@ pub(super) async fn database_target(
                 DatabaseChange::SetInline { inline: false }
                     | DatabaseChange::SetValue { .. }
                     | DatabaseChange::ClearValue { .. }
+                    | DatabaseChange::CreateRelation { .. }
+                    | DatabaseChange::ChangeRelations { .. }
                     | DatabaseChange::CreateProperty { .. }
             ) {
                 return Err(database_guard());
@@ -247,6 +252,19 @@ pub(super) async fn apply(
         } => {
             if links::is_link_change(change) {
                 return links::edit(tx, access, head, *source_id, change, false).await;
+            }
+            if properties::relations::handles(change) {
+                columns::authorize(tx, doc, *source_id, access.member_id, change, head).await?;
+                return properties::relations::edit(
+                    tx,
+                    access,
+                    head,
+                    current.ok_or_else(invalid)?,
+                    *source_id,
+                    change,
+                    false,
+                )
+                .await;
             }
             properties::apply(
                 tx,

@@ -37,6 +37,18 @@ pub struct ColumnMember {
     pub limits: std::collections::BTreeMap<Uuid, String>,
 }
 
+pub struct HomeDocument {
+    pub id: Uuid,
+    pub title: String,
+    pub favorite: bool,
+}
+
+pub struct DocsHome {
+    pub first_visit: bool,
+    pub documents: Vec<HomeDocument>,
+}
+
+#[derive(Clone)]
 pub struct StorageFolder {
     pub id: Uuid,
     pub name: String,
@@ -823,6 +835,15 @@ pub trait DocsRepository: Send + Sync {
         access: DocumentAccess,
         query: &str,
     ) -> Result<Vec<MentionTarget>, DomainError>;
+    async fn home(&self, session: &SessionRecord) -> Result<DocsHome, DomainError>;
+    async fn favorite(&self, access: DocumentAccess, favorite: bool) -> Result<(), DomainError>;
+    async fn start(
+        &self,
+        session: &SessionRecord,
+        folder: Option<Uuid>,
+        copy_id: Option<Uuid>,
+        language: crate::domain::auth::Language,
+    ) -> Result<Uuid, DomainError>;
     async fn templates(
         &self,
         session: &SessionRecord,

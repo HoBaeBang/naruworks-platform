@@ -215,6 +215,14 @@ export PATH="$PWD/target/ff-tools/bin:$PATH"
 - 제목은 드라이브 항목 이름으로 관리한다. 소유자만 `expectedTitle`과 현재 이름이 일치할 때 변경할 수 있다. 빈 문서는 줄바꿈을 포함한 일반 텍스트 한 문단(UTF-8 64 KiB)으로 시작한다. `headSeq`는 본문의 승인 순번이다. 재열기와 용량 계산은 PostgreSQL의 문단을 사용한다.
 - 패키지 생성 전에는 `current_revision_id`가 비어 있다. 일반 파일 미리보기와 공개 링크는 제공하지 않는다. 공유받은 문서는 편집 또는 원문 읽기 권한이 있는 경우에만 열린다.
 
+**4.2 나루닥스 홈과 최초 생성**
+
+1. `GET /api/v1/docs/home`은 세션과 서비스 노출을 검사하고 `firstVisit`과 최근 8개 및 즐겨찾기의 합집합을 연 순서대로 반환한다. [홈 조회](../crates/naru-adapters/src/persistence/docs_home.rs)는 현재 소유자 상태, 회원 공유의 편집·다운로드 권한, 파일부터 상위 폴더까지의 휴지통 상태를 검사한다. 응답은 캐시하지 않는다. 열린 홈은 포커스 복귀 시와 화면이 보이는 동안 10초마다 세션 유휴 기한을 연장하지 않고 목록을 갱신한다. 조회가 실패하면 이전 목록을 숨긴다. 문서를 열 때 다시 권한을 확인한다.
+2. [마이그레이션](../crates/naru-adapters/migrations/20261215000024_docs_home.sql)은 기존 소유 문서의 수정 시각을 초기 열람 시각으로 사용한다. 기존 소유자, 저장 폴더가 등록된 회원과 편집 이력이 있는 회원은 최초 이용 대상에서 뺀다. 공유 수신 자체는 열람으로 세지 않는다. 이전에 별도 기록이 없던 읽기 전용 방문은 복원할 수 없다.
+3. 회원·문서별 `docs_visits`는 생성 시와 정상 열기 시 갱신한다. `afterSeq` 재조회는 제외한다. `PUT /api/v1/docs/documents/{id}/favorite`는 CSRF와 현재 열람 권한을 확인하고 본인의 `favorite`만 변경한다. 문서 삭제 시 열람 기록도 지운다.
+4. `POST /api/v1/docs/getting-started`는 CSRF 검증 후 `folderId`와 계정 언어를 사용한다. 계정 언어가 없을 때만 기기의 `english` 값을 따른다. `docs_starts`의 회원·요청 ID 고유 키에서 최초 이용은 `NULL`도 같은 값으로 취급한다. 일반 생성도 폴더 변경 전에 이 키를 선점한다. 도움말 사본은 매번 새 `copyId`를 발급하며 같은 요청의 재시도에는 재사용한다.
+5. 기존 생성 절차로 활성 폴더와 충돌 없는 파일명을 정하고 [내장 예제](../crates/naru-core/src/application/docs_guide.rs)의 블록·페이지·행·속성·보기와 최초 기록을 한 트랜잭션에 넣는다. [공용 보기](../crates/naru-adapters/src/persistence/docs_guide.rs)는 인라인 DB 하나의 속성과 집계 규칙을 참조한다. 실패하면 전부 되돌린다. 중복 요청은 기존 문서에 접근할 수 있을 때만 같은 ID를 돌려준다. 휴지통에 있으면 404, 영구 삭제되거나 일반 문서로 이미 시작한 경우에는 409를 반환한다. 문서가 삭제돼도 최초 기록과 사본 요청 키는 남긴다.
+
 **4.3 DOC-C2 내장 문서 템플릿**
 
 1. `GET /api/v1/docs/templates`는 로그인 세션과 나루닥스 이용 권한을 확인한다. [내장 목록](../crates/naru-core/src/application/docs_templates.rs)에서 언어와 버전이 포함된 ID, 언어, 제목, 설명, 문서 조회와 같은 형식의 블록을 반환한다. [미리보기](../web/src/docs/Templates.tsx)는 이 블록을 읽기 전용으로 그린다. 폴더와 파일을 만들거나 외부 서비스를 호출하지 않는다.
@@ -667,7 +675,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
     - 문서 조회 시 각 블록에 `checked`를 반환한다. `setChecked`는 목표 상태를 불리언으로 보낸다. 같은 `changeId` 재전송은 최초 승인을 반환하고 체크리스트 이외의 대상은 422로 거부한다.
     - `batch`는 `operation.ids`에 선택한 ID를 문서 순서대로 넣고 첫 ID를 `blockId`로 보낸다. `operation.command`는 `up`, `down`, `duplicate`, `delete`를 지원한다. `createdBlockId`는 `null`이다. 클라이언트는 변경 전 기준 순번으로 전체 블록을 다시 조회해 복제본 ID와 순서를 반영한다.
     - 문서 조회의 `undo`와 `redo`는 실행 가능한 대상의 `seq`·`blockId`를 반환하고 대상이 없거나 보기 전용이면 `null`을 반환한다. 취소·다시 실행 요청은 원본 `blockId`, 현재 `baseSeq`, 새 `changeId`와 `operation.action`, `operation.targetSeq`를 보낸다. 응답의 `seq`는 새 승인 순번이고 `createdBlockId`는 `null`이다.
-  - **나루닥스 첫 문서**　`GET/PUT /docs/storage-folder`, `GET /docs/templates`, `POST /docs/documents`(선택 항목 `templateId`), `PATCH /docs/documents/{id}`. 드라이브는 파일과 연결된 `documentId`로 연다.
+  - **나루닥스 첫 문서**　`GET /docs/home`, `POST /docs/getting-started`, `PUT /docs/documents/{id}/favorite`, `GET/PUT /docs/storage-folder`, `GET /docs/templates`, `POST /docs/documents`(선택 항목 `templateId`), `PATCH /docs/documents/{id}`. 드라이브는 파일과 연결된 `documentId`로 연다.
   - **복원 제안**　`POST /docs/documents/{id}/restore`.
   - **추가 설계 대상**　DB·보기·폼·권한·자동화, 댓글·제안·검색·알림, 가져오기·내보내기는 각 단계에서 OpenAPI와 권한별 응답을 먼저 정의한다. 실시간 메시지는 별도로 버전 관리한다.
   - **Admin**: `GET /admin/members` (**20명 고정 페이지네이션**), `PUT /admin/members/{id}/suspension`, `GET /admin/open-sources`, `PUT /admin/open-sources/{id}/visibility`, `GET/POST/PATCH/DELETE /admin/categories[/{id}]`, `GET /admin/service-assignments`, `PUT /admin/services/{id}/category`

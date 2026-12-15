@@ -1194,3 +1194,16 @@ async fn docs_database_view_charts_upgrade() {
 async fn docs_database_view_calendar_upgrade() {
     isolated_at(Some(20261215000020), database_views::calendar_upgrade).await;
 }
+
+#[path = "docs/home.rs"]
+mod home;
+
+#[tokio::test]
+async fn docs_home_first_visit_and_permissions() {
+    isolated(home::verify).await;
+}
+
+#[tokio::test]
+async fn docs_home_existing_documents() {
+    isolated_at(Some(20261215000023), home::upgrade).await;
+}

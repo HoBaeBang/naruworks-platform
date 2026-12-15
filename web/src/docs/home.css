@@ -1,0 +1,98 @@
+.docs-home {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--nw-border-subtle);
+  margin-bottom: 24px;
+}
+.with-templates .docs-home ~ .doc-templates {
+  grid-row: 2;
+}
+.docs-welcome {
+  margin-top: 16px;
+  background: var(--nw-bg-sidebar);
+  border-radius: 16px;
+  padding: clamp(16px, 3vw, 26px);
+}
+.docs-welcome h1 {
+  font-size: clamp(22px, 3vw, 28px);
+  line-height: 1.25;
+  margin-bottom: 8px;
+}
+.docs-welcome p {
+  color: var(--nw-text-secondary);
+  font-size: 15px;
+  word-break: keep-all;
+}
+.docs-confirm,
+.docs-switch,
+.docs-switch button,
+.docs-recents > div,
+.docs-recents a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.docs-confirm,
+.docs-switch {
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.docs-confirm .drive-btn:first-child {
+  flex: 1 1 210px;
+  justify-content: start;
+  background: var(--nw-bg-surface);
+}
+.docs-confirm span,
+.docs-recents span {
+  flex: 1;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.docs-switch button,
+.docs-recents button {
+  color: var(--nw-text-secondary);
+  padding: 10px;
+  border-radius: 9px;
+  text-align: left;
+}
+.docs-switch button:last-child {
+  margin-inline-start: auto;
+}
+.docs-switch button:is(:hover, [aria-pressed='true']),
+.docs-recents > div:hover {
+  background: var(--nw-bg-selected);
+}
+.docs-switch button[aria-pressed='true'],
+.docs-recents button[aria-pressed='true'],
+.docs-switch button:last-child {
+  color: var(--nw-accent-text);
+  font-weight: 600;
+}
+.docs-recents {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  margin-top: 8px;
+  gap: 4px 20px;
+}
+.docs-recents > div {
+  border-radius: 9px;
+  background: var(--nw-bg-sidebar);
+}
+.docs-recents a {
+  min-width: 0;
+  padding: 12px;
+  color: var(--nw-text-primary);
+  flex: 1;
+}
+.docs-home svg {
+  flex-shrink: 0;
+}
+@media (max-width: 600px) {
+  .docs-switch button:last-child {
+    margin-inline-start: 0;
+  }
+  .docs-confirm .drive-btn:first-child {
+    flex-basis: 100%;
+  }
+}

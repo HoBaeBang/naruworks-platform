@@ -613,24 +613,7 @@ pub(super) async fn insert_page(
     expected: Option<Uuid>,
     seq: i64,
 ) -> Result<Option<Uuid>, DomainError> {
-    if source_for_page(tx, doc, current).await? != expected {
-        return Err(database_guard());
-    }
-    if id == doc || id.is_nil() {
-        return Err(invalid());
-    }
-    sqlx::query(
-        "INSERT INTO docs_pages(document_id,id,parent_id,position,title)
-                SELECT $1,$2,$3,count(*)::int,$4 FROM docs_pages
-                WHERE document_id=$1 AND parent_id IS NOT DISTINCT FROM $3",
-    )
-    .bind(doc)
-    .bind(id)
-    .bind(current)
-    .bind(title(name)?)
-    .execute(&mut **tx)
-    .await
-    .map_err(entry_error)?;
+    insert_page_entry(tx, doc, current, id, name, expected).await?;
     sqlx::query(
         "INSERT INTO docs_blocks(document_id,page_id,id,position,body,last_seq)
                 VALUES ($1,$2,gen_random_uuid(),0,'',$3)",
@@ -650,10 +633,39 @@ pub(super) async fn insert_page(
                 .bind(source)
                 .bind(current)
                 .bind(id)
-                .bind(seq)
+                .bind((seq>0).then_some(seq))
                 .fetch_optional(&mut **tx)
                 .await
                 .map_err(db_error);
     }
     Ok(None)
+}
+
+pub(super) async fn insert_page_entry(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    current: Option<Uuid>,
+    id: Uuid,
+    name: &str,
+    expected: Option<Uuid>,
+) -> Result<(), DomainError> {
+    if source_for_page(tx, doc, current).await? != expected {
+        return Err(database_guard());
+    }
+    if id == doc || id.is_nil() {
+        return Err(invalid());
+    }
+    sqlx::query(
+        "INSERT INTO docs_pages(document_id,id,parent_id,position,title)
+                SELECT $1,$2,$3,count(*)::int,$4 FROM docs_pages
+                WHERE document_id=$1 AND parent_id IS NOT DISTINCT FROM $3",
+    )
+    .bind(doc)
+    .bind(id)
+    .bind(current)
+    .bind(title(name)?)
+    .execute(&mut **tx)
+    .await
+    .map_err(entry_error)?;
+    Ok(())
 }

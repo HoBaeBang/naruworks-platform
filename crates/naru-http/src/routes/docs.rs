@@ -1888,3 +1888,99 @@ pub async fn preview_pdf(
     )
         .into_response())
 }
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DocsHome {
+    first_visit: bool,
+    documents: Vec<HomeDocument>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct HomeDocument {
+    id: Uuid,
+    title: String,
+    favorite: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartGuide {
+    folder_id: Option<Uuid>,
+    /// 도움말에서 새 사본을 요청한 경우에만 보낸다. 재시도 시 같은 값을 사용한다.
+    copy_id: Option<Uuid>,
+    /// 계정에 언어 설정이 없을 때만 사용하는 기기 언어.
+    #[serde(default)]
+    english: bool,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Favorite {
+    favorite: bool,
+}
+
+#[utoipa::path(get,path="/api/v1/docs/home",tag="docs",responses((status=200,body=DocsHome,description="최초 이용 여부와 접근 가능한 최근 문서·즐겨찾기")))]
+pub async fn docs_home(
+    State(state): State<AppState>,
+    session: PollingSession,
+) -> Result<Response, ApiError> {
+    let home = repository(state, &session.request_id)?
+        .home(&session.context.session)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(DocsHome {
+            first_visit: home.first_visit,
+            documents: home
+                .documents
+                .into_iter()
+                .map(|doc| HomeDocument {
+                    id: doc.id,
+                    title: doc.title,
+                    favorite: doc.favorite,
+                })
+                .collect(),
+        }),
+    )
+        .into_response())
+}
+
+#[utoipa::path(post,path="/api/v1/docs/getting-started",tag="docs",request_body=StartGuide,responses((status=200,body=CreatedDocument,description="시작 문서 또는 같은 요청의 결과"),(status=409,description="이미 이용한 계정으로 최초 생성을 요청함")))]
+pub async fn start_guide(
+    State(state): State<AppState>,
+    session: CsrfVerifiedSession,
+    Json(req): Json<StartGuide>,
+) -> Result<Json<CreatedDocument>, ApiError> {
+    use naru_core::domain::auth::Language;
+    let language = session.context.settings.language.unwrap_or(if req.english {
+        Language::En
+    } else {
+        Language::Ko
+    });
+    let document_id = repository(state, &session.request_id)?
+        .start(
+            &session.context.session,
+            req.folder_id,
+            req.copy_id,
+            language,
+        )
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok(Json(CreatedDocument { document_id }))
+}
+
+#[utoipa::path(put,path="/api/v1/docs/documents/{id}/favorite",tag="docs",params(("id"=Uuid,Path,description="문서 ID")),request_body=Favorite,responses((status=200,body=Favorite,description="회원 본인의 즐겨찾기 상태")))]
+pub async fn set_favorite(
+    State(state): State<AppState>,
+    session: CsrfVerifiedSession,
+    Path(id): Path<Uuid>,
+    Json(req): Json<Favorite>,
+) -> Result<Json<Favorite>, ApiError> {
+    repository(state, &session.request_id)?
+        .favorite(access(id, &session.context), req.favorite)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok(Json(req))
+}

@@ -222,6 +222,9 @@
 
 [4.1 통합 검사](#41-문서-모델과-동시-편집-검증)의 임시 PostgreSQL 스키마에서만 나루닥스를 활성화한다. [새 문서](assets/first/create.png) → [편집](assets/first/editor.png) → [모바일 재열기](assets/first/mobile.png)를 확인한다. 운영 노출과 기존 문서 이관은 4.7에서 진행한다.
 
+- [ ] `FR-DOC-002` · `DOC-C2`　[첫 방문](assets/docs-start/start.png)에서 한·영 계정별로 폴더 확인 후 제목 없이 한 번만 생성하고 연다. 취소·빈 문서·일반 템플릿과 드라이브·공유·직접 주소에서는 안내 문서를 만들지 않는다.
+- [ ] `DOC-C1`　[홈 통합 검사](../crates/naru-http/tests/docs/home.rs)로 이전 스키마의 문서·제목 보존, 회원 분리, 중복 요청·실패 롤백, 권한 회수·서비스 숨김·상위 폴더 삭제를 검증한다. 영구 삭제 후 자동 생성되지 않고, 도움말 사본이 원본과 독립적인지 확인한다.
+- [ ] `DOC-B3·B4` · `DOC-C1`　[브라우저 검사](../web/tests/docs/getting-started.mjs)로 문장과 체크 항목 편집·자동 저장, 모바일 트리, 보드 이동과 표 값 수정, 캘린더·타임라인, 차트와 대시보드 합계, 최근 문서·즐겨찾기와 재열기를 검증한다. 격리된 PostgreSQL에서 `cargo test -p naru-http --test docs_sync docs_home`과 `cargo test -p naru-http --test docs_sync browser_live_getting_started -- --ignored`를 실행한다.
 - [x] `FR-DOC-002`　S-03에서 기본 폴더 제안·생성·선택·취소를 확인한다. 변경은 신규 문서만 대상으로 하며 기존 문서·공유받은 문서에는 폴더 선택을 강제하지 않는다.
 - [x] `FR-DOC-003` · `FR-DRV-005`　S-04에서 제목과 여러 줄의 본문을 저장한다. S-05에서 같은 문서 ID·제목·본문·승인 순번을 확인하고 언어·테마 변경 후 새로고침한다. 공통 저장 처리의 응답 유실 재시도와 충돌 보류는 4.1에서 검증한다.
 - [x] [편집 화면](assets/packages/editor.png)과 [모바일 화면](assets/packages/mobile.png)에서 소유자 복원 ZIP을 확인한다. 실제 브라우저에서 다운로드, 저장 승인 응답 유실 후 같은 ID 재시도, 모의 충돌 응답에 따른 보류와 ZIP 비활성화를 확인한다.

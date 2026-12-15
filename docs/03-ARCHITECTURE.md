@@ -568,7 +568,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 **4.5 원본별 개인·공용 표 보기**
 
 1. [보기 이행](../crates/naru-adapters/migrations/20261215000018_docs_views.sql)은 기본 표에 별도 레코드를 만들지 않는다. `docs_views`는 문서·원본·보기 ID로 식별한다. `owner_id`가 비어 있으면 공용이고 개인 보기에는 요청자의 회원 ID를 저장한다. 이름은 원본과 공개 범위별로 대소문자를 무시하고 중복을 막는다. `docs_view_rules`의 순서와 복합 외래 키로 정렬 우선순위, 속성·선택지 ID를 보존한다. 열이나 선택지를 지우면 참조한 조건만 사라진다.
-2. `POST /api/v1/docs/documents/{id}/blocks`의 `operation={action:"database",sourceId,change}`를 사용한다. 인라인과 연결한 표는 기존 `inline` 또는 `linked`를 지정한다. `saveView`는 `shared`와 `settings={kind:"table",name,search,matchAny,filters,sorts}`를 받고 수정할 때만 `viewId`를 넣는다. `deleteView`는 `shared`, `viewId`, `confirm:true`가 필요하다. 보기 이름은 한 줄 1~80자, 검색어와 필터 입력은 각각 200자까지다. 공용 검색어는 빈 문자열만 허용한다.
+2. `POST /api/v1/docs/documents/{id}/blocks`의 `operation={action:"database",sourceId,change}`를 사용한다. 인라인과 연결한 표는 기존 `inline` 또는 `linked`를 지정한다. `saveView`는 `shared`와 `settings={kind,name,search,matchAny,filters,sorts}`를 받고 수정할 때만 `viewId`를 넣는다. `deleteView`는 `shared`, `viewId`, `confirm:true`가 필요하다. 보기 이름은 한 줄 1~80자, 검색어와 필터 입력은 각각 200자까지다. 공용 검색어는 빈 문자열만 허용한다.
 3. [저장소](../crates/naru-adapters/src/persistence/docs_views.rs)는 문서 잠금 안에서 현재 편집 권한과 페이지 상태, 원본과 속성 참조, 개인 보기의 회원 일치를 검사한다. 공용 변경에는 구조 편집 권한과 잠금 해제도 필요하다. 조건은 `{propertyId,operator,value}` 배열로 필터와 정렬 각각 8개까지 받는다. 필터는 빈 값·값 있음, 포함·같음, 수치·날짜 대소, 선택지 ID, 체크·해제를 유형별로 검증한다. 정렬은 속성 중복 없이 `asc`나 `desc`를 지정한다. 잘못된 조건은 422, 기준 순번 충돌과 변경 ID의 다른 요청 재사용은 409다. 재전송도 현재 권한을 재검사한다.
 4. 전체·증분 조회의 `pages[].views`에는 해당 원본의 공용 보기와 요청자 개인 보기만 포함한다. 제한된 행·열과 관계·계산의 참조를 확인하고 접근할 수 없는 조건이 있으면 보기 전체를 제외한다. 행·열 제한이 적용된 원본은 공용 이름과 필터 문구도 숨긴다. 실시간 알림은 기존 승인 순번을 사용한다. `docs_changes`에는 변경 ID로 구분한 요청 해시만 기록하고 본문 실행 취소 대상에서 제외한다.
 5. [조회 처리](../web/src/docs/tableQuery.ts)는 서버가 허용한 행과 표시값에서만 검색·필터·정렬한다. [보기 선택](../web/src/docs/TableViews.tsx)은 탭에 원본별로 마지막 선택 ID만 남기고 다시 열 때 최신 응답에 없는 보기는 기본 표로 대체한다. [표](../web/src/docs/DatabaseTable.tsx)는 표시 순서가 바뀌어도 편집 대상 행과 속성을 ID로 찾는다.
@@ -580,6 +580,13 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 2. [서버](../crates/naru-adapters/src/persistence/docs_views.rs)는 문서 잠금 안에서 모든 참조를 원본·회원별로 검사한다. 그룹은 `group`, 집계는 `count`, `sum`, `average`, `min`, `max`로 저장하며 집계 규칙의 `value`는 빈 문자열이다. 같은 열에 같은 집계를 중복 지정할 수 없다. 개수 외의 집계는 숫자·자동 번호·수식·롤업에만 허용한다. 색 규칙은 기존 필터 조건과 `color` 값 `blue`, `green`, `amber`, `red`, `purple` 중 하나를 받는다.
 3. [그룹 처리](../web/src/docs/tableGroups.ts)는 조회가 허용된 셀에서만 검색·필터·정렬을 마친 뒤 같은 값을 모은다. 다중 선택과 관계는 표시 가능한 ID 조합별로 한 번만 센다. 수치 집계는 소수 자릿수를 맞춘 정수로 계산한다. 평균은 입력에서 가장 긴 소수부와 12자리 중 더 긴 쪽을 기준으로 삼고 정확히 절반이면 0에서 먼 쪽으로 반올림한다. 각 행은 위에서 처음 일치한 규칙의 색과 순번만 표시한다.
 4. [표](../web/src/docs/DatabaseTable.tsx)는 원본·인라인·연결한 표에 같은 로직을 적용한다. 집계 결과와 표시색은 저장하지 않는다. 실시간 갱신이나 권한 변경 후 새 응답으로 다시 계산하며 허용되지 않는 참조가 있는 보기는 전체를 제외한다. 속성·선택지 삭제 시 외래 키로 관련 조건만 제거한다. [복제](../crates/naru-adapters/src/persistence/docs_duplicate.sql)는 데이터 유무와 무관하게 공용 보기 규칙만 새 속성·선택지에 연결한다. 복원 ZIP에는 공용 설정의 원래 ID를 보존한다.
+
+**4.5 목록·갤러리·보드와 카드 이동**
+
+1. [보기 형식 이행](../crates/naru-adapters/migrations/20261215000020_docs_view_cards.sql)은 `docs_views.kind`의 허용값을 `table`, `list`, `gallery`, `board`로 넓힌다. [보기 저장](../crates/naru-adapters/src/persistence/docs_views.rs)은 기존 보기 ID를 유지해 형식을 수정한다. 보드에는 같은 원본에서 접근 가능한 `status` 또는 `select` 속성의 `groupBy`가 필요하다. 잘못된 형식이나 기준은 422로 거부한다. 두 복제 방식은 공용 보기의 형식과 새 기준 열 ID를 사용하고 복원 ZIP은 공용 보기의 원래 ID를 유지한다.
+2. [보기 전환](../web/src/docs/TableViews.tsx)은 같은 조회 결과에서 필터·다중 정렬·조건부 색을 유지한다. [그룹 처리](../web/src/docs/tableGroups.ts)는 보드에서만 먼저 전체 선택지와 미지정 열을 만든다. 조회가 허용된 행을 각각 한 번씩 배치하고 열과 전체를 집계한다. 열·선택지의 이름 변경은 ID에 영향을 주지 않는다. 사용 중인 선택지 삭제는 409로 거부한다. 기준 속성을 삭제하면 외래 키로 그룹 규칙이 사라지며 남아 있는 다른 속성으로 이동 명령을 보내지 않는다.
+3. [카드](../web/src/docs/CardViews.tsx)는 표의 셀 편집기와 행 상세 링크를 사용한다. 드래그 데이터에는 고정된 형식 표시만 넣고 시작한 보드에 행 ID와 기준 순번을 보관한다. 버튼과 드래그 모두 이동 확인 후 기존 `POST /api/v1/docs/documents/{id}/blocks`에 `database` 명령을 보낸다. 선택지로 옮길 때는 `setValue`의 `value`에 선택지 ID 하나를 배열로 담고, 미지정은 `clearValue`로 처리한다. 행 순서는 바꾸지 않는다.
+4. 원본·행 잠금과 행·열 쓰기 권한을 적용한다. 구조 잠금은 기존 셀 편집 규칙을 따른다. 권한 재확인 중에는 카드와 이동 창을 내리고 이전 초안을 폐기한다. 확인 중 순번이 바뀌면 제출을 막는다. 서버에서 경합하면 409를 반환하며, 응답 유실 시 같은 변경 ID를 재전송한다. 승인한 뒤 실시간 조회로 다른 기기와 모든 보기의 카드·셀·집계를 갱신한다.
 
 **후속 설계**
 

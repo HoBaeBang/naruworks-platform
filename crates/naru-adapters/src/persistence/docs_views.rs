@@ -186,7 +186,10 @@ pub(in crate::persistence::docs_repo) async fn edit(
         return Ok(());
     };
     let name = settings.name.trim();
-    if settings.kind != "table"
+    if !matches!(
+        settings.kind.as_str(),
+        "table" | "list" | "gallery" | "board"
+    ) || (settings.kind == "board" && settings.group_by.is_none())
         || !(1..=80).contains(&name.chars().count())
         || settings.name.contains(char::is_control)
         || settings.search.chars().count() > 200
@@ -255,7 +258,9 @@ pub(in crate::persistence::docs_repo) async fn edit(
                     && matches!(rule.operator.as_str(), "asc" | "desc")
                     && sorted.insert(rule.property_id)
             }
-            Purpose::Group => true,
+            Purpose::Group => {
+                settings.kind != "board" || matches!(kind.as_str(), "select" | "status")
+            }
             Purpose::Aggregate => {
                 plain
                     && aggregates.insert((rule.property_id, &rule.operator))
@@ -288,7 +293,7 @@ pub(in crate::persistence::docs_repo) async fn edit(
     }
     let view: Uuid = if let Some(id) = id {
         let updated = sqlx::query(
-            "UPDATE docs_views SET name=$5,search=$6,match_any=$7
+            "UPDATE docs_views SET name=$5,search=$6,match_any=$7,kind=$8
             WHERE document_id=$1 AND source_id=$2 AND id=$3 AND owner_id IS NOT DISTINCT FROM $4",
         )
         .bind(doc)
@@ -298,6 +303,7 @@ pub(in crate::persistence::docs_repo) async fn edit(
         .bind(name)
         .bind(&settings.search)
         .bind(settings.match_any)
+        .bind(&settings.kind)
         .execute(&mut **tx)
         .await
         .map_err(entry_error)?;

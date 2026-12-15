@@ -108,3 +108,25 @@ test('그룹·색은 보이는 연결과 표시값만 사용하고 위쪽 규칙
   expect(empty.groups.map(g => g.summary?.size)).toEqual([0, 0]);
   expect(empty.overall?.values[0].value).toBe('0');
 });
+
+test('보드 열은 빈 결과에도 정의 순서와 미지정 열을 유지하고 정렬은 열 안에서 적용한다', () => {
+  const basis: Property = { id: 'stage', name: '단계', kind: 'select',
+    options: [{ id: 'one', name: '검토' }, { id: 'two', name: '승인' }] };
+  const data = [row('나', { stage: ['two'], n: '7' }), row('가', { stage: ['two'], n: '2' }), row('다')];
+  const settings: Partial<ViewSettings> = { kind: 'board', groupBy: 'stage', sorts: [rule('n', 'asc')],
+    aggregates: [rule('n', 'sum')], colors: [{ ...rule('n', 'gt', '3'), color: 'green' }] };
+  const result = summarized(settings, [...fields, basis], data);
+  expect(result.groups.map(g => g.key)).toEqual(['one', 'two', 'empty']);
+  expect(result.groups.map(g => g.rows.map(r => r.rowId))).toEqual([[], ['가', '나'], ['다']]);
+  expect(result.groups[1].summary?.values[0].value).toBe('9');
+  expect(result.highlights.get('나')?.color).toBe('green');
+  const empty = summarized({ ...settings, search: '없음' }, [...fields, basis], data);
+  expect(empty.groups.map(g => g.summary?.name)).toEqual(['검토', '승인', '미지정']);
+  expect(empty.groups.map(g => g.summary?.size)).toEqual([0, 0, 0]);
+  const deleted = summarized(settings, fields, data);
+  expect(deleted.groups.map(g => g.key)).toEqual(['rows']);
+  for (const kind of ['list', 'gallery', 'board'] as const) {
+    for (const search of ['숨긴키', '원본키', '지문', '접근제한'])
+      expect(titles({ kind, search })).toEqual([]);
+  }
+});

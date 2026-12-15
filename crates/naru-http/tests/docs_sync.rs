@@ -1174,3 +1174,8 @@ async fn docs_database_views() {
 async fn docs_database_view_groups_upgrade() {
     isolated_at(Some(20261215000018), database_views::upgrade).await;
 }
+
+#[tokio::test]
+async fn docs_database_view_cards_upgrade() {
+    isolated_at(Some(20261215000019), database_views::cards_upgrade).await;
+}

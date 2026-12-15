@@ -62,6 +62,14 @@ export function groupRows(rows: Page[], source: Page, pages: Page[], fields: Pro
   const numericError = (row: Page, p: Property, text: string) =>
     category(p) === 'number' && !text && row.values?.[p.id] !== undefined;
 
+  // 보드에서는 검색 결과에 따라 열 순서나 드롭 대상이 바뀌지 않는다.
+  const board = settings.kind === 'board';
+  if (board && group) {
+    for (const o of group.options ?? [])
+      add(o.id, o.stage ? o.name + ' (' + stageNames[lang][o.stage] + ')' : o.name);
+    add('empty', lang === 'ko' ? '미지정' : 'Unassigned');
+  }
+
   function summarize(name: string, members: Page[]): Summary {
     const values = aggregates.flatMap(rule => {
       const prop = byId.get(rule.propertyId);
@@ -108,7 +116,7 @@ export function groupRows(rows: Page[], source: Page, pages: Page[], fields: Pro
       add(o.id, o.stage ? o.name + ' (' + stageNames[lang][o.stage] + ')' : o.name);
   }
   const groups = group ? [...buckets.values()].map(b => ({
-    key: b.key, rows: b.rows, summary: summarize(group.name + ' · ' + b.name, b.rows),
+    key: b.key, rows: b.rows, summary: summarize(board ? b.name : group.name + ' · ' + b.name, b.rows),
   })) : [{ key: 'rows', rows, summary: undefined }];
   const overall = group || aggregates.length ? summarize(lang === 'ko' ? '전체' : 'Total', rows) : undefined;
   return { groups, overall, highlights };

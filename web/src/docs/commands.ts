@@ -35,7 +35,7 @@ export type ButtonDefinition = { fieldId: string; argument: string; paused: bool
 export type RuleColor = 'blue' | 'green' | 'amber' | 'red' | 'purple';
 export type ViewRule = { color?: RuleColor; propertyId: string; operator: string; value: string };
 export type ViewSettings = {
-  kind: 'table'; name: string; search: string; matchAny: boolean;
+  kind: 'table' | 'list' | 'gallery' | 'board'; name: string; search: string; matchAny: boolean;
   filters: ViewRule[]; sorts: ViewRule[]; groupBy?: string;
   aggregates?: ViewRule[]; colors?: ViewRule[];
 };

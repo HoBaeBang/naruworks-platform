@@ -14,7 +14,7 @@ pub(super) async fn load(
     tx: &mut Transaction<'_, Postgres>,
     doc: Uuid,
     pages: &mut [Page],
-    scope: &properties::Scope,
+    scope: &properties::Scope<'_>,
 ) -> Result<(), DomainError> {
     let mut visible = HashSet::new();
     let mut hosts = HashMap::new();
@@ -24,7 +24,7 @@ pub(super) async fn load(
         {
             visible.insert(id);
             if matches!(scope, properties::Scope::Package)
-                || matches!(scope, properties::Scope::Page(Some(page), _) if *page == p.id)
+                || matches!(scope, properties::Scope::Page(Some(page), _, _) if *page == p.id)
             {
                 hosts.insert(id, index);
             }

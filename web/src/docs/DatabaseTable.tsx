@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeftRight, Paperclip, ArrowUpRight, LocateFixed, MapPin, UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
+import { Calculator, Sigma, ArrowLeftRight, Paperclip, ArrowUpRight, LocateFixed, MapPin, UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
 import { displayField } from './propertyFields';
 import { stageNames, rowRecords } from './commands';
 import type { Page, PageControls, Property } from './editor';
+import { CalculationCell } from './PropertyCalculation';
 import { RelationCell } from './PropertyRelation';
 import { FileCell, FileDialog } from './PropertyFile';
 import { PropertyDialog, type Target } from './PropertyDialog';
@@ -24,7 +25,7 @@ const timeFormat = (locale: string) => ({
 });
 const times = { ko: timeFormat('ko-KR'), en: timeFormat('en-US') };
 const icons = {
-  relation: ArrowLeftRight, file: Paperclip, text: Type, number: Hash, checkbox: SquareCheck, select: Tag, multiSelect: ListChecks, status: CircleDot,
+  formula: Calculator, rollup: Sigma, relation: ArrowLeftRight, file: Paperclip, text: Type, number: Hash, checkbox: SquareCheck, select: Tag, multiSelect: ListChecks, status: CircleDot,
   assignee: UserRoundCheck, autoNumber: ListOrdered, createdBy: UserRound, createdAt: Clock, editedBy: UserRoundPen, editedAt: History,
   date: CalendarDays, dateRange: CalendarRange, url: Link2, email: Mail, phone: Phone, location: LocateFixed, place: MapPin,
 };
@@ -99,6 +100,9 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
       />;
     }
     const value = row.values?.[prop.id];
+    if (prop.kind === 'formula' || prop.kind === 'rollup') {
+      return <CalculationCell value={typeof value === 'string' ? value : undefined} />;
+    }
     if (prop.kind in rowRecords) {
       if (value === '미확인' || typeof value !== 'string')
         return <div className="db-empty">{label('미확인', 'Unknown')}</div>;

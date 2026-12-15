@@ -1145,3 +1145,11 @@ mod database_relations;
 async fn docs_database_relations() {
     isolated_at(Some(20261215000014), database_relations::verify).await;
 }
+
+#[path = "docs/database_calculations.rs"]
+mod database_calculations;
+
+#[tokio::test]
+async fn docs_database_calculations() {
+    isolated_at(Some(20261215000015), database_calculations::verify).await;
+}

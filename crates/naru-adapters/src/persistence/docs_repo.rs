@@ -317,6 +317,7 @@ impl PgDocsRepository {
         Ok((
             file_id,
             DocumentHead {
+                hidden_calculations: Vec::new(),
                 rows: naru_core::application::docs::RowLimits {
                     seq: row_seq,
                     ..Default::default()
@@ -576,7 +577,10 @@ impl DocsRepository for PgDocsRepository {
         after: Option<i64>,
     ) -> Result<DocumentSnapshot, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
-        let (file_id, head) = self.authorize(&mut tx, access, false).await?;
+        let (file_id, mut head) = self.authorize(&mut tx, access, false).await?;
+        if !head.is_owner {
+            properties::calculations::restrictions(&mut tx, access, &mut head).await?;
+        }
         if after.is_some_and(|seq| !(0..=head.head_seq).contains(&seq)) {
             return Err(resync());
         }
@@ -638,6 +642,7 @@ impl DocsRepository for PgDocsRepository {
                 properties::Scope::Page(
                     access.page_id,
                     (!head.is_owner).then_some(access.member_id),
+                    &head,
                 ),
             )
             .await?;

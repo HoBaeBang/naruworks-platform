@@ -1266,6 +1266,7 @@ dependencies = [
  "image",
  "jsonwebtoken",
  "naru-core",
+ "num-bigint",
  "reqwest",
  "rustix",
  "serde",

@@ -177,6 +177,12 @@ impl From<OptionInput> for naru_core::application::docs::OptionDraft {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PropertyInfo {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    can_rollup: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expression: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    input_ids: Vec<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     target_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -494,6 +500,9 @@ pub async fn get_document(
                         stage: o.stage,
                     })
                     .collect(),
+                can_rollup: prop.can_rollup,
+                expression: prop.expression,
+                input_ids: prop.input_ids,
                 target_id: prop.target_id,
                 inverse_id: prop.inverse_id,
                 inverse_name: prop.inverse_name,
@@ -855,6 +864,20 @@ pub enum DatabaseCommand {
     SetStructureLock {
         locked: bool,
     },
+    SaveCalculation {
+        #[serde(rename = "propertyId")]
+        property_id: Option<Uuid>,
+        kind: String,
+        name: String,
+        expression: String,
+        #[serde(rename = "inputIds")]
+        input_ids: Vec<Uuid>,
+    },
+    DeleteCalculation {
+        #[serde(rename = "propertyId")]
+        property_id: Uuid,
+        confirm: bool,
+    },
     CreateRelation {
         #[serde(rename = "targetId")]
         target_id: Uuid,
@@ -957,6 +980,26 @@ impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
             DatabaseCommand::UnlinkSource { target_id } => Self::UnlinkSource { target_id },
             DatabaseCommand::SetInline { inline } => Self::SetInline { inline },
             DatabaseCommand::SetStructureLock { locked } => Self::SetStructureLock { locked },
+            DatabaseCommand::SaveCalculation {
+                property_id,
+                kind,
+                name,
+                expression,
+                input_ids,
+            } => Self::SaveCalculation {
+                property_id,
+                kind,
+                name,
+                expression,
+                input_ids,
+            },
+            DatabaseCommand::DeleteCalculation {
+                property_id,
+                confirm,
+            } => Self::DeleteCalculation {
+                property_id,
+                confirm,
+            },
             DatabaseCommand::CreateRelation {
                 target_id,
                 name,

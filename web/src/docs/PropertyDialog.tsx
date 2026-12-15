@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Modal } from '../Common';
 import { fieldError, displayField, readLocation, writeLocation } from './propertyFields';
+import { CalculationEditor, type Calculation } from './PropertyCalculation';
 import { RelationPicker, relationTargets } from './PropertyRelation';
 import { sourceActive } from './SourceLinks';
 import { AssigneePicker } from './AssigneePicker';
@@ -47,6 +48,10 @@ export function PropertyDialog({
   const value = row && prop ? row.values?.[prop.id] : undefined;
   const [base, review] = useState(view.headSeq);
   const [kind, choose] = useState<PropertyKind>(prop ? prop.kind : 'text');
+  const calculating = kind === 'formula' || kind === 'rollup';
+  const [calculation, setCalculation] = useState<Calculation>({
+    expression: prop && prop.expression || '', inputIds: prop && prop.inputIds || [],
+  });
   const relation = kind === 'relation';
   const [targetId, setTarget] = useState(prop && prop.targetId || '');
   const [inverseName, setInverse] = useState(prop && prop.inverseName || '');
@@ -129,12 +134,21 @@ export function PropertyDialog({
     edit(text);
     fail('');
   }
+  const invalidCalculation = calculating && (!calculation.expression.trim() || calculation.inputIds.includes('') ||
+    (kind === 'rollup' && calculation.inputIds.length !== (calculation.expression === 'count' ? 1 : 2)));
   const invalidDraft = relation
     ? cell ? !add.length && !remove.length : !targetId || !inverseName.trim() || !String(draft).trim()
-    : invalidOptions || inputError !== '' || !String(draft).trim();
+    : invalidCalculation || invalidOptions || inputError !== '' || !String(draft).trim();
   function submit() {
     if (!deleting && invalidDraft) return;
     const definition = selectable ? { options } : {};
+    if (calculating) {
+      if (target.mode === 'manage' && deleting)
+        send({ action: 'deleteCalculation', propertyId: target.propertyId, confirm: true });
+      else send({ action: 'saveCalculation', kind, name: String(draft).trim(), ...calculation,
+        ...(target.mode === 'manage' ? { propertyId: target.propertyId } : {}) });
+      return;
+    }
     if (relation) {
       const name = String(draft).trim();
       if (target.mode === 'cell') send({ action: 'changeRelations', propertyId: target.propertyId, rowId: target.rowId, add, remove });
@@ -152,6 +166,9 @@ export function PropertyDialog({
     else send({ action: 'renameProperty', ...definition, propertyId: target.propertyId, name: String(draft).trim() });
   }
   const message = () => {
+    if (error === 'INVALID_CALCULATION')
+      return label('식의 문법과 참조를 확인하세요. 참조 16개, 식 512자, 연산·항 128개, 괄호 등 중첩 16단계까지 지원합니다.',
+        'Check syntax and references. Use up to 16 references, 512 characters, 128 terms and operators, and 16 nesting levels.');
     if (error === 'ASSIGNEE_UNAVAILABLE')
       return label('담당자가 변경되었거나 접근할 수 없습니다. 다시 찾아 주세요.', 'The assignee changed or is unavailable. Search again.');
     if (error === 'OPTION_IN_USE')
@@ -174,7 +191,10 @@ export function PropertyDialog({
     ? mergeDefinition(original, local, definition, true)
     : undefined;
   function keepDraft(preferLocal: boolean) {
-    if (relation && cell) select(originalIds);
+    if (calculating && prop) {
+      edit(prop.name);
+      setCalculation({ expression: prop.expression ?? '', inputIds: prop.inputIds ?? [] });
+    } else if (relation && cell) select(originalIds);
     else if (relation && prop) {
       edit(prop.name);
       setInverse(prop.inverseName ?? '');
@@ -241,6 +261,7 @@ export function PropertyDialog({
                   onChange={(e) => {
                     const next = e.target.value as PropertyKind;
                     choose(next);
+                    setCalculation({ expression: next === 'rollup' ? 'count' : '', inputIds: [] });
                     update(next === 'status' ? [
                       { name: label('시작 전', 'Not started'), stage: 'todo' },
                       { name: label('진행 중', 'In progress'), stage: 'inProgress' },
@@ -261,6 +282,8 @@ export function PropertyDialog({
                   <option value="phone">{label('전화번호', 'Phone')}</option>
                   <option value="location">{label('위치', 'Location')}</option>
                   <option value="place">{label('장소', 'Place')}</option>
+                  <option value="formula">{label('수식', 'Formula')}</option>
+                  <option value="rollup">{label('롤업', 'Rollup')}</option>
                   <option value="relation">{label('양방향 관계', 'Two-way relation')}</option>
                   <option value="file">{label('첨부', 'File')}</option>
                   <option value="assignee">{label('담당자', 'Assignee')}</option>
@@ -274,7 +297,10 @@ export function PropertyDialog({
             )}
             {deleting && prop ? (
               <p>
-                {relation ? label(
+                {calculating ? label(
+                  '‘' + prop.name + '’ 속성과 계산 결과를 삭제합니다. 이 속성을 참조하는 계산에는 참조 오류가 표시됩니다.',
+                  'Delete this property and its results? Calculations using it will show a missing reference.',
+                ) : relation ? label(
                   '‘' + prop.name + '’과 ‘' + prop.inverseName + '’ 속성 및 양쪽의 모든 연결을 삭제합니다. 행과 본문은 남습니다. 실행 취소할 수 없습니다.',
                   'Remove both properties and all their links? Rows and content will remain. This cannot be undone.',
                 ) : kind in rowRecords ? label(
@@ -384,6 +410,10 @@ export function PropertyDialog({
                     )}
                   </label>
                 )}
+                {calculating && !restricted && !stale && (
+                  <CalculationEditor properties={properties} rollup={kind === 'rollup'} draft={calculation} disabled={saving}
+                    update={next => { setCalculation(next); fail(''); }} />
+                )}
                 {relation && !cell && (
                   <>
                     {target.mode === 'create' ? (
@@ -461,7 +491,8 @@ export function PropertyDialog({
                   disabled={!ready || saving}
                   onClick={() => keepDraft(true)}
                 >
-                  {relation && target.mode === 'manage' ? label('최신 속성 이름으로 다시 편집', 'Edit latest names') :
+                  {calculating && target.mode === 'manage' ? label('최신 계산으로 다시 편집', 'Edit latest calculation') :
+                    relation && target.mode === 'manage' ? label('최신 속성 이름으로 다시 편집', 'Edit latest names') :
                     assigning || (relation && cell) ? label('최신 내용 확인 후 다시 선택', 'Review and select again') : merged?.conflict
                     ? label('충돌한 항목에 내 변경 적용', 'Use my changes for conflicts')
                     : label('최신 내용 확인 후 입력 유지', 'Keep draft after review')}

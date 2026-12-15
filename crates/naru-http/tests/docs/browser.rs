@@ -456,6 +456,7 @@ enum Suite {
     DatabaseCards,
     DatabaseCalendar,
     DatabaseCharts,
+    ChartCreator,
     DatabaseDashboard,
     DatabaseInline,
     Concurrency,
@@ -629,6 +630,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             "databaseRecordsSuite": matches!(suite,Suite::DatabaseRecords),
             "databaseFilesSuite": matches!(suite,Suite::DatabaseFiles),
             "databaseDashboardSuite": matches!(suite,Suite::DatabaseDashboard),
+            "chartCreatorSuite": matches!(suite,Suite::ChartCreator),
             "databaseChartsSuite": matches!(suite,Suite::DatabaseCharts),
             "databaseCalendarSuite": matches!(suite,Suite::DatabaseCalendar),
             "databaseCardsSuite": matches!(suite,Suite::DatabaseCards),
@@ -787,6 +789,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 | Suite::DatabaseOptions
                 | Suite::DatabaseFiles
                 | Suite::DatabaseDashboard
+                | Suite::ChartCreator
                 | Suite::DatabaseCharts
                 | Suite::DatabaseCalendar
                 | Suite::DatabaseCards
@@ -833,4 +836,11 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
 async fn browser_live_getting_started() {
     assert!(std::env::var("DATABASE_URL").is_ok());
     super::isolated(async |pool, fixture| run(pool, fixture, Suite::GettingStarted).await).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_chart_creator() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    super::isolated(async |pool, fixture| run(pool, fixture, Suite::ChartCreator).await).await;
 }

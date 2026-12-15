@@ -33,6 +33,10 @@ export async function databaseCharts(page, mobile, address, step) {
       await submit('저장');
     }
   }
+  await press('차트 만들기', page, views());
+  await dialog().getByRole('radio', { name: '도넛 차트' }).check();
+  await expect(dialog()).toContainText('음수가 있어');
+  await page.keyboard.press('Escape');
   await layout('bar');
   await expect(chart().getByRole('table', { name: '정산액 · 합계' })).toBeVisible();
   await expect(chart().locator('tbody tr td:first-of-type')).toHaveText(['72', '48', '-24', '0', '—']);
@@ -112,10 +116,13 @@ export async function databaseCharts(page, mobile, address, step) {
   await open(source);
   await search(mobile).fill('회화');
   await expect(total(mobile)).toHaveText('72');
+  await press('차트 만들기', mobile, views(mobile));
+  await dialog(mobile).getByLabel('보기 이름').fill('열 권한 초안');
   await press('열 권한');
   await dialog().getByLabel('대상 열').selectOption({ label: '정산액' });
   await dialog().getByLabel('열 접근 범위').selectOption('hidden');
-  await checkPendingAccess(mobile, () => submit('열 권한 저장'), /정산액|분야별 정산/, '회화');
+  await checkPendingAccess(mobile, () => submit('열 권한 저장'), /정산액|분야별 정산/, '회화', '열 권한 초안');
+  await expect(dialog(mobile)).toHaveCount(0);
   await expect(panel(mobile).getByText(/^열 권한이 적용되어 있습니다/)).toBeVisible();
   await expect(panel(mobile)).not.toContainText(/정산액|분야별 정산|144/);
   await expect(chart(mobile)).toHaveCount(0);
@@ -148,9 +155,17 @@ export async function databaseCharts(page, mobile, address, step) {
   await expect(mobile.locator('.db-panel')).not.toContainText(/회화|정산액|분야별 정산/);
   step('지표 삭제 후 다른 집계가 있어도 재선택 전까지 표시하지 않음');
   await select('기본 표');
+  const other = await page.context().newPage();
+  await other.goto(url);
+  await saved(other);
+  await press('차트 만들기', other, views(other));
+  await expect(dialog(other)).toContainText('정산액');
   await press('정산액', page, table());
   await press('속성 삭제', page, dialog());
   await submit('삭제 확인');
+  await expect(dialog(other)).toHaveCount(0);
+  await expect(panel(other)).not.toContainText('정산액');
+  await other.close();
   await select('공용 · 분야별 정산');
   await page.reload();
   await saved();

@@ -175,6 +175,15 @@ pub struct ViewRule {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewWidget {
+    pub kind: String,
+    /// 이 보기의 집계 순번이다. 참조가 삭제된 경우 응답에서 생략한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<usize>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ViewSettings {
     pub kind: String,
     pub name: String,
@@ -188,6 +197,8 @@ pub struct ViewSettings {
     pub date_by: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aggregates: Vec<ViewRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub widgets: Vec<ViewWidget>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub colors: Vec<ViewRule>,
 }

@@ -448,6 +448,56 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         assert_eq!(actual["settings"], chart);
         assert!(actual["missingMetric"].is_null());
     }
+    let mut dashboard = chart.clone();
+    dashboard["kind"] = json!("dashboard");
+    dashboard["name"] = json!("비용 현황판");
+    dashboard["aggregates"].as_array_mut().unwrap().truncate(2);
+    dashboard["widgets"] = json!([{"kind":"bar","aggregate":0},{"kind":"number","aggregate":1},{"kind":"donut","aggregate":0}]);
+    for widgets in [
+        json!([]),
+        json!([{"kind":"line","aggregate":0}]),
+        json!([{"kind":"table","aggregate":1},{"kind":"line","aggregate":0}]),
+        json!([{"kind":"number","aggregate":2},{"kind":"bar","aggregate":0}]),
+        json!([{"kind":"line"},{"kind":"bar","aggregate":0}]),
+        json!(vec![dashboard["widgets"][0].clone(); 9]),
+    ] {
+        let mut bad = dashboard.clone();
+        bad["widgets"] = widgets;
+        check(&owner, db, save(true, &bad), 422).await;
+    }
+    let mut bad = dashboard.clone();
+    bad["kind"] = json!("bar");
+    check(&owner, db, save(true, &bad), 422).await;
+    check(&owner, db, lock(source, true), 200).await;
+    check(&owner, db, save(true, &dashboard), 409).await;
+    check(&owner, db, lock(source, false), 200).await;
+    check(&owner, db, save(true, &dashboard), 200).await;
+    let dashboard_id = views(&owner).await[4]["id"].clone();
+    dashboard["widgets"][0]["kind"] = json!("line");
+    let mut change_dashboard = save(true, &dashboard);
+    change_dashboard["change"]["viewId"] = dashboard_id.clone();
+    let current = request(db, change_dashboard.clone()).await;
+    let stale = request(db, change_dashboard).await;
+    assert_eq!(send(&owner, &current).await, 200);
+    assert_eq!(send(&owner, &current).await, 200);
+    assert_eq!(send(&guest, &stale).await, 409);
+    assert_eq!(
+        views(&guest).await.as_array().unwrap().last().unwrap()["settings"],
+        dashboard
+    );
+    let mut personal_board = dashboard.clone();
+    personal_board["name"] = json!("개인 현황판");
+    personal_board["search"] = json!("개인 대시보드 검색어");
+    check(&guest, db, save(false, &personal_board), 200).await;
+    let guest_dashboard = views(&guest)
+        .await
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(guest_dashboard["settings"], personal_board);
+    assert!(!views(&owner).await.to_string().contains("개인 현황판"));
     let mut only_me = chart.clone();
     only_me["name"] = json!("나만의 지표");
     only_me["search"] = json!("차트 검색어");
@@ -465,10 +515,22 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     assert!(!views(&guest).await.to_string().contains("지표"));
     assert!(!views(&guest).await.to_string().contains("분류별 금액"));
     check(&guest, db, save(false, &only_me), 422).await;
+    assert!(!views(&guest).await.to_string().contains("현황판"));
+    check(&guest, db, save(false, &personal_board), 422).await;
     check(&owner, db, column("inherit"), 200).await;
     check(&owner, db, restrict("hidden"), 200).await;
     assert!(!views(&guest).await.to_string().contains("분류별 금액"));
     check(&owner, db, restrict("inherit"), 200).await;
+    assert_eq!(
+        views(&guest)
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v["settings"]["kind"] == "dashboard")
+            .count(),
+        2
+    );
     for data in [false, true] {
         let copy = Uuid::new_v4();
         check(
@@ -480,7 +542,16 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         .await;
         let snapshot = read(&guest, copy).await;
         let copied = &page(&snapshot, copy)["views"];
-        assert_eq!(copied.as_array().unwrap().len(), 4);
+        assert_eq!(copied.as_array().unwrap().len(), 5);
+        assert_eq!(copied[4]["settings"]["widgets"], dashboard["widgets"]);
+        assert_eq!(
+            copied[4]["settings"]["aggregates"][0]["propertyId"],
+            property(copy, "금액").await
+        );
+        assert_eq!(
+            copied[4]["settings"]["aggregates"][1]["propertyId"],
+            page(&snapshot, copy)["titlePropertyId"]
+        );
         assert!(copied[3]["missingMetric"].is_null());
         assert_eq!(copied[3]["settings"]["kind"], "donut");
         assert_eq!(
@@ -575,6 +646,10 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     assert_eq!(saved_views[3]["settings"], chart);
     assert!(!saved.to_string().contains("나만의 지표"));
     assert!(!saved.to_string().contains("차트 검색어"));
+    assert_eq!(saved_views[4]["settings"], dashboard);
+    assert!(!saved.to_string().contains("개인 현황판"));
+    assert!(!saved.to_string().contains("개인 대시보드 검색어"));
+    check(&guest, db, delete(&guest_dashboard), 200).await;
     check(&guest, db, delete(&private_chart), 200).await;
     check(&guest, db, delete(&private_plan), 200).await;
     check(
@@ -618,6 +693,16 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         after[1]["settings"]["aggregates"],
         json!([settings["aggregates"][0]])
     );
+    assert_eq!(
+        after[2]["settings"]["widgets"],
+        json!([{"kind":"line"},{"kind":"number","aggregate":0},{"kind":"donut"}])
+    );
+    assert_eq!(
+        after[2]["settings"]["aggregates"],
+        json!([settings["aggregates"][0]])
+    );
+    check(&owner, db, save(true, &after[2]["settings"]), 422).await;
+    check(&owner, db, delete(&after[2]), 200).await;
     check(&owner, db, delete(&after[1]), 200).await;
     assert_eq!(after[0]["settings"]["groupBy"], tag);
     assert!(after[0]["settings"]["colors"].is_null());
@@ -697,6 +782,11 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         "filters":[{"propertyId":flag,"operator":"checked","value":""},
         {"propertyId":relation,"operator":"contains","value":"공유 필터 문구"}],"sorts":sorts});
     check(&owner, db, save(true, &config), 200).await;
+    let mut stats = config.clone();
+    stats["name"] = json!("촬영 대시보드");
+    stats["kind"] = json!("dashboard");
+    stats["widgets"] = json!([{"kind":"line","aggregate":0},{"kind":"number","aggregate":0}]);
+    check(&owner, db, save(true, &stats), 200).await;
     let audit = views(&owner).await[1].clone();
     assert_eq!(audit["settings"], config);
     let limit = |mode: &str| {
@@ -715,6 +805,8 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     ] {
         assert!(!restricted.contains(text));
     }
+    assert!(!restricted.contains("촬영 대시보드"));
+    check(&guest, db, save(false, &stats), 422).await;
     check(&guest, db, save(false, &config), 422).await;
     check(&owner, nested, limit("inherit"), 200).await;
     check(
@@ -768,6 +860,11 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         assert!(cleared[1]["settings"][field].is_null());
     }
     assert_eq!(cleared[1]["settings"]["filters"], json!([]));
+    assert_eq!(
+        cleared[2]["settings"]["widgets"],
+        json!([{"kind":"line"},{"kind":"number"}])
+    );
+    check(&owner, db, delete(&cleared[2]), 200).await;
     check(&owner, db, delete(&audit), 200).await;
     let deleted = request(db, delete(mine)).await;
     assert_eq!(send(&guest, &deleted).await, 200);
@@ -797,6 +894,10 @@ pub(super) async fn calendar_upgrade(pool: &PgPool, fixture: Fixture) {
     upgrade_from(pool, fixture, true, "gallery").await;
 }
 
+pub(super) async fn dashboard_upgrade(pool: &PgPool, fixture: Fixture) {
+    upgrade_from(pool, fixture, true, "bar").await;
+}
+
 async fn upgrade_from(pool: &PgPool, fixture: Fixture, groups: bool, kind: &str) {
     let Fixture {
         owner, key, doc, ..
@@ -811,13 +912,13 @@ async fn upgrade_from(pool: &PgPool, fixture: Fixture, groups: bool, kind: &str)
         SELECT $1,id,$3,$4,'기존 보기','이행 전 검색',true FROM docs_databases WHERE document_id=$1 AND page_id=$2
         RETURNING source_id,id)
         INSERT INTO docs_view_rules(document_id,source_id,view_id,position,property_id,kind,operator,argument)
-        SELECT $1,old.source_id,old.id,r.n,p.id,p.kind,r.op,r.arg FROM old
+        SELECT $1,old.source_id,old.id,CASE WHEN $4='bar' AND r.n=0 THEN 5 ELSE r.n END,p.id,p.kind,r.op,r.arg FROM old
         JOIN docs_properties p ON p.document_id=$1 AND p.source_id=old.source_id AND p.kind='number'
         CROSS JOIN (VALUES (0,'gt','12.3'),(1,'desc','')) AS r(n,op,arg)")
         .bind(doc).bind(db).bind(owner.member).bind(kind).execute(pool).await.unwrap();
     if groups {
         sqlx::query("INSERT INTO docs_view_rules(document_id,source_id,view_id,position,property_id,kind,operator,argument,color)
-            SELECT $1,v.source_id,v.id,r.n,p.id,p.kind,r.op,r.arg,r.color
+            SELECT $1,v.source_id,v.id,CASE WHEN v.kind='bar' AND r.n=3 THEN 0 ELSE r.n END,p.id,p.kind,r.op,r.arg,r.color
             FROM docs_views v JOIN docs_properties p ON p.document_id=v.document_id AND p.source_id=v.source_id AND p.kind='number'
             CROSS JOIN (VALUES (2,'group','',NULL),(3,'sum','',NULL),(4,'lt','70','blue')) AS r(n,op,arg,color)
             WHERE v.document_id=$1")
@@ -836,6 +937,7 @@ async fn upgrade_from(pool: &PgPool, fixture: Fixture, groups: bool, kind: &str)
         page(&data, db)["views"].clone()
     };
     let before = read().await;
+    assert!(before[0]["missingMetric"].is_null());
     assert_eq!(before[0]["settings"]["filters"][0]["value"], "12.3");
     assert_eq!(before[0]["settings"]["sorts"][0]["operator"], "desc");
     if groups {

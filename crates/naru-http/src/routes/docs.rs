@@ -883,7 +883,7 @@ pub struct ViewRule {
 #[derive(ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ViewSettings {
-    /// table, list, gallery 또는 board. board는 상태나 단일 선택 속성의 groupBy가 필요하다.
+    /// table, list, gallery, board, calendar 또는 timeline. board는 상태나 단일 선택 속성의 groupBy가 필요하다.
     pub kind: String,
     pub name: String,
     pub search: String,
@@ -891,6 +891,8 @@ pub struct ViewSettings {
     pub filters: Vec<ViewRule>,
     pub sorts: Vec<ViewRule>,
     pub group_by: Option<Uuid>,
+    /// calendar와 timeline에서만 날짜·기간 속성 ID를 지정한다.
+    pub date_by: Option<Uuid>,
     #[schema(required = false)]
     pub aggregates: Vec<ViewRule>,
     #[schema(required = false)]

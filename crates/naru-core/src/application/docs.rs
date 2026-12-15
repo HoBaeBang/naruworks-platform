@@ -184,6 +184,8 @@ pub struct ViewSettings {
     pub sorts: Vec<ViewRule>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_by: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date_by: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aggregates: Vec<ViewRule>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

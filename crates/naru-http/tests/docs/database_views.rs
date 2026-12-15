@@ -347,6 +347,87 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     check(&owner, db, moved(0), 200).await;
     let history:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM docs_changes WHERE document_id=$1 AND block_operation ~ '개인 검색어|개인 이름|공개 조건|404040[.]1234567|1234567890[.]00012')").bind(doc).fetch_one(pool).await.unwrap();
     assert!(!history);
+    for (kind, name) in [("date", "개막일"), ("dateRange", "운영 기간")] {
+        check(
+            &owner,
+            db,
+            action(json!({"action":"createProperty","kind":kind,"name":name})),
+            200,
+        )
+        .await;
+    }
+    let day = property(db, "개막일").await;
+    let span = property(db, "운영 기간").await;
+    let schedule = |kind: &str, id: &str, name: &str| {
+        let mut next = settings.clone();
+        next["kind"] = json!(kind);
+        next["dateBy"] = json!(id);
+        next["name"] = json!(name);
+        next
+    };
+    for (kind, id) in [
+        ("table", &day),
+        ("calendar", &cost),
+        ("timeline", &other_field),
+        ("board", &span),
+    ] {
+        check(
+            &owner,
+            db,
+            save(true, &schedule(kind, id, "잘못된 기준")),
+            422,
+        )
+        .await;
+    }
+    let plans = [
+        schedule("calendar", &day, "개막 달력"),
+        schedule("timeline", &span, "운영 계획"),
+    ];
+    for plan in &plans {
+        check(&owner, db, save(true, plan), 200).await;
+    }
+    let personal = schedule("calendar", &span, "나만의 일정");
+    check(&guest, db, save(false, &personal), 200).await;
+    let private_plan = views(&guest)
+        .await
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(private_plan["settings"], personal);
+    assert!(!views(&owner).await.to_string().contains("나만의 일정"));
+    let event = |value: &str| {
+        action(json!({"action":"setValue","propertyId":span,"rowId":first,"value":value}))
+    };
+    check(&owner, db, event("2028-02-29/2028-02-28"), 422).await;
+    check(&owner, db, event("2027-02-29/2027-03-01"), 422).await;
+    let dates = "2028-02-29/2028-03-02";
+    let valid = request(db, event(dates)).await;
+    let outdated = request(db, event("2028-12-31/2029-01-02")).await;
+    assert_eq!(send(&guest, &valid).await, 200);
+    assert_eq!(send(&guest, &valid).await, 200);
+    assert_eq!(send(&owner, &outdated).await, 409);
+    for mode in ["readOnly", "hidden", "inherit"] {
+        check(&owner,db,action(json!({"action":"setColumnAccess","propertyId":span,"memberId":guest.member,"mode":mode})),200).await;
+        if mode != "inherit" {
+            assert_eq!(send(&guest, &valid).await, 403);
+            check(&guest, db, event("2028-12-31/2029-01-02"), 403).await;
+        }
+        if mode == "hidden" {
+            check(&guest, db, save(false, &personal), 422).await;
+            let data = read(&guest, db).await.to_string();
+            for text in [&span, "운영 기간", "나만의 일정", "운영 계획", dates] {
+                assert!(!data.contains(text));
+            }
+        }
+    }
+    for id in [row, db] {
+        check(&owner, id, state(id, "locked"), 200).await;
+        check(&guest, db, event("2028-12-31/2029-01-02"), 409).await;
+        check(&owner, id, state(id, "active"), 200).await;
+    }
+    assert_eq!(page(&read(&guest, db).await, row)["values"][&span], dates);
     for data in [false, true] {
         let copy = Uuid::new_v4();
         check(
@@ -358,7 +439,14 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         .await;
         let snapshot = read(&guest, copy).await;
         let copied = &page(&snapshot, copy)["views"];
-        assert_eq!(copied.as_array().unwrap().len(), 1);
+        assert_eq!(copied.as_array().unwrap().len(), 3);
+        for (i, name) in ["개막일", "운영 기간"].iter().enumerate() {
+            let copy_plan = &copied[i + 1]["settings"];
+            assert_eq!(copy_plan["kind"], plans[i]["kind"]);
+            assert_eq!(copy_plan["dateBy"], property(copy, name).await);
+            assert_ne!(copy_plan["dateBy"], plans[i]["dateBy"]);
+            assert_eq!(copy_plan["groupBy"], property(copy, "분류").await);
+        }
         assert_ne!(copied[0]["id"], public["id"]);
         let config = &copied[0]["settings"];
         assert_eq!(config["kind"], "board");
@@ -368,6 +456,10 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
             .iter()
             .find(|p| p["parentId"] == json!(copy) && p["title"] == "개막");
         if data {
+            assert_eq!(
+                copied_row.unwrap()["values"][property(copy, "운영 기간").await.as_str()],
+                dates
+            );
             assert_eq!(
                 copied_row.unwrap()["values"][config["groupBy"].as_str().unwrap()],
                 json!([options(copy).await[0]["id"]])
@@ -423,6 +515,26 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     assert!(!saved.to_string().contains("개인 검색어"));
     assert!(!saved.to_string().contains("개인 이름"));
     assert!(!saved.to_string().contains("404040.1234567"));
+    assert!(!saved.to_string().contains("나만의 일정"));
+    let saved_views = &page(&saved, db)["views"];
+    for (i, plan) in plans.iter().enumerate() {
+        assert_eq!(saved_views[i + 1]["settings"], *plan);
+    }
+    check(&guest, db, delete(&private_plan), 200).await;
+    check(
+        &owner,
+        db,
+        action(json!({"action":"deleteProperty","propertyId":span,"confirm":true})),
+        200,
+    )
+    .await;
+    let cleaned = views(&owner).await;
+    assert!(cleaned[2]["settings"]["dateBy"].is_null());
+    assert_eq!(cleaned[2]["settings"]["groupBy"], tag);
+    assert_eq!(cleaned[1]["settings"]["dateBy"], day);
+    for i in [1, 2] {
+        check(&owner, db, delete(&cleaned[i]), 200).await;
+    }
     let remove_option = action(
         json!({"action":"renameProperty","propertyId":tag,"name":"분류","options":[opts[1]]}),
     );
@@ -612,14 +724,18 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
 
 // 새 열이 없는 시점의 조회와 이행 이후를 같은 요청으로 대조한다.
 pub(super) async fn upgrade(pool: &PgPool, fixture: Fixture) {
-    upgrade_from(pool, fixture, false).await;
+    upgrade_from(pool, fixture, false, "table").await;
 }
 
 pub(super) async fn cards_upgrade(pool: &PgPool, fixture: Fixture) {
-    upgrade_from(pool, fixture, true).await;
+    upgrade_from(pool, fixture, true, "table").await;
 }
 
-async fn upgrade_from(pool: &PgPool, fixture: Fixture, groups: bool) {
+pub(super) async fn calendar_upgrade(pool: &PgPool, fixture: Fixture) {
+    upgrade_from(pool, fixture, true, "gallery").await;
+}
+
+async fn upgrade_from(pool: &PgPool, fixture: Fixture, groups: bool, kind: &str) {
     let Fixture {
         owner, key, doc, ..
     } = fixture;
@@ -630,13 +746,13 @@ async fn upgrade_from(pool: &PgPool, fixture: Fixture, groups: bool) {
         .unwrap();
     sqlx::query("WITH old AS (
         INSERT INTO docs_views(document_id,source_id,owner_id,kind,name,search,match_any)
-        SELECT $1,id,$3,'table','기존 보기','이행 전 검색',true FROM docs_databases WHERE document_id=$1 AND page_id=$2
+        SELECT $1,id,$3,$4,'기존 보기','이행 전 검색',true FROM docs_databases WHERE document_id=$1 AND page_id=$2
         RETURNING source_id,id)
         INSERT INTO docs_view_rules(document_id,source_id,view_id,position,property_id,kind,operator,argument)
         SELECT $1,old.source_id,old.id,r.n,p.id,p.kind,r.op,r.arg FROM old
         JOIN docs_properties p ON p.document_id=$1 AND p.source_id=old.source_id AND p.kind='number'
         CROSS JOIN (VALUES (0,'gt','12.3'),(1,'desc','')) AS r(n,op,arg)")
-        .bind(doc).bind(db).bind(owner.member).execute(pool).await.unwrap();
+        .bind(doc).bind(db).bind(owner.member).bind(kind).execute(pool).await.unwrap();
     if groups {
         sqlx::query("INSERT INTO docs_view_rules(document_id,source_id,view_id,position,property_id,kind,operator,argument,color)
             SELECT $1,v.source_id,v.id,r.n,p.id,p.kind,r.op,r.arg,r.color
@@ -662,7 +778,7 @@ async fn upgrade_from(pool: &PgPool, fixture: Fixture, groups: bool) {
     assert_eq!(before[0]["settings"]["sorts"][0]["operator"], "desc");
     if groups {
         let config = &before[0]["settings"];
-        assert_eq!(config["kind"], "table");
+        assert_eq!(config["kind"], kind);
         assert_eq!(config["groupBy"], config["sorts"][0]["propertyId"]);
         assert_eq!(config["aggregates"][0]["operator"], "sum");
         assert_eq!(config["colors"][0]["color"], "blue");

@@ -16,6 +16,7 @@ import { StructureLock } from './StructureLock';
 import { DatabaseDisplay, InlineRow } from './DatabaseDisplay';
 import { sourceActive } from './SourceLinks';
 import { TableSummary, ColorMark } from './TableSummary';
+import { ScheduleViews } from './ScheduleViews';
 import { CardViews } from './CardViews';
 import { TableViews } from './TableViews';
 import './database.css';
@@ -303,11 +304,17 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
           </div>
           <TableViews key={current.sourceId + ':' + accessSeq} source={current}
             rows={rows} view={view} ready={ready} canShare={canShare}>
-            {(visibleRows, { groups, overall, highlights }, settings) => settings.kind !== 'table' ? (
-              <CardViews key={settings.kind + ':' + settings.groupBy} documentId={documentId} source={current}
-                settings={settings} groups={groups} overall={overall} highlights={highlights}
-                view={view} ready={ready} cell={cell} empty={visibleRows.length === 0} />
-            ) : (
+            {(visibleRows, result, settings) => {
+              const { groups, overall, highlights } = result;
+              const date = properties.find(p => p.id === settings.dateBy && (p.kind === 'date' || p.kind === 'dateRange'));
+              const schedule = settings.kind === 'calendar' || settings.kind === 'timeline';
+              if (schedule && date) return <ScheduleViews key={date.id} {...result} documentId={documentId}
+                source={current} basis={date} timeline={settings.kind === 'timeline'} view={view} ready={ready}
+                edit={rowId => open({ mode: 'cell', propertyId: date.id, rowId })} />;
+              if (settings.kind !== 'table') return <CardViews key={settings.kind + ':' + settings.groupBy}
+                {...result} documentId={documentId} source={current} settings={schedule ? { ...settings, kind: 'list' } : settings}
+                view={view} ready={ready} cell={cell} empty={visibleRows.length === 0} />;
+              return (
               <div className="db-scroll">
                 <table
                   className="doc-database"
@@ -379,7 +386,8 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
                   {overall && <tfoot><TableSummary summary={overall} columns={1 + properties.length} total /></tfoot>}
                 </table>
               </div>
-            )}
+              );
+            }}
           </TableViews>
         </>
       )}

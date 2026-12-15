@@ -56,6 +56,7 @@ export type Property = {
   readOnly?: boolean;
 };
 export type Page = {
+  views?: import('./commands').DatabaseView[];
   verifications?: Record<string, { actor: string; at: string; expiresOn: string; expired: boolean; cancelled: boolean; remainingMs?: number }>;
   buttonRuns?: Record<string, { actor: string; at: string; executionId: string; fieldId: string; createdRowId?: string }[]>;
   linkedSourceIds?: string[];

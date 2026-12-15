@@ -320,6 +320,8 @@
 
 [#187](https://github.com/HoBaeBang/naruworks-platform/pull/187)에서 [수식과 관계 롤업](../web/tests/docs/database-calculations.mjs)의 입력, 다른 기기로 변경 전파, 숨긴 값 보호와 참조 오류 표시를 검증했다. [통합 시험](../crates/naru-http/tests/docs/database_calculations.rs)에서 순환·삭제·정밀도·깊이 오류, 권한과 재전송, 영향 없는 결과 보존, 두 방식의 복제와 복원 ZIP을 확인했다. 이 범위는 `DOC-B2`와 `DOC-B6`의 일부다.
 
+[#188](https://github.com/HoBaeBang/naruworks-platform/pull/188)에서 [행 검증과 버튼](../web/tests/docs/database-actions.mjs)의 검증·취소·만료, 버튼 설정·실행 확인·일시 정지와 실행 이력, 다른 기기의 계산 갱신과 권한 회수를 검증했다. [통합 시험](../crates/naru-http/tests/docs/database_actions.rs)에서 잠금과 권한, 동시 실행·재전송, 속성 삭제, 두 복제 방식과 복원 ZIP의 검증·실행 기록을 확인했다. 예약 실행과 행 변경 자동화는 4.5에서 별도로 추적한다.
+
 - [x] `DOC-B1`　인라인·전체 페이지 전환, 행 본문·배치, 여러 원본 연결과 이동, 데이터 포함·제외 복제, 구조 잠금 상태의 행 입력을 확인한다.
 - [ ] `DOC-B2`　스펙의 모든 속성에 대해 입력·수정·삭제·재열기를 검증한다. 양방향 관계와 수식·롤업의 변경 전파, 순환 참조·삭제·접근 제한을 확인한다.
 - [ ] `DOC-B6`　행·열 권한을 다르게 설정한 사용자로 조회·수정해 보고 집계·수식·검색·내보내기·실시간 응답·이력에서 제한한 값이 노출되지 않는지 확인한다.

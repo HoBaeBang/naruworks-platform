@@ -40,7 +40,9 @@ impl PgDocsRepository {
         let fingerprint = matches!(
             &change.operation,
             BlockOperation::Database {
-                change: DatabaseChange::RunButton { .. }
+                change: DatabaseChange::SaveView { .. }
+                    | DatabaseChange::DeleteView { .. }
+                    | DatabaseChange::RunButton { .. }
                     | DatabaseChange::VerifyRow { .. }
                     | DatabaseChange::CancelVerification { .. }
                     | DatabaseChange::SaveButton { .. }
@@ -261,6 +263,21 @@ pub(super) async fn check_database_replay(
             inline,
             linked,
         } => {
+            if matches!(
+                change,
+                DatabaseChange::SaveView { .. } | DatabaseChange::DeleteView { .. }
+            ) {
+                return properties::views::edit(
+                    tx,
+                    access,
+                    head,
+                    target.ok_or_else(invalid)?,
+                    *source_id,
+                    change,
+                    true,
+                )
+                .await;
+            }
             if links::is_link_change(change) {
                 return links::edit(tx, access, head, *source_id, change, true).await;
             }

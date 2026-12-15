@@ -163,6 +163,33 @@ pub enum PropertyValue {
     },
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewRule {
+    pub property_id: Uuid,
+    pub operator: String,
+    pub value: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewSettings {
+    pub kind: String,
+    pub name: String,
+    pub search: String,
+    pub match_any: bool,
+    pub filters: Vec<ViewRule>,
+    pub sorts: Vec<ViewRule>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseView {
+    pub id: Uuid,
+    pub shared: bool,
+    pub settings: ViewSettings,
+}
+
 #[derive(serde::Serialize)]
 #[serde(
     tag = "action",
@@ -170,6 +197,16 @@ pub enum PropertyValue {
     rename_all_fields = "camelCase"
 )]
 pub enum DatabaseChange {
+    SaveView {
+        view_id: Option<Uuid>,
+        shared: bool,
+        settings: ViewSettings,
+    },
+    DeleteView {
+        view_id: Uuid,
+        shared: bool,
+        confirm: bool,
+    },
     SetRowAccess {
         row_id: Uuid,
         member_id: Uuid,
@@ -287,6 +324,8 @@ pub enum DatabaseChange {
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<DatabaseView>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub verifications: std::collections::BTreeMap<Uuid, Verification>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]

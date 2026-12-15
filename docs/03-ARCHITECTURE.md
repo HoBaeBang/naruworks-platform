@@ -565,6 +565,15 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 5. 제한된 회원에게는 원본에 `rowsLimited:true`를 표시한다. 원본의 셀 값 변경과 승인 재전송도 같은 행과 열을 다시 검사한다. 속성 삭제 등 구조 변경과 원본·상위 가지의 이동·복제·상태 변경, 제한된 행 아래로의 이동은 허용하지 않는다. [데이터 포함 복제](../crates/naru-adapters/src/persistence/docs_duplicate.sql)는 새 행에 기존 제한을 다시 연결한다. 구조만 복제하면 행과 행 제한이 모두 제외된다. 소유자 복원 ZIP에 회원 식별자와 제한, 공유 허가는 포함하지 않는다.
 6. 실시간 알림에는 적용 중인 행 제한의 최근 순번 `rowSeq`만 추가한다. 기존 행 아래로 페이지가 이동하면 상속될 제한 순번도 갱신한다. [편집기](../web/src/docs/editor.ts)는 승인 대기·충돌 중에도 권한을 다시 확인하며 오래된 응답을 무시한다. 접근이 사라진 페이지와 초안을 지우고, 원본의 다른 행에서 계속 편집할 수 있는 입력은 보존한다.
 
+**4.5 원본별 개인·공용 표 보기**
+
+1. [보기 이행](../crates/naru-adapters/migrations/20261215000018_docs_views.sql)은 기본 표에 별도 레코드를 만들지 않는다. `docs_views`는 문서·원본·보기 ID로 식별한다. `owner_id`가 비어 있으면 공용이고 개인 보기에는 요청자의 회원 ID를 저장한다. 이름은 원본과 공개 범위별로 대소문자를 무시하고 중복을 막는다. `docs_view_rules`의 순서와 복합 외래 키로 정렬 우선순위, 속성·선택지 ID를 보존한다. 열이나 선택지를 지우면 참조한 조건만 사라진다.
+2. `POST /api/v1/docs/documents/{id}/blocks`의 `operation={action:"database",sourceId,change}`를 사용한다. 인라인과 연결한 표는 기존 `inline` 또는 `linked`를 지정한다. `saveView`는 `shared`와 `settings={kind:"table",name,search,matchAny,filters,sorts}`를 받고 수정할 때만 `viewId`를 넣는다. `deleteView`는 `shared`, `viewId`, `confirm:true`가 필요하다. 보기 이름은 한 줄 1~80자, 검색어와 필터 입력은 각각 200자까지다. 공용 검색어는 빈 문자열만 허용한다.
+3. [저장소](../crates/naru-adapters/src/persistence/docs_views.rs)는 문서 잠금 안에서 현재 편집 권한과 페이지 상태, 원본과 속성 참조, 개인 보기의 회원 일치를 검사한다. 공용 변경에는 구조 편집 권한과 잠금 해제도 필요하다. 조건은 `{propertyId,operator,value}` 배열로 필터와 정렬 각각 8개까지 받는다. 필터는 빈 값·값 있음, 포함·같음, 수치·날짜 대소, 선택지 ID, 체크·해제를 유형별로 검증한다. 정렬은 속성 중복 없이 `asc`나 `desc`를 지정한다. 잘못된 조건은 422, 기준 순번 충돌과 변경 ID의 다른 요청 재사용은 409다. 재전송도 현재 권한을 재검사한다.
+4. 전체·증분 조회의 `pages[].views`에는 해당 원본의 공용 보기와 요청자 개인 보기만 포함한다. 제한된 행·열과 관계·계산의 참조를 확인하고 접근할 수 없는 조건이 있으면 보기 전체를 제외한다. 행·열 제한이 적용된 원본은 공용 이름과 필터 문구도 숨긴다. 실시간 알림은 기존 승인 순번을 사용한다. `docs_changes`에는 변경 ID로 구분한 요청 해시만 기록하고 본문 실행 취소 대상에서 제외한다.
+5. [조회 처리](../web/src/docs/tableQuery.ts)는 서버가 허용한 행과 표시값에서만 검색·필터·정렬한다. [보기 선택](../web/src/docs/TableViews.tsx)은 탭에 원본별로 마지막 선택 ID만 남기고 다시 열 때 최신 응답에 없는 보기는 기본 표로 대체한다. [표](../web/src/docs/DatabaseTable.tsx)는 표시 순서가 바뀌어도 편집 대상 행과 속성을 ID로 찾는다.
+6. [두 복제 방식](../crates/naru-adapters/src/persistence/docs_duplicate.sql)은 공용 보기만 복제한다. 사본에서 새 보기·속성·선택지 ID를 사용하고 복제 범위 밖 관계 조건을 뺀다. 소유자 복원 ZIP의 `document.json`에는 공용 보기와 원래 참조 ID를 보존한다. 개인 보기는 소유자 본인 것도 복제와 ZIP에서 제외한다.
+
 **후속 설계**
 
 - **조회와 계산**　DB 원본·속성·행 페이지와 보기 설정을 분리한다. 동일 원본의 서로 다른 보기에서 같은 행 ID를 쓴다. 관계·수식·롤업의 의존성을 추적해 변경된 값만 다시 계산하고 순환·삭제된 대상을 오류로 표시한다. 지도 공급자나 공동 편집 엔진은 아직 선정하지 않았다.
@@ -585,7 +594,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 | | `sessions` | `id`(PK, `sid`), `member_id`, `credential_digest`(SHA-256), `login_started_at`, `last_activity_at`, `data_restored` |
 | **나루닥스 문서** | `docs_documents` · `docs_blocks` · `docs_attachments` | 드라이브 파일과 루트 문서 연결, 블록 계층·순서·참조, 첨부 객체와 해시 |
 | **편집·복원** | `docs_changes` · `docs_snapshots` | 문서별 순번·변경 ID 중복 방지, 드라이브 버전과 복원 시점 대응 |
-| **DB** | `docs_databases` · `docs_properties` · `docs_rows` · `docs_property_values` · `docs_views` | 속성·행 페이지·관계·보기·폼 정의, 개인·공용 구분 |
+| **DB** | `docs_databases` · `docs_properties` · `docs_rows` · `docs_property_values` · `docs_views` · `docs_view_rules` | 속성·행 페이지·관계·보기·폼 정의, 개인·공용 구분 |
 | **협업** | `docs_access_rules` · `docs_threads` · `docs_suggestions` · `docs_notifications` | 제한 규칙, 댓글·제안 대상과 상태, 구독·알림 |
 | **업무** | `docs_automations` · `docs_runs` | 반복 템플릿·내부 작업의 조건, 실행 주체·중복 방지 키·결과 |
 | **카탈로그** | `categories` | `id`, `name`(UNIQUE, 규격 길이 제한), `sort_order` (초기 시드: 문서·저장소) |

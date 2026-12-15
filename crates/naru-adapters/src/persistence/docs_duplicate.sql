@@ -47,6 +47,20 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
 ), new_options AS (
     INSERT INTO docs_property_options(document_id,id,source_id,property_id,kind,name,position,stage)
     SELECT $1,dst,source_id,property_id,kind,name,position,stage FROM option_ids
+), view_ids AS MATERIALIZED (
+    SELECT v.id AS src,gen_random_uuid() AS dst,s.dst AS source_id,v.kind,v.name,v.match_any,v.position
+    FROM sources s JOIN docs_views v ON v.document_id=$1 AND v.source_id=s.src
+    WHERE v.owner_id IS NULL
+), new_views AS (
+    INSERT INTO docs_views(document_id,source_id,id,kind,name,search,match_any)
+    SELECT $1,source_id,dst,kind,name,'',match_any FROM view_ids ORDER BY position
+), new_rules AS (
+    -- 복제 범위 밖 관계처럼 사본에 없는 속성의 조건은 제외한다.
+    INSERT INTO docs_view_rules(document_id,source_id,view_id,position,property_id,kind,operator,argument,option_id)
+    SELECT $1,v.source_id,v.dst,r.position,p.dst,r.kind,r.operator,r.argument,o.dst
+    FROM view_ids v JOIN docs_view_rules r ON r.document_id=$1 AND r.view_id=v.src
+    JOIN properties p ON p.src=r.property_id AND p.source_id=v.source_id
+    LEFT JOIN option_ids o ON o.src=r.option_id
 ), new_buttons AS (
     -- 복제한 원본의 필드와 선택지만 사용한다. 검증과 실행 이력은 복제하지 않는다.
     INSERT INTO docs_buttons(document_id,source_id,property_id,field_id,field_kind,argument,option_id,paused,defined_seq)

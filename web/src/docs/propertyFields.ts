@@ -1,6 +1,6 @@
 import type { PropertyKind } from './commands';
 
-function calendarDate(value: string) {
+export function calendarDate(value: string) {
   if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)) return false;
   const [year, month, day] = value.split('-').map(Number);
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);

@@ -69,6 +69,7 @@ pub(super) async fn load(
             search: row.get("search"),
             match_any: row.get("match_any"),
             group_by: None,
+            date_by: None,
             aggregates: Vec::new(),
             colors: Vec::new(),
             filters: Vec::new(),
@@ -76,6 +77,7 @@ pub(super) async fn load(
         };
         for rule in rules {
             match rule.operator.as_str() {
+                "schedule" => settings.date_by = Some(rule.property_id),
                 "group" => settings.group_by = Some(rule.property_id),
                 "count" | "sum" | "average" | "min" | "max" => settings.aggregates.push(rule),
                 "asc" | "desc" => settings.sorts.push(rule),
@@ -188,8 +190,9 @@ pub(in crate::persistence::docs_repo) async fn edit(
     let name = settings.name.trim();
     if !matches!(
         settings.kind.as_str(),
-        "table" | "list" | "gallery" | "board"
+        "table" | "list" | "gallery" | "board" | "calendar" | "timeline"
     ) || (settings.kind == "board" && settings.group_by.is_none())
+        || matches!(settings.kind.as_str(), "calendar" | "timeline") != settings.date_by.is_some()
         || !(1..=80).contains(&name.chars().count())
         || settings.name.contains(char::is_control)
         || settings.search.chars().count() > 200
@@ -203,13 +206,16 @@ pub(in crate::persistence::docs_repo) async fn edit(
         return Err(invalid_view());
     }
     // 숨겨진 열, 관계 반대편과 계산 입력은 일반 조회와 같은 그래프로 검사한다.
-    let group = settings.group_by.map(|property_id| ViewRule {
+    let reference = |property_id, operator: &str| ViewRule {
         property_id,
-        operator: "group".into(),
+        operator: operator.into(),
         value: String::new(),
         color: None,
-    });
+    };
+    let group = settings.group_by.map(|id| reference(id, "group"));
+    let date = settings.date_by.map(|id| reference(id, "schedule"));
     enum Purpose {
+        Schedule,
         Filter,
         Sort,
         Group,
@@ -221,6 +227,7 @@ pub(in crate::persistence::docs_repo) async fn edit(
         .iter()
         .map(|r| (Purpose::Filter, r))
         .chain(settings.sorts.iter().map(|r| (Purpose::Sort, r)))
+        .chain(date.iter().map(|r| (Purpose::Schedule, r)))
         .chain(group.iter().map(|r| (Purpose::Group, r)))
         .chain(settings.aggregates.iter().map(|r| (Purpose::Aggregate, r)))
         .chain(settings.colors.iter().map(|r| (Purpose::Color, r)))
@@ -258,6 +265,7 @@ pub(in crate::persistence::docs_repo) async fn edit(
                     && matches!(rule.operator.as_str(), "asc" | "desc")
                     && sorted.insert(rule.property_id)
             }
+            Purpose::Schedule => matches!(kind.as_str(), "date" | "dateRange"),
             Purpose::Group => {
                 settings.kind != "board" || matches!(kind.as_str(), "select" | "status")
             }

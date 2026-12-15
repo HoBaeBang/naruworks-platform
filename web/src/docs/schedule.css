@@ -1,0 +1,136 @@
+.db-panel:has(.db-schedule) { max-width: none; }
+.db-schedule { container-type: inline-size; font-variant-numeric: tabular-nums; }
+.db-schedule section { margin-top: 12px; }
+.db-schedule > .db-summary { background: var(--nw-bg-selected); margin-top: 12px; }
+.db-month-nav, .db-plan-tools, .db-plan-tools button, .db-plan-empty, .db-unscheduled > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.db-month-nav { margin-block: 12px; }
+.db-month-nav span, .db-plan-empty, .db-schedule small { color: var(--nw-text-secondary); font-size: 13px; }
+.db-month-nav span { margin-inline-start: auto; }
+.db-month-nav button, .db-plan-empty button, .doc-paper .db-month-nav input {
+  min-height: 38px;
+  max-width: 100%;
+  width: auto;
+  min-width: 0;
+  padding: 6px 10px;
+  font: inherit;
+  color: var(--nw-text-primary);
+  background: var(--nw-bg-surface);
+  border: 1px solid var(--nw-border-subtle);
+  border-radius: 8px;
+}
+.doc-paper .db-month-nav input { flex: 0 1 164px; letter-spacing: 0; }
+.db-schedule button:disabled { opacity: 0.55; }
+.db-plan-empty { padding: 6px 0 12px; }
+.db-plan-empty button { color: var(--nw-accent-text); }
+.db-plan-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--nw-border-subtle);
+  border-radius: 12px;
+  background: var(--nw-bg-surface);
+}
+.db-calendar { min-width: 756px; }
+.db-day-names, .db-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.db-week {
+  grid-auto-flow: row dense;
+  align-content: start;
+  min-height: 78px;
+  border-top: 1px solid var(--nw-border-subtle);
+  background: repeating-linear-gradient(to right, transparent 0 calc(100% / 7 - 1px),
+    var(--nw-border-subtle) calc(100% / 7 - 1px) calc(100% / 7));
+}
+.db-day-names, .db-time-line:first-child { background: var(--nw-bg-sidebar); }
+.db-day-names strong, .db-week time, .db-axis time {
+  text-align: center;
+  font-size: 13px;
+  padding-block: 7px;
+  color: var(--nw-text-secondary);
+}
+.db-schedule time[aria-current] {
+  color: var(--nw-accent-text);
+  font-weight: 700;
+  background: var(--nw-bg-selected);
+  box-shadow: inset 0 -3px var(--nw-accent-primary);
+}
+.db-schedule time.is-over { outline: 2px solid var(--nw-accent-primary); outline-offset: -2px; }
+.db-plan-pad { background: var(--nw-bg-sidebar); }
+.db-plan-event {
+  margin: 2px 3px 5px;
+  padding: 6px;
+  border-radius: 7px;
+  border-inline-start: 3px solid var(--tone, var(--nw-accent-primary));
+  background: color-mix(in srgb, var(--tone, var(--nw-accent-primary)) 9%, var(--nw-bg-surface));
+}
+.db-schedule a {
+  color: var(--nw-text-primary);
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.db-schedule a:is(:focus-visible, :hover) { text-decoration: underline; }
+.db-schedule .db-color-mark { margin: 3px 0; font-size: 12px; max-width: 100%; }
+.db-plan-tools { gap: 2px; justify-content: space-between; }
+.db-plan-tools button {
+  gap: 3px;
+  min-height: 32px;
+  padding-inline: 4px;
+  font-size: 12px;
+  border-radius: 5px;
+  color: var(--nw-accent-text);
+}
+.db-plan-tools [draggable=true] { cursor: grab; }
+.db-plan-event small { display: block; margin-block: 3px; font-size: 12px; }
+.db-schedule [draggable="true"] { cursor: grab; }
+.db-time { --label: 178px; width: max(100%, calc(var(--label) + var(--days) * 21px)); }
+.db-time-line { display: grid; grid-template-columns: var(--label) minmax(0, 1fr); }
+.db-time-line + .db-time-line { border-top: 1px solid var(--nw-border-subtle); }
+.db-time-line > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  padding: 8px;
+  border-right: 1px solid var(--nw-border-subtle);
+  background: var(--nw-bg-surface);
+}
+.db-time-line > strong:first-child { display: flex; align-items: center; background: var(--nw-bg-sidebar); }
+.db-time-name small { display: block; font-size: 12px; margin: 4px 0; }
+.db-track, .db-axis {
+  display: grid;
+  grid-template-columns: repeat(var(--days), minmax(0, 1fr));
+  grid-auto-flow: column;
+  background: repeating-linear-gradient(to right, transparent 0 calc(100% / var(--days) - 1px),
+    var(--nw-border-subtle) calc(100% / var(--days) - 1px) calc(100% / var(--days)));
+}
+.db-axis small { display: block; font-size: 11px; }
+.db-time-bar {
+  margin-inline: 1px;
+  align-self: center;
+  padding-block: 7px;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  color: var(--tone, var(--nw-accent-text));
+  text-align: center;
+  background: color-mix(in srgb, var(--tone, var(--nw-accent-primary)) 13%, var(--nw-bg-surface));
+  border: 1px solid var(--tone, var(--nw-accent-text));
+  border-radius: 8px;
+}
+.db-time-bar[data-before=true] { border-left-style: dashed; border-start-start-radius: 0; border-end-start-radius: 0; }
+.db-time-bar[data-after=true] { border-right-style: dashed; border-start-end-radius: 0; border-end-end-radius: 0; }
+.db-unscheduled { margin-block: 12px; font-size: 14px; }
+.db-unscheduled summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
+.db-unscheduled > div { border-top: 1px solid var(--nw-border-subtle); padding: 6px; }
+.db-unscheduled a { margin-inline-end: auto; }
+@container (max-width: 480px) {
+  .db-month-nav { gap: 5px; }
+  .db-month-nav button, .doc-paper .db-month-nav input { padding: 6px; font-size: 14px; }
+  .db-time { --label: 136px; width: calc(var(--label) + var(--days) * 29px); }
+  .db-plan-tools button { min-height: 40px; }
+}

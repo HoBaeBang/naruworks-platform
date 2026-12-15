@@ -55,13 +55,19 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
   const { filters, sorts, search, matchAny } = settings;
   const { aggregates = [], colors = [], groupBy } = settings;
   const board = settings.kind === 'board';
+  const schedule = settings.kind === 'calendar' || settings.kind === 'timeline';
+  const dates = fields.filter(p => p.kind === 'date' || p.kind === 'dateRange');
+  const date = dates.find(p => p.id === settings.dateBy);
   const lanes = fields.filter(p => p.kind === 'status' || p.kind === 'select');
   const basis = lanes.find(p => p.id === groupBy);
   const switchKind = (kind: ViewSettings['kind']) => {
     const lane = basis ?? lanes.find(p => p.kind === 'status') ?? lanes[0];
-    set({ ...settings, kind, groupBy: kind === 'board' ? lane?.id : groupBy });
+    const dateBy = kind === 'calendar' || kind === 'timeline'
+      ? (schedule ? date?.id : dates[0]?.id) : undefined;
+    set({ ...settings, kind, dateBy, groupBy: kind === 'board' ? lane?.id : groupBy });
   };
-  const invalid = (board && !basis) || [...filters, ...colors].some(rule => !validRule(fields.find(f => f.id === rule.propertyId)!, rule));
+  const missing = (board && !basis) || (schedule && !date);
+  const invalid = missing || [...filters, ...colors].some(rule => !validRule(fields.find(f => f.id === rule.propertyId)!, rule));
   const { i18n } = useTranslation();
   const lang = i18n.language === 'en' ? 'en' : 'ko';
   const visible = queryRows(rows, source, view.pages, fields, settings, lang);
@@ -69,7 +75,7 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
   const extra = aggregates.length + colors.length + (groupBy && !board ? 1 : 0);
   const count = filters.length + sorts.length + extra;
   const canModify = current && view.canEdit && (!current.shared || canShare);
-  const clear = () => set({ ...blank, name: settings.name, kind: settings.kind, groupBy: board ? groupBy : undefined });
+  const clear = () => set({ ...blank, name: settings.name, kind: settings.kind, dateBy: settings.dateBy, groupBy: board ? groupBy : undefined });
   const edit = (group: 'filters' | 'sorts' | 'colors' | 'aggregates', index: number, rule?: ViewRule) => {
     const rules = [...(settings[group] ?? [])];
     if (rule) rules[index] = rule;
@@ -152,6 +158,8 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
           <option value="list">{label('목록', 'List')}</option>
           <option value="gallery">{label('갤러리', 'Gallery')}</option>
           <option value="board">{label('보드', 'Board')}</option>
+          <option value="calendar">{label('캘린더', 'Calendar')}</option>
+          <option value="timeline">{label('타임라인', 'Timeline')}</option>
         </select>
         <label className="db-search">
           <Search aria-hidden size={16} />
@@ -177,6 +185,18 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
           : label('보드에는 상태나 단일 선택 속성이 필요합니다. 원본에서 속성을 추가해 주세요.',
             'Add a status or single-select property to the source to use the board.')}</p>}
       </div>}
+      {schedule && <div className="db-board-basis">
+        {dates.length > 0 && <label>{label('날짜 기준', 'Date property')}
+          <select aria-label={label('날짜 기준', 'Date property')} value={date?.id ?? ''}
+            onChange={e => set({ ...settings, dateBy: e.target.value })}>
+            {!date && <option value="" disabled>{label('선택하세요', 'Select')}</option>}
+            {dates.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>}
+        {!date && <p role="status">{dates.length
+          ? label('날짜 기준을 다시 선택해 주세요.', 'Select a date property again.')
+          : label('원본에서 날짜나 기간 속성을 추가해 주세요.', 'Add a date or date range property to the source.')}</p>}
+      </div>}
       {expanded && <div className="db-view-options">
         {filters.length > 0 && <select aria-label={label('필터 결합', 'Combine filters')} value={matchAny ? 'or' : 'and'}
           onChange={e => set({ ...settings, matchAny: e.target.value === 'or' })}>
@@ -192,7 +212,7 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
           setGroup={id => set({ ...settings, groupBy: id })} edit={(i, rule) => edit('aggregates', i, rule)} />
         {colors.length > 0 && <small>{label('위에서 처음 일치한 규칙으로 행에 색을 표시합니다.', 'The first matching rule colors the row.')}</small>}
         {colors.map((rule, i) => ruleRow(rule, i, false))}
-        {invalid && (!board || basis) && <small role="alert">{label('필터와 색 규칙의 값을 확인해 주세요.', 'Check filter and color rule values.')}</small>}
+        {invalid && !missing && <small role="alert">{label('필터와 색 규칙의 값을 확인해 주세요.', 'Check filter and color rule values.')}</small>}
         <div className="db-view-tools">
           <button className="drive-btn" disabled={filters.length >= 8}
             onClick={() => edit('filters', filters.length, { propertyId: fields[0].id, operator: 'contains', value: '' })}>

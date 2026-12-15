@@ -363,6 +363,20 @@ async fn verify_database_views(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_database_calendar() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_database_calendar).await;
+}
+
+async fn verify_database_calendar(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::DatabaseCalendar).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_database_cards() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
@@ -412,6 +426,7 @@ enum Suite {
     DatabaseViews,
     DatabaseGroups,
     DatabaseCards,
+    DatabaseCalendar,
     DatabaseInline,
     Concurrency,
     Toc,
@@ -582,6 +597,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             "databaseAssigneesSuite": matches!(suite,Suite::DatabaseAssignees),
             "databaseRecordsSuite": matches!(suite,Suite::DatabaseRecords),
             "databaseFilesSuite": matches!(suite,Suite::DatabaseFiles),
+            "databaseCalendarSuite": matches!(suite,Suite::DatabaseCalendar),
             "databaseCardsSuite": matches!(suite,Suite::DatabaseCards),
             "databaseGroupsSuite": matches!(suite,Suite::DatabaseGroups),
             "databaseViewsSuite": matches!(suite,Suite::DatabaseViews),
@@ -726,6 +742,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 | Suite::DatabaseCopy
                 | Suite::DatabaseOptions
                 | Suite::DatabaseFiles
+                | Suite::DatabaseCalendar
                 | Suite::DatabaseCards
                 | Suite::DatabaseGroups
                 | Suite::DatabaseViews

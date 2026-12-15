@@ -32,6 +32,8 @@ use naru_core::application::docs::{BlockApproval, BlockChange, BlockOperation, M
 mod blocks;
 #[path = "docs_history.rs"]
 mod history;
+#[path = "docs_database_links.rs"]
+mod links;
 #[path = "docs_pages.rs"]
 pub(crate) mod pages;
 #[path = "docs_properties.rs"]

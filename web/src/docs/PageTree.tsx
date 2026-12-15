@@ -8,6 +8,7 @@ import './pages.css';
 
 type Task = 'create' | 'database' | 'row' | 'duplicate' | 'rename' | 'move';
 type Props = {
+  linked?: boolean;
   documentId: string;
   title: string;
   pageId?: string;
@@ -16,7 +17,7 @@ type Props = {
   clearWarning: () => void;
 };
 
-export function PageTree({ documentId, title, pageId, view, ready, clearWarning }: Props) {
+export function PageTree({ linked, documentId, title, pageId, view, ready, clearWarning }: Props) {
   const { i18n, t } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
   const [open, toggle] = useState(() => !window.matchMedia('(max-width: 900px)').matches);
@@ -231,10 +232,12 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
               </>
             )}
             {database ? (
-              <button disabled={!ready} onClick={() => begin('row')}>
-                <Plus size={16} />
-                {actions.row}
-              </button>
+              !linked && (
+                <button disabled={!ready} onClick={() => begin('row')}>
+                  <Plus size={16} />
+                  {actions.row}
+                </button>
+              )
             ) : (
               <>
                 <button disabled={!ready} onClick={() => begin('create')}>
@@ -347,6 +350,12 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
                   {label(
                     '이 페이지와 하위 페이지의 모든 DB에서 속성, 순서, 구조 잠금을 유지합니다.',
                     'All databases in this branch keep their properties, order and structure lock.',
+                  )}
+                </p>
+                <p>
+                  {label(
+                    '복제 범위 안에 두 원본이 모두 포함된 연결만 복사합니다.',
+                    'A link is copied only if both databases are included in the copy.',
                   )}
                 </p>
                 {[true, false].map((include) => (

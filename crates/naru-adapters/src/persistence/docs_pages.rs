@@ -45,6 +45,7 @@ pub(crate) async fn list(
         let parent_id = row.get("parent_id");
         children.entry(parent_id).or_default().push(Page {
             state: row.get::<Json<PageState>, _>("state").0,
+            linked_source_ids: Vec::new(),
             inline: row.get("is_inline"),
             effective: PageState::Active,
             properties: Vec::new(),
@@ -152,12 +153,13 @@ pub(super) async fn ensure_body_editable(
     Ok(())
 }
 
-// 요청과 승인 기록은 부모에 남기되, DB 명령의 실행 대상만 직속 원본으로 좁힌다.
+// 승인 기록은 현재 페이지에 남기고, DB 명령만 직속 인라인 원본이나 직접 연결한 원본에서 실행한다.
 // 재전송은 표시 해제를 이미 승인한 경우에만 해제된 원본과의 연결을 인정한다.
 pub(super) async fn database_target(
     tx: &mut Transaction<'_, Postgres>,
     access: DocumentAccess,
     operation: &BlockOperation,
+    head: &DocumentHead,
     replay: bool,
 ) -> Result<Option<Uuid>, DomainError> {
     use BlockOperation::*;
@@ -165,9 +167,27 @@ pub(super) async fn database_target(
     let parent = access.page_id;
     let (source, created) = match operation {
         Database {
+            linked: true,
+            inline: false,
+            source_id,
+            change: DatabaseChange::SetValue { .. } | DatabaseChange::ClearValue { .. },
+        }
+        | CreateRow {
+            linked: true,
+            inline: false,
+            source_id,
+            ..
+        } => {
+            return links::target(tx, access, head, *source_id).await.map(Some);
+        }
+        Database { linked: true, .. } | CreateRow { linked: true, .. } => {
+            return Err(database_guard());
+        }
+        Database {
             inline: true,
             source_id,
             change,
+            ..
         } => {
             if !matches!(
                 change,
@@ -219,11 +239,14 @@ pub(super) async fn apply(
     let current = access.page_id;
     sqlx::query("SELECT 1 FROM docs_blocks WHERE document_id=$1 AND id=$2 AND page_id IS NOT DISTINCT FROM $3")
         .bind(doc).bind(change.block_id).bind(current).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(resync)?;
-    let current = database_target(tx, access, &change.operation, false).await?;
+    let current = database_target(tx, access, &change.operation, head, false).await?;
     match &change.operation {
         BlockOperation::Database {
             source_id, change, ..
         } => {
+            if links::is_link_change(change) {
+                return links::edit(tx, access, head, *source_id, change, false).await;
+            }
             properties::apply(
                 tx,
                 doc,

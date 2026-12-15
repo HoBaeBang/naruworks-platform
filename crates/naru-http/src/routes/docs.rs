@@ -197,6 +197,8 @@ pub enum PropertyInput {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PageInfo {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    linked_source_ids: Vec<Uuid>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     inline: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -461,6 +463,7 @@ pub async fn get_document(
         .await
         .map_err(|e| ApiError::from_domain(e, request_id))?;
     let page_info = |p: naru_core::application::docs::Page| PageInfo {
+        linked_source_ids: p.linked_source_ids,
         inline: p.inline,
         shared_structure_editable: p.shared_structure_editable,
         rows_limited: p.rows_limited,
@@ -819,6 +822,20 @@ pub enum DatabaseCommand {
     SetSharedStructure {
         editable: bool,
     },
+    LinkSource {
+        #[serde(rename = "targetId")]
+        target_id: Uuid,
+    },
+    MoveSource {
+        #[serde(rename = "targetId")]
+        target_id: Uuid,
+        #[serde(rename = "destinationId")]
+        destination_id: Uuid,
+    },
+    UnlinkSource {
+        #[serde(rename = "targetId")]
+        target_id: Uuid,
+    },
     SetInline {
         inline: bool,
     },
@@ -885,6 +902,15 @@ impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
             DatabaseCommand::SetSharedStructure { editable } => {
                 Self::SetSharedStructure { editable }
             }
+            DatabaseCommand::LinkSource { target_id } => Self::LinkSource { target_id },
+            DatabaseCommand::MoveSource {
+                target_id,
+                destination_id,
+            } => Self::MoveSource {
+                target_id,
+                destination_id,
+            },
+            DatabaseCommand::UnlinkSource { target_id } => Self::UnlinkSource { target_id },
             DatabaseCommand::SetInline { inline } => Self::SetInline { inline },
             DatabaseCommand::SetStructureLock { locked } => Self::SetStructureLock { locked },
             DatabaseCommand::CreateProperty {
@@ -954,6 +980,8 @@ impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
 pub enum BlockCommand {
     Database {
         #[serde(default)]
+        linked: bool,
+        #[serde(default)]
         inline: bool,
         #[serde(rename = "sourceId")]
         source_id: Uuid,
@@ -966,6 +994,8 @@ pub enum BlockCommand {
         title: String,
     },
     CreateRow {
+        #[serde(default)]
+        linked: bool,
         #[serde(default)]
         inline: bool,
         id: Uuid,
@@ -1134,10 +1164,12 @@ pub async fn edit_block(
     })?;
     let operation = match req.operation {
         BlockCommand::Database {
+            linked,
             source_id,
             change,
             inline,
         } => BlockOperation::Database {
+            linked,
             inline,
             source_id,
             change: change.into(),
@@ -1146,11 +1178,13 @@ pub async fn edit_block(
             BlockOperation::CreateDatabase { id, title, inline }
         }
         BlockCommand::CreateRow {
+            linked,
             inline,
             id,
             title,
             source_id,
         } => BlockOperation::CreateRow {
+            linked,
             inline,
             id,
             title,

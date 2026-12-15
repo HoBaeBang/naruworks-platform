@@ -128,6 +128,16 @@ pub enum DatabaseChange {
     SetSharedStructure {
         editable: bool,
     },
+    LinkSource {
+        target_id: Uuid,
+    },
+    MoveSource {
+        target_id: Uuid,
+        destination_id: Uuid,
+    },
+    UnlinkSource {
+        target_id: Uuid,
+    },
     SetInline {
         inline: bool,
     },
@@ -168,6 +178,8 @@ pub enum DatabaseChange {
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_source_ids: Vec<Uuid>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inline: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -340,6 +352,8 @@ pub struct FormatRange {
 pub enum BlockOperation {
     Database {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
+        linked: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
         inline: bool,
         #[serde(rename = "sourceId")]
         source_id: Uuid,
@@ -352,6 +366,8 @@ pub enum BlockOperation {
         title: String,
     },
     CreateRow {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        linked: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         inline: bool,
         id: Uuid,

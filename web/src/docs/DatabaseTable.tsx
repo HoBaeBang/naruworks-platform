@@ -10,9 +10,10 @@ import { PropertyOrder } from './PropertyOrder';
 import { StructureAccess } from './StructureAccess';
 import { StructureLock } from './StructureLock';
 import { DatabaseDisplay, InlineRow } from './DatabaseDisplay';
+import { sourceActive } from './SourceLinks';
 import './database.css';
 
-type Props = { embedded?: boolean; documentId: string; current?: Page; view: PageControls; ready: boolean };
+type Props = { linked?: boolean; embedded?: boolean; documentId: string; current?: Page; view: PageControls; ready: boolean };
 const timeFormat = (locale: string) => ({
   date: new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit' }),
   clock: new Intl.DateTimeFormat(locale, {
@@ -26,14 +27,15 @@ const icons = {
   date: CalendarDays, dateRange: CalendarRange, url: Link2, email: Mail, phone: Phone, location: LocateFixed, place: MapPin,
 };
 
-export function DatabaseTable({ documentId, current, view: parent, ready, embedded }: Props) {
-  // 본문 세션의 기준 블록·순번은 그대로 쓰고, 표 명령만 이 직속 원본에 한정한다.
+export function DatabaseTable({ documentId, current, view: parent, ready, linked, embedded: inline }: Props) {
+  const embedded = inline || linked;
+  // 현재 세션의 기준 블록·순번을 유지하고 표 명령을 선택한 원본에만 보낸다.
   const view: PageControls = embedded && current ? {
     ...parent,
-    canEdit: parent.canEdit && current.state === 'active' && !current.rowReadOnly,
+    canEdit: parent.canEdit && sourceActive(current, parent.pages),
     run: (op, done) =>
       (op.action === 'database' || op.action === 'createRow') &&
-      op.sourceId === current.sourceId && parent.run({ ...op, inline: true }, done),
+      op.sourceId === current.sourceId && parent.run({ ...op, ...(linked ? { linked } : { inline }) }, done),
     assignees: (row, prop, name, signal) => parent.assignees(row, prop, name, signal, current.id),
   } : parent;
   const { i18n } = useTranslation();
@@ -47,7 +49,7 @@ export function DatabaseTable({ documentId, current, view: parent, ready, embedd
   const structureLocked = source?.structureLocked ?? false;
   const sharedEditable = source?.sharedStructureEditable ?? true;
   const restricted = !view.isOwner && (!sharedEditable || Boolean(source?.columnsLimited || source?.rowsLimited));
-  const canManage = view.canEdit && !restricted && !structureLocked;
+  const canManage = !linked && view.canEdit && !restricted && !structureLocked;
   const properties = source?.properties ?? [];
   if (!view.checkingColumns && checkedSeq !== accessSeq) {
     checked(accessSeq);
@@ -204,7 +206,7 @@ export function DatabaseTable({ documentId, current, view: parent, ready, embedd
                   {current.title} <ArrowUpRight aria-hidden size={15} />
                 </a>
               ) : current.inline ? label('인라인 데이터베이스', 'Inline database') : label('데이터베이스', 'Database')}
-              {embedded && current.state === 'locked' && (
+              {embedded && !sourceActive(current, parent.pages) && (
                 <LockKeyhole size={15} aria-label={label('잠김', 'Locked')} />
               )}
             </span>

@@ -1116,3 +1116,11 @@ mod database_inline;
 async fn docs_database_inline() {
     isolated_at(Some(20261215000011), database_inline::verify).await;
 }
+
+#[path = "docs/database_sources.rs"]
+mod database_sources;
+
+#[tokio::test]
+async fn docs_database_sources() {
+    isolated_at(Some(20261215000012), database_sources::verify).await;
+}

@@ -1,6 +1,31 @@
 import { expect } from '@playwright/test';
 
-export async function databaseViews(page, mobile, address, step) {
+export async function checkPendingAccess(mobile, save, forbidden, draft) {
+  // 권한 확인과 일반 동기화가 같은 순번을 각각 조회할 수 있어 둘 다 보류한다.
+  const changes = url => url.searchParams.has('afterSeq') && url.pathname.includes('/docs/documents/');
+  const held = [];
+  let pause = true;
+  await mobile.route(changes, route => {
+    if (pause) held.push(route);
+    else return route.continue();
+  });
+  try {
+    await save();
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    const db = mobile.locator('.db-panel');
+    await expect(db.getByText('표 접근 권한을 확인하고 있습니다.').first()).toBeVisible();
+    await expect(mobile.locator('body')).not.toContainText(forbidden);
+    await expect(mobile.locator('input[value="' + draft + '"]')).toHaveCount(0);
+    await expect(db.locator('table, .db-views')).toHaveCount(0);
+    await expect(mobile.getByLabel('표시할 원본')).toHaveCount(0);
+  } finally {
+    pause = false;
+    await Promise.all(held.map(route => route.continue()));
+    await mobile.unroute(changes);
+  }
+}
+
+export function viewControls(page) {
   const source = '전시 준비';
   const host = '업무 목록';
   const saved = (tab = page) => expect(tab.locator('output')).toHaveText('저장됨');
@@ -24,7 +49,7 @@ export async function databaseViews(page, mobile, address, step) {
   const search = (tab = page) => field('표 검색', tab);
   const select = (name, tab = page) => field('보기 선택', tab).selectOption({ label: name });
   const settings = async (tab = page) => {
-    const toggle = views(tab).getByRole('button', { name: /보기 설정/ });
+    const toggle = views(tab).getByRole('button', { name: /^보기 설정/ });
     await saved(tab);
     await expect(toggle).toBeEnabled();
     if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.press('Enter');
@@ -58,6 +83,11 @@ export async function databaseViews(page, mobile, address, step) {
     await submit('보기 저장');
     await expect(field('보기 선택').locator('option:checked')).toContainText(name);
   };
+  return { source, host, saved, dialog, panel, views, table, links, press, submit, field, search, select, settings, add, open, shot, edit, saveAs };
+}
+
+export async function databaseViews(page, mobile, address, step) {
+  const { source, host, saved, dialog, panel, views, links, press, submit, field, search, select, settings, add, open, shot, edit, saveAs } = viewControls(page);
   await page.setViewportSize({ width: 1360, height: 980 });
   await mobile.setViewportSize({ width: 390, height: 830 });
   step('인라인 표에 행과 검색할 속성 추가');
@@ -152,22 +182,32 @@ export async function databaseViews(page, mobile, address, step) {
   await press('열 권한');
   await dialog().getByLabel('대상 열').selectOption({ label: '구역' });
   await dialog().getByLabel('열 접근 범위').selectOption('hidden');
-  await submit('열 권한 저장');
+  await checkPendingAccess(mobile, () => submit('열 권한 저장'), /강연 배치|구역|실내|야외/, '화면 초안');
+  await expect(panel(mobile).getByText(/^열 권한이 적용되어 있습니다/)).toBeVisible();
   await expect(panel(mobile)).not.toContainText(/강연 배치|구역|실내|야외/);
   await expect(field('필터 2 값', mobile)).toHaveCount(0);
-  await expect(links(mobile)).toHaveCount(3);
-  await search(mobile).fill('실내');
-  await expect(links(mobile)).toHaveCount(0);
+  await expect(field('보기 선택', mobile).locator('option:checked')).toHaveText('기본 표');
+  await expect(links(mobile)).toHaveText(['연주', '공연', '강연']);
+  const noResults = async (term, total) => {
+    await search(mobile).fill(term);
+    await expect(search(mobile)).toHaveValue(term);
+    await expect(search(mobile)).toBeFocused();
+    await expect(views(mobile)).toContainText('0 / ' + total);
+    await expect(panel(mobile).getByText('조건에 맞는 행이 없습니다.')).toBeVisible();
+    await expect(links(mobile)).toHaveCount(0);
+  };
+  await noResults('실내', 3);
   await press('검색·필터·정렬 초기화', mobile);
-  await expect(links(mobile)).toHaveCount(3);
+  await expect(search(mobile)).toHaveValue('');
+  await expect(links(mobile)).toHaveText(['연주', '공연', '강연']);
   step('행 숨김과 제목 검색 제외, 공용 보기 삭제 후 기본 표 보존');
   await press('행 권한');
   await dialog().getByLabel('대상 행').selectOption({ label: '3 · 강연' });
   await dialog().getByLabel('행 접근 범위').selectOption('hidden');
   await submit('행 권한 저장');
-  await expect(links(mobile)).toHaveCount(2);
-  await search(mobile).fill('강연');
-  await expect(links(mobile)).toHaveCount(0);
+  await expect(panel(mobile).getByText(/^행 권한이 적용되어 있습니다/)).toBeVisible();
+  await expect(links(mobile)).toHaveText(['연주', '공연']);
+  await noResults('강연', 2);
   await settings();
   await press('보기 삭제');
   await submit('삭제 확인');

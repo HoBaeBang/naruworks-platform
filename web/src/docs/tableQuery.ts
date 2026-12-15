@@ -41,12 +41,12 @@ function decimal(a: string, b: string) {
     cmp(x.digits, y.digits) || cmp(x.fraction, y.fraction));
 }
 
-function localDay(value: string) {
+export function localDay(value: string) {
   const d = new Date(value);
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 }
 
-function cell(row: Page, p: Property, source: Page, related: Map<string, Page>, lang: 'en' | 'ko') {
+export function cell(row: Page, p: Property, source: Page, related: Map<string, Page>, lang: 'en' | 'ko') {
   if (p.id === source.titlePropertyId) return row.title;
   const value = row.values?.[p.id];
   if (p.kind === 'file') return row.files?.[p.id]?.name ?? '';
@@ -69,6 +69,26 @@ function cell(row: Page, p: Property, source: Page, related: Map<string, Page>, 
   return displayField(p.kind, value);
 }
 
+export function matchesRule({ propertyId, operator, value }: ViewRule, row: Page,
+  byId: Map<string, Property>, get: (p: Property) => string) {
+  const p = byId.get(propertyId);
+  if (!p || !validRule(p, { propertyId, operator, value })) return false;
+  const text = get(p);
+  if (operator === 'empty') return text === '';
+  if (!text) return false;
+  if (operator === 'present') return true;
+  const raw = row.values?.[propertyId];
+  if (operator === 'has') return Array.isArray(raw) && raw.includes(value);
+  if (operator === 'checked' || operator === 'unchecked') return raw === (operator === 'checked');
+  if (operator === 'contains') return text.toLowerCase().includes(value.toLowerCase());
+  const type = category(p);
+  if (type === 'text') return text.toLowerCase() === value.toLowerCase();
+  const date = type === 'date' && (p.kind === 'createdAt' || p.kind === 'editedAt')
+    ? localDay(text) : text.slice(0, 10);
+  const diff = type === 'number' ? decimal(text, value) : date.localeCompare(value);
+  return operator === 'equals' ? diff === 0 : operator === 'gt' ? diff > 0 : diff < 0;
+}
+
 export function queryRows(rows: Page[], source: Page, pages: Page[], fields: Property[], settings: ViewSettings, lang: 'en' | 'ko') {
   const search = settings.search.trim().toLowerCase();
   const { filters, sorts, matchAny } = settings;
@@ -84,24 +104,7 @@ export function queryRows(rows: Page[], source: Page, pages: Page[], fields: Pro
       return cache.get(p.id)!;
     };
     if (search && !fields.some(p => get(p).toLowerCase().includes(search))) continue;
-    const matches = ({ propertyId, operator, value }: ViewRule) => {
-      const p = byId.get(propertyId);
-      if (!p || !validRule(p, { propertyId, operator, value })) return false;
-      const text = get(p);
-      if (operator === 'empty') return text === '';
-      if (!text) return false;
-      if (operator === 'present') return true;
-      const raw = row.values?.[propertyId];
-      if (operator === 'has') return Array.isArray(raw) && raw.includes(value);
-      if (operator === 'checked' || operator === 'unchecked') return raw === (operator === 'checked');
-      if (operator === 'contains') return text.toLowerCase().includes(value.toLowerCase());
-      const type = category(p);
-      if (type === 'text') return text.toLowerCase() === value.toLowerCase();
-      const date = type === 'date' && (p.kind === 'createdAt' || p.kind === 'editedAt')
-        ? localDay(text) : text.slice(0, 10);
-      const diff = type === 'number' ? decimal(text, value) : date.localeCompare(value);
-      return operator === 'equals' ? diff === 0 : operator === 'gt' ? diff > 0 : diff < 0;
-    };
+    const matches = (rule: ViewRule) => matchesRule(rule, row, byId, get);
     if (filters.length && !(matchAny ? filters.some(matches) : filters.every(matches))) continue;
     results.push({ row, keys: sorts.map(rule => {
       const prop = byId.get(rule.propertyId);

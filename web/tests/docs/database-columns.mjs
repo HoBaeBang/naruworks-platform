@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+import { checkPendingAccess } from './database-views.mjs';
 
 export async function databaseColumns(owner, editor, address, step) {
   const button = (scope, name) => scope.getByRole('button', { name, exact: true });
@@ -78,10 +79,18 @@ export async function databaseColumns(owner, editor, address, step) {
   await choose('예산', 'inherit', 'hidden');
   await expect(table).toContainText('오십만 원');
   await button(editor, '개막식 · 담당 · 기획팀').click();
+  // 기본 대화상자와 권한 확인 후 다시 열린 대화상자에서 같은 순서로 초점을 이동한다.
+  const focusDraft = async () => {
+    await expect(dialog(editor).locator('.dialog-heading button')).toBeFocused();
+    await editor.keyboard.press('Tab');
+    await expect(dialog(editor).getByLabel('담당')).toBeFocused();
+  };
+  await focusDraft();
   await dialog(editor).getByLabel('담당').fill('안내팀');
-  await choose('예산', 'hidden', 'inherit');
+  await checkPendingAccess(editor, () => choose('예산', 'hidden', 'inherit'), /예산|오십만 원/, '안내팀');
   await expect(button(dialog(editor), '최신 내용 확인 후 입력 유지')).toBeVisible();
   await expect(dialog(editor).getByLabel('담당')).toHaveValue('안내팀');
+  await focusDraft();
   await expect(editor.locator('body')).not.toContainText(/예산|오십만 원/);
   await button(dialog(editor), '최신 내용 확인 후 입력 유지').click();
   await button(dialog(editor), '저장').click();

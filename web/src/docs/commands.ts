@@ -32,10 +32,12 @@ export type OptionDraft = { id?: string; name: string; stage?: Stage };
 export type PropertyValue = string | boolean | string[];
 export type AccessMode = 'inherit' | 'readOnly' | 'hidden';
 export type ButtonDefinition = { fieldId: string; argument: string; paused: boolean };
-export type ViewRule = { propertyId: string; operator: string; value: string };
+export type RuleColor = 'blue' | 'green' | 'amber' | 'red' | 'purple';
+export type ViewRule = { color?: RuleColor; propertyId: string; operator: string; value: string };
 export type ViewSettings = {
   kind: 'table'; name: string; search: string; matchAny: boolean;
-  filters: ViewRule[]; sorts: ViewRule[];
+  filters: ViewRule[]; sorts: ViewRule[]; groupBy?: string;
+  aggregates?: ViewRule[]; colors?: ViewRule[];
 };
 export type DatabaseView = { id: string; shared: boolean; settings: ViewSettings };
 export type DatabaseChange =

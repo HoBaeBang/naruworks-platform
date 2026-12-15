@@ -874,6 +874,7 @@ pub struct FormatRange {
 #[derive(ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ViewRule {
+    pub color: Option<String>,
     pub property_id: Uuid,
     pub operator: String,
     pub value: String,
@@ -888,6 +889,11 @@ pub struct ViewSettings {
     pub match_any: bool,
     pub filters: Vec<ViewRule>,
     pub sorts: Vec<ViewRule>,
+    pub group_by: Option<Uuid>,
+    #[schema(required = false)]
+    pub aggregates: Vec<ViewRule>,
+    #[schema(required = false)]
+    pub colors: Vec<ViewRule>,
 }
 
 #[derive(ToSchema)]

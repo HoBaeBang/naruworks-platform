@@ -574,6 +574,13 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 5. [조회 처리](../web/src/docs/tableQuery.ts)는 서버가 허용한 행과 표시값에서만 검색·필터·정렬한다. [보기 선택](../web/src/docs/TableViews.tsx)은 탭에 원본별로 마지막 선택 ID만 남기고 다시 열 때 최신 응답에 없는 보기는 기본 표로 대체한다. [표](../web/src/docs/DatabaseTable.tsx)는 표시 순서가 바뀌어도 편집 대상 행과 속성을 ID로 찾는다.
 6. [두 복제 방식](../crates/naru-adapters/src/persistence/docs_duplicate.sql)은 공용 보기만 복제한다. 사본에서 새 보기·속성·선택지 ID를 사용하고 복제 범위 밖 관계 조건을 뺀다. 소유자 복원 ZIP의 `document.json`에는 공용 보기와 원래 참조 ID를 보존한다. 개인 보기는 소유자 본인 것도 복제와 ZIP에서 제외한다.
 
+**4.5 그룹·집계·조건부 색**
+
+1. 기존 `saveView` 요청과 전체·증분 응답의 `settings`에 선택 필드 `groupBy`(속성 ID 하나), `aggregates`와 `colors`(각각 순서가 있는 규칙 최대 8개)를 추가했다. 설정이 없으면 해당 필드를 생략한다. [이행](../crates/naru-adapters/migrations/20261215000019_docs_view_groups.sql)은 기존 순번과 필터·정렬을 유지하고 `docs_view_rules`에 `color`와 그룹·집계 연산자를 추가한다.
+2. [서버](../crates/naru-adapters/src/persistence/docs_views.rs)는 문서 잠금 안에서 모든 참조를 원본·회원별로 검사한다. 그룹은 `group`, 집계는 `count`, `sum`, `average`, `min`, `max`로 저장하며 집계 규칙의 `value`는 빈 문자열이다. 같은 열에 같은 집계를 중복 지정할 수 없다. 개수 외의 집계는 숫자·자동 번호·수식·롤업에만 허용한다. 색 규칙은 기존 필터 조건과 `color` 값 `blue`, `green`, `amber`, `red`, `purple` 중 하나를 받는다.
+3. [그룹 처리](../web/src/docs/tableGroups.ts)는 조회가 허용된 셀에서만 검색·필터·정렬을 마친 뒤 같은 값을 모은다. 다중 선택과 관계는 표시 가능한 ID 조합별로 한 번만 센다. 수치 집계는 소수 자릿수를 맞춘 정수로 계산한다. 평균은 입력에서 가장 긴 소수부와 12자리 중 더 긴 쪽을 기준으로 삼고 정확히 절반이면 0에서 먼 쪽으로 반올림한다. 각 행은 위에서 처음 일치한 규칙의 색과 순번만 표시한다.
+4. [표](../web/src/docs/DatabaseTable.tsx)는 원본·인라인·연결한 표에 같은 로직을 적용한다. 집계 결과와 표시색은 저장하지 않는다. 실시간 갱신이나 권한 변경 후 새 응답으로 다시 계산하며 허용되지 않는 참조가 있는 보기는 전체를 제외한다. 속성·선택지 삭제 시 외래 키로 관련 조건만 제거한다. [복제](../crates/naru-adapters/src/persistence/docs_duplicate.sql)는 데이터 유무와 무관하게 공용 보기 규칙만 새 속성·선택지에 연결한다. 복원 ZIP에는 공용 설정의 원래 ID를 보존한다.
+
 **후속 설계**
 
 - **조회와 계산**　DB 원본·속성·행 페이지와 보기 설정을 분리한다. 동일 원본의 서로 다른 보기에서 같은 행 ID를 쓴다. 관계·수식·롤업의 의존성을 추적해 변경된 값만 다시 계산하고 순환·삭제된 대상을 오류로 표시한다. 지도 공급자나 공동 편집 엔진은 아직 선정하지 않았다.

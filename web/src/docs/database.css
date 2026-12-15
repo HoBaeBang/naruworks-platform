@@ -555,3 +555,64 @@ button.db-action > span {
   .db-rule { padding-bottom: 8px; border-bottom: 1px solid var(--nw-border-subtle); }
   .doc-paper .db-views :is(input, select) { font-size: 16px; }
 }
+
+.db-group-picker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 185px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.db-views button:disabled { opacity: 0.55; }
+.db-scroll { container-type: inline-size; }
+.doc-database :is(.db-group, .db-total) th {
+  padding: 0;
+  color: var(--nw-text-primary);
+}
+.doc-database .db-total th {
+  border-top: 2px solid var(--nw-border-strong);
+  background: var(--nw-bg-selected);
+}
+.db-summary {
+  display: flex;
+  position: sticky;
+  left: 0;
+  gap: 6px 16px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  max-width: 100cqw;
+  padding: 12px 16px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.db-summary strong { margin-inline-end: auto; }
+.db-summary span { font-size: 13px; color: var(--nw-text-secondary); }
+.db-summary b { color: var(--nw-text-primary); }
+.db-summary small { color: var(--nw-text-muted); font-size: 12px; }
+
+.doc-database [data-tone="blue"] { --tone: #1651a0; }
+.doc-database [data-tone="green"] { --tone: #146340; }
+.doc-database [data-tone="amber"] { --tone: #914100; }
+.doc-database [data-tone="red"] { --tone: #a82539; }
+.doc-database [data-tone="purple"] { --tone: #6c32a5; }
+[data-theme="dark"] .doc-database [data-tone="blue"] { --tone: #a6ccff; }
+[data-theme="dark"] .doc-database [data-tone="green"] { --tone: #8ae5b4; }
+[data-theme="dark"] .doc-database [data-tone="amber"] { --tone: #ffca92; }
+[data-theme="dark"] .doc-database [data-tone="red"] { --tone: #ffb1bd; }
+[data-theme="dark"] .doc-database [data-tone="purple"] { --tone: #debaff; }
+.doc-database tr[data-tone] td {
+  background-color: color-mix(in srgb, var(--tone) 6%, var(--nw-bg-surface));
+}
+.doc-database tr[data-tone] td:first-child {
+  box-shadow: inset 4px 0 var(--tone);
+}
+.db-color-mark {
+  display: block;
+  width: fit-content;
+  max-width: calc(100% - 32px);
+  margin: -4px 16px 10px;
+  color: var(--tone);
+  font-size: 13px;
+  font-weight: 600;
+}

@@ -1,15 +1,17 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { ListFilter, RotateCcw, Search, X } from 'lucide-react';
+import { ArrowUp, ArrowDown, ListFilter, RotateCcw, Search, X } from 'lucide-react';
 import { Modal } from '../Common';
-import type { DatabaseChange, DatabaseView, ViewRule, ViewSettings } from './commands';
+import { GroupSettings } from './TableSummary';
+import { groupRows, tones, type GroupedRows } from './tableGroups';
+import type { RuleColor, DatabaseChange, DatabaseView, ViewRule, ViewSettings } from './commands';
 import type { Page, PageControls, Property } from './editor';
 import { category, needsValue, operators, queryRows, validRule } from './tableQuery';
 
 type Props = {
   source: Page; rows: Page[]; view: PageControls; ready: boolean;
-  canShare: boolean; children: (rows: Page[]) => ReactNode;
+  canShare: boolean; children: (rows: Page[], result: GroupedRows) => ReactNode;
 };
 const blank: ViewSettings = { name: '', kind: 'table', search: '', matchAny: false, filters: [], sorts: [] };
 type PickView = { id: string } | { name: string; shared: boolean };
@@ -51,23 +53,32 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
   const [expanded, expand] = useState(false);
   const [mode, manage] = useState<Mode>();
   const { filters, sorts, search, matchAny } = settings;
-  const invalid = filters.some(rule => !validRule(fields.find(f => f.id === rule.propertyId)!, rule));
+  const { aggregates = [], colors = [], groupBy } = settings;
+  const invalid = [...filters, ...colors].some(rule => !validRule(fields.find(f => f.id === rule.propertyId)!, rule));
   const { i18n } = useTranslation();
-  const visible = queryRows(rows, source, view.pages, fields, settings, i18n.language === 'en' ? 'en' : 'ko');
-  const count = filters.length + sorts.length;
+  const lang = i18n.language === 'en' ? 'en' : 'ko';
+  const visible = queryRows(rows, source, view.pages, fields, settings, lang);
+  const result = groupRows(visible, source, view.pages, fields, settings, lang);
+  const extra = aggregates.length + colors.length + (groupBy ? 1 : 0);
+  const count = filters.length + sorts.length + extra;
   const canModify = current && view.canEdit && (!current.shared || canShare);
   const clear = () => set({ ...blank, name: settings.name });
-  const edit = (group: 'filters' | 'sorts', index: number, rule?: ViewRule) => {
-    const rules = [...settings[group]];
+  const edit = (group: 'filters' | 'sorts' | 'colors' | 'aggregates', index: number, rule?: ViewRule) => {
+    const rules = [...(settings[group] ?? [])];
     if (rule) rules[index] = rule;
     else rules.splice(index, 1);
     set({ ...settings, [group]: rules });
   };
+  const move = (i: number, step: number) => {
+    const ordered = [...colors];
+    [ordered[i], ordered[i + step]] = [ordered[i + step], ordered[i]];
+    set({ ...settings, colors: ordered });
+  };
   const ruleRow = (rule: ViewRule, i: number, sort: boolean) => {
-    const group = sort ? 'sorts' : 'filters';
+    const group = rule.color ? 'colors' : sort ? 'sorts' : 'filters';
     const prop = fields.find(p => p.id === rule.propertyId)!;
     const type = category(prop);
-    const title = (sort ? label('정렬', 'Sort') : label('필터', 'Filter')) + ' ' + (i + 1);
+    const title = (rule.color ? label('색 규칙', 'Color rule') : sort ? label('정렬', 'Sort') : label('필터', 'Filter')) + ' ' + (i + 1);
     const ops: Record<string, string> = {
       asc: label('오름차순', 'Ascending'), desc: label('내림차순', 'Descending'),
       contains: label('포함', 'Contains'), equals: label('같음', 'Equals'),
@@ -81,7 +92,7 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
     return <div className="db-rule" key={title}>
       <select aria-label={title + label(' 속성', ' property')} value={rule.propertyId} onChange={e => {
         const field = fields.find(p => p.id === e.target.value)!;
-        edit(group, i, { propertyId: field.id, operator: sort ? rule.operator : operators(field)[0], value: '' });
+        edit(group, i, { ...rule, propertyId: field.id, operator: sort ? rule.operator : operators(field)[0], value: '' });
       }}>
         {fields.map(p => <option key={p.id} value={p.id}
           disabled={sort && sorts.some((r, index) => index !== i && r.propertyId === p.id)}>{p.name}</option>)}
@@ -100,6 +111,18 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
           maxLength={type === 'number' ? 128 : 200} aria-label={title + label(' 값', ' value')}
           value={rule.value} onChange={e => update(e.target.value)} />
       )}
+      {rule.color && <>
+        <select aria-label={title + label(' 색상', ' color')} value={rule.color}
+          onChange={e => edit('colors', i, { ...rule, color: e.target.value as RuleColor })}>
+          {Object.entries(tones).map(([key, names]) => <option key={key} value={key}>{names[lang === 'en' ? 1 : 0]}</option>)}
+        </select>
+        <button aria-label={title + label(' 위로', ' up')} disabled={!i} onClick={() => move(i, -1)}>
+          <ArrowUp size={16} aria-hidden />
+        </button>
+        <button aria-label={title + label(' 아래로', ' down')} disabled={i + 1 === colors.length} onClick={() => move(i, 1)}>
+          <ArrowDown size={16} aria-hidden />
+        </button>
+      </>}
       <button aria-label={title + label(' 제거', ' remove')} onClick={() => edit(group, i)}>
         <X size={16} aria-hidden />
       </button>
@@ -125,7 +148,7 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
         <button aria-expanded={expanded} className="drive-btn" onClick={() => expand(!expanded)}>
           <ListFilter size={16} aria-hidden />{label('보기 설정', 'View settings')}{count > 0 && ' (' + count + ')'}
         </button>
-        {(search || count > 0) && <button aria-label={label('검색·필터·정렬 초기화', 'Clear search, filters and sorts')}
+        {(search || count > 0) && <button aria-label={extra ? label('모든 보기 설정 초기화', 'Clear all view settings') : label('검색·필터·정렬 초기화', 'Clear search, filters and sorts')}
           onClick={clear}><RotateCcw size={16} aria-hidden /></button>}
       </div>
       {expanded && <div className="db-view-options">
@@ -135,11 +158,15 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
           <option value="or">{label('하나 이상 만족 (OR)', 'Any (OR)')}</option>
         </select>}
         {filters.map((rule, i) => ruleRow(rule, i, false))}
-        {invalid && <small role="alert">{label('필터 값을 확인해 주세요.', 'Check the filter values.')}</small>}
         {filters.some(rule => fields.some(p => p.kind === 'dateRange' && p.id === rule.propertyId)) &&
           <small>{label('기간은 시작일로 비교합니다.', 'Ranges use the start date.')}</small>}
         {sorts.length > 0 && <small>{label('위에서부터 차례로 정렬합니다. 빈 값은 마지막에 표시합니다.', 'Sorts run in order. Empty values appear last.')}</small>}
         {sorts.map((rule, i) => ruleRow(rule, i, true))}
+        <GroupSettings fields={fields} groupBy={groupBy} aggregates={aggregates}
+          setGroup={id => set({ ...settings, groupBy: id })} edit={(i, rule) => edit('aggregates', i, rule)} />
+        {colors.length > 0 && <small>{label('위에서 처음 일치한 규칙으로 행에 색을 표시합니다.', 'The first matching rule colors the row.')}</small>}
+        {colors.map((rule, i) => ruleRow(rule, i, false))}
+        {invalid && <small role="alert">{label('필터와 색 규칙의 값을 확인해 주세요.', 'Check filter and color rule values.')}</small>}
         <div className="db-view-tools">
           <button className="drive-btn" disabled={filters.length >= 8}
             onClick={() => edit('filters', filters.length, { propertyId: fields[0].id, operator: 'contains', value: '' })}>
@@ -147,6 +174,9 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
           <button className="drive-btn" disabled={!nextSort || sorts.length >= 8}
             onClick={() => nextSort && edit('sorts', sorts.length, { propertyId: nextSort.id, operator: 'asc', value: '' })}>
             {label('정렬 추가', 'Add sort')}</button>
+          <button className="drive-btn" disabled={colors.length >= 8}
+            onClick={() => edit('colors', colors.length, { color: 'blue', propertyId: fields[0].id, operator: 'contains', value: '' })}>
+            {label('색 규칙 추가', 'Add color rule')}</button>
           {canModify && <>
             <button className="drive-btn" disabled={!ready || invalid} onClick={() => manage('edit')}>{label('보기 편집', 'Edit view')}</button>
             <button className="drive-btn" disabled={!ready} onClick={() => manage('delete')}>{label('보기 삭제', 'Delete view')}</button>
@@ -159,7 +189,7 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
           : label('이 화면에서만 적용됩니다. 편집 권한이 있어야 보기를 저장할 수 있습니다.', 'Changes are temporary. Saving requires edit access.')}</small>
       </div>}
     </div>
-    {children(visible)}
+    {children(visible, result)}
     {mode && createPortal(<ViewDialog mode={mode} current={current} settings={settings} source={source}
       view={view} ready={ready} canShare={canShare} choose={choose} close={() => manage(undefined)} />, document.body)}
   </>;
@@ -208,8 +238,8 @@ function ViewDialog({ mode, current, settings, source, view, ready, canShare, ch
           </select>
         </label>}
         <small>{shared
-          ? label('이름·필터 값·정렬을 다른 회원과 공유합니다. 검색어는 저장하지 않습니다.', 'Name, filter values and sorts are shared. Search is discarded.')
-          : label('이름·검색어·필터 값·정렬은 나에게만 저장됩니다.', 'Name, search, filter values and sorts are private.')}</small>
+          ? label('이름·필터 값·정렬·그룹·집계·색 규칙을 다른 회원과 공유합니다. 검색어는 저장하지 않습니다.', 'Name, filters, sorts, groups, calculations and color rules are shared. Search is discarded.')
+          : label('이름·검색어와 모든 보기 설정은 나에게만 저장됩니다.', 'The name, search and all view settings are private.')}</small>
       </>}
       {(failed || (stale && !busy)) && <p role="alert">{label('이름과 최신 보기 설정을 확인한 뒤 다시 시도해 주세요.', 'Check the name and latest settings, then try again.')}</p>}
       <div className="drive-controls">

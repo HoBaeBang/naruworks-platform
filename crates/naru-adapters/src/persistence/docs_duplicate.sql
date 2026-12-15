@@ -56,8 +56,8 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
     SELECT $1,source_id,dst,kind,name,'',match_any FROM view_ids ORDER BY position
 ), new_rules AS (
     -- 복제 범위 밖 관계처럼 사본에 없는 속성의 조건은 제외한다.
-    INSERT INTO docs_view_rules(document_id,source_id,view_id,position,property_id,kind,operator,argument,option_id)
-    SELECT $1,v.source_id,v.dst,r.position,p.dst,r.kind,r.operator,r.argument,o.dst
+    INSERT INTO docs_view_rules(document_id,source_id,view_id,position,property_id,kind,operator,argument,option_id,color)
+    SELECT $1,v.source_id,v.dst,r.position,p.dst,r.kind,r.operator,r.argument,o.dst,r.color
     FROM view_ids v JOIN docs_view_rules r ON r.document_id=$1 AND r.view_id=v.src
     JOIN properties p ON p.src=r.property_id AND p.source_id=v.source_id
     LEFT JOIN option_ids o ON o.src=r.option_id

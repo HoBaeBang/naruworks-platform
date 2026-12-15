@@ -314,6 +314,8 @@
 
 [#184](https://github.com/HoBaeBang/naruworks-platform/pull/184)에서 [여러 원본 연결·전환·이동·해제](../web/tests/docs/database-sources.mjs), 원본 표와 연결 표의 수정 동기화, 모바일 재열기와 미승인 변경 보호를 검증했다. [통합 시험](../crates/naru-http/tests/docs/database_sources.rs)에서 원본 페이지 이동 후 연결 유지, 순환·권한·재전송 차단, 복제와 복원 ZIP의 원본·연결 보존을 확인했다.
 
+[#185](https://github.com/HoBaeBang/naruworks-platform/pull/185)에서 [첨부 속성](../web/tests/docs/database-files.mjs)의 원본·인라인·연결한 표와 모바일 행 상세에서 파일 추가·교체·제거와 동시 편집을 검증했다. [통합 시험](../crates/naru-http/tests/docs/database_files.rs)에서 파일 크기와 문서 용량 제한, 권한 회수와 재전송, 두 복제 방식과 복원 ZIP의 원본 보존을 확인했다. 이 범위는 `DOC-B2`의 일부다.
+
 - [x] `DOC-B1`　인라인·전체 페이지 전환, 행 본문·배치, 여러 원본 연결과 이동, 데이터 포함·제외 복제, 구조 잠금 상태의 행 입력을 확인한다.
 - [ ] `DOC-B2`　스펙의 모든 속성에 대해 입력·수정·삭제·재열기를 검증한다. 양방향 관계와 수식·롤업의 변경 전파, 순환 참조·삭제·접근 제한을 확인한다.
 - [ ] `DOC-B6`　행·열 권한을 다르게 설정한 사용자로 조회·수정해 보고 집계·수식·검색·내보내기·실시간 응답·이력에서 제한한 값이 노출되지 않는지 확인한다.

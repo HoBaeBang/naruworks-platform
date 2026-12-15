@@ -41,6 +41,9 @@ export type FindControls = {
   result?: 'stale' | 'invalid' | 'done';
 };
 export type Property = {
+  targetId?: string;
+  inverseId?: string;
+  inverseName?: string;
   id: string;
   name: string;
   kind: PropertyKind;

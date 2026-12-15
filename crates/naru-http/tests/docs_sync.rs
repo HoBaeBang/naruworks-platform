@@ -1137,3 +1137,11 @@ async fn docs_database_files() {
 async fn docs_database_files_storage() {
     isolated_at(Some(20261215000013), database_files::storage).await;
 }
+
+#[path = "docs/database_relations.rs"]
+mod database_relations;
+
+#[tokio::test]
+async fn docs_database_relations() {
+    isolated_at(Some(20261215000014), database_relations::verify).await;
+}

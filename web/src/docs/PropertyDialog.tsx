@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Modal } from '../Common';
 import { fieldError, displayField, readLocation, writeLocation } from './propertyFields';
+import { RelationPicker, relationTargets } from './PropertyRelation';
+import { sourceActive } from './SourceLinks';
 import { AssigneePicker } from './AssigneePicker';
 import { mergeDefinition } from './optionMerge';
 import { OptionEditor, OptionPicker } from './PropertyOptions';
@@ -45,6 +47,15 @@ export function PropertyDialog({
   const value = row && prop ? row.values?.[prop.id] : undefined;
   const [base, review] = useState(view.headSeq);
   const [kind, choose] = useState<PropertyKind>(prop ? prop.kind : 'text');
+  const relation = kind === 'relation';
+  const [targetId, setTarget] = useState(prop && prop.targetId || '');
+  const [inverseName, setInverse] = useState(prop && prop.inverseName || '');
+  const targets = relation && !cell ? relationTargets(view, sourceId) : [];
+  const targetTable = relation && view.pages.find(p => p.titlePropertyId && p.sourceId === targetId);
+  const originalIds = Array.isArray(value) ? value : [];
+  const [selection, select] = useState(originalIds);
+  const add = selection.filter(id => !originalIds.includes(id));
+  const remove = originalIds.filter(id => !selection.includes(id));
   const assigning = cell && kind === 'assignee';
   const [searchVersion, refresh] = useState(0);
   const selectable = kind === 'select' || kind === 'multiSelect' || kind === 'status';
@@ -64,7 +75,10 @@ export function PropertyDialog({
   const [error, fail] = useState('');
   const stale = view.headSeq !== base;
   const unavailable = !sourceId || (target.mode !== 'create' && !prop) || (cell && !row);
-  const locked = !view.canEdit || (cell && prop && prop.readOnly) || (row && (row.rowReadOnly || row.state !== 'active'));
+  const relationBlocked = relation && (cell
+    ? !targetTable || !sourceActive(targetTable, view.pages)
+    : Boolean(targetId) && !targets.some(t => t.sourceId === targetId));
+  const locked = relationBlocked || !view.canEdit || (cell && prop && prop.readOnly) || (row && (row.rowReadOnly || row.state !== 'active'));
   const structureBlocked = !cell && (restricted || structureLocked);
   const blocked = structureBlocked || saving || stale || !ready || Boolean(locked) || unavailable;
   const inputError = cell && typeof draft === 'string' && draft ? fieldError(kind, draft, label) : '';
@@ -115,10 +129,20 @@ export function PropertyDialog({
     edit(text);
     fail('');
   }
-  const invalidDraft = invalidOptions || inputError !== '' || !String(draft).trim();
+  const invalidDraft = relation
+    ? cell ? !add.length && !remove.length : !targetId || !inverseName.trim() || !String(draft).trim()
+    : invalidOptions || inputError !== '' || !String(draft).trim();
   function submit() {
     if (!deleting && invalidDraft) return;
     const definition = selectable ? { options } : {};
+    if (relation) {
+      const name = String(draft).trim();
+      if (target.mode === 'cell') send({ action: 'changeRelations', propertyId: target.propertyId, rowId: target.rowId, add, remove });
+      else if (target.mode === 'create') send({ action: 'createRelation', targetId, name, inverseName: inverseName.trim() });
+      else if (deleting) send({ action: 'deleteRelation', targetId, propertyId: target.propertyId, confirm: true });
+      else send({ action: 'editRelation', targetId, propertyId: target.propertyId, name, inverseName: inverseName.trim() });
+      return;
+    }
     if (target.mode === 'cell')
       send({ action: 'setValue', propertyId: target.propertyId, rowId: target.rowId, value: draft });
     else if (target.mode === 'create')
@@ -150,7 +174,11 @@ export function PropertyDialog({
     ? mergeDefinition(original, local, definition, true)
     : undefined;
   function keepDraft(preferLocal: boolean) {
-    if (assigning) edit('');
+    if (relation && cell) select(originalIds);
+    else if (relation && prop) {
+      edit(prop.name);
+      setInverse(prop.inverseName ?? '');
+    } else if (assigning) edit('');
     else if (Array.isArray(draft)) {
       edit(draft.filter((id) => current.some((o) => o.id === id)));
     } else if (merged) {
@@ -163,7 +191,11 @@ export function PropertyDialog({
     fail('');
     confirmDelete(false);
   }
-  const latest = cell
+  const latest = relation
+    ? cell
+      ? view.pages.filter(p => p.rowId && originalIds.includes(p.rowId)).map(p => p.title).join(', ') || label('비어 있음', 'Empty')
+      : prop && [prop.name, prop.inverseName].join(' ↔ ')
+    : cell
     ? assigning && value === '지정 불가'
       ? label('지정 불가', 'Unavailable')
       : Array.isArray(value)
@@ -229,6 +261,7 @@ export function PropertyDialog({
                   <option value="phone">{label('전화번호', 'Phone')}</option>
                   <option value="location">{label('위치', 'Location')}</option>
                   <option value="place">{label('장소', 'Place')}</option>
+                  <option value="relation">{label('양방향 관계', 'Two-way relation')}</option>
                   <option value="file">{label('첨부', 'File')}</option>
                   <option value="assignee">{label('담당자', 'Assignee')}</option>
                   <optgroup label={label('읽기 전용', 'Read only')}>
@@ -241,7 +274,10 @@ export function PropertyDialog({
             )}
             {deleting && prop ? (
               <p>
-                {kind in rowRecords ? label(
+                {relation ? label(
+                  '‘' + prop.name + '’과 ‘' + prop.inverseName + '’ 속성 및 양쪽의 모든 연결을 삭제합니다. 행과 본문은 남습니다. 실행 취소할 수 없습니다.',
+                  'Remove both properties and all their links? Rows and content will remain. This cannot be undone.',
+                ) : kind in rowRecords ? label(
                   '‘' + prop.name + '’ 속성을 삭제합니다. 이 유형을 다시 추가하면 같은 행 기록을 볼 수 있습니다.',
                   'Remove “' + prop.name + '”? You can add this type again to see the same records.',
                 ) : label(
@@ -252,7 +288,10 @@ export function PropertyDialog({
             ) : (
               <>
                 {row && <strong>{row.title}</strong>}
-                {assigning && prop ? (
+                {relation && cell && prop ? (
+                  !stale && !locked && <RelationPicker property={prop} pages={view.pages} selected={selection}
+                    update={ids => { select(ids); fail(''); }} disabled={blocked} />
+                ) : assigning && prop ? (
                   <>
                     <strong>{prop.name}</strong>
                     {!stale && !locked && (
@@ -345,6 +384,26 @@ export function PropertyDialog({
                     )}
                   </label>
                 )}
+                {relation && !cell && (
+                  <>
+                    {target.mode === 'create' ? (
+                      <label>
+                        {label('관계를 맺을 표', 'Related table')}
+                        <select required disabled={saving} value={targetId} onChange={e => setTarget(e.target.value)}>
+                          <option value="">{label('다른 표 선택', 'Choose another table')}</option>
+                          {targets.map((t, i) => <option key={t.id} value={t.sourceId}>{i + 1} · {t.title}</option>)}
+                        </select>
+                        {!targets.length && <small>{label('이 문서에 구조를 편집할 수 있는 다른 표가 필요합니다.', 'Add another editable table to this document.')}</small>}
+                      </label>
+                    ) : targetTable && <strong>{targetTable.title}</strong>}
+                    <label>
+                      {label('반대편 속성 이름', 'Inverse property name')}
+                      <input required maxLength={80} disabled={saving} value={inverseName}
+                        onChange={e => { setInverse(e.target.value); fail(''); }} />
+                    </label>
+                    <small>{label('어느 표에서든 행을 연결하거나 해제하면 양쪽에 함께 반영됩니다.', 'Link or unlink rows from either table to update both.')}</small>
+                  </>
+                )}
                 {!cell && kind in rowRecords && (
                   <p>{label(
                     '행 기록에서 자동으로 표시합니다. 이 속성을 삭제해도 행 기록은 남습니다.',
@@ -361,7 +420,9 @@ export function PropertyDialog({
                 {inputError && <p role="alert">{inputError}</p>}
               </>
             )}
-            {locked ? (
+            {relationBlocked ? (
+              <p role="alert">{label('상대 표의 편집 권한과 잠금을 확인해 주세요.', 'Check permissions and locks on the related table.')}</p>
+            ) : locked ? (
               <p role="alert">{label('현재 읽기 전용입니다.', 'Currently read-only.')}</p>
             ) : structureBlocked && restricted ? (
               <p role="alert">
@@ -400,7 +461,8 @@ export function PropertyDialog({
                   disabled={!ready || saving}
                   onClick={() => keepDraft(true)}
                 >
-                  {assigning ? label('최신 내용 확인 후 다시 선택', 'Review and select again') : merged?.conflict
+                  {relation && target.mode === 'manage' ? label('최신 속성 이름으로 다시 편집', 'Edit latest names') :
+                    assigning || (relation && cell) ? label('최신 내용 확인 후 다시 선택', 'Review and select again') : merged?.conflict
                     ? label('충돌한 항목에 내 변경 적용', 'Use my changes for conflicts')
                     : label('최신 내용 확인 후 입력 유지', 'Keep draft after review')}
                 </button>
@@ -429,7 +491,7 @@ export function PropertyDialog({
                   {label('속성 삭제', 'Delete property')}
                 </button>
               )}
-              {cell && value !== undefined && (
+              {cell && !relation && value !== undefined && (
                 <button
                   type="button"
                   disabled={blocked}

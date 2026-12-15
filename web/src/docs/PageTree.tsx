@@ -358,6 +358,12 @@ export function PageTree({ linked, documentId, title, pageId, view, ready, clear
                     'A link is copied only if both databases are included in the copy.',
                   )}
                 </p>
+                <p>
+                  {label(
+                    '관계 속성도 두 표가 함께 복제될 때만 유지됩니다. 행 사이의 연결을 복사하려면 데이터 포함을 선택하세요.',
+                    'Relations require both tables in the copy. Include data to keep links between rows.',
+                  )}
+                </p>
                 {[true, false].map((include) => (
                   <label key={String(include)}>
                     <input

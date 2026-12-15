@@ -221,6 +221,19 @@ impl PgDocsRepository {
     ) -> Result<(Uuid, DocumentHead), DomainError> {
         let (file, mut head) = self.authorize_document(tx, access, write).await?;
         head.rows = rows::load(tx, access, head.rows.seq).await?;
+        // 상대편 열 또는 원본이 감춰진 경우 이쪽 열 순서·이름 충돌로도 추측하지 못하게 한다.
+        // 이전 스키마에서는 관계 속성이 없으므로 새 필드는 JSON에서만 참조한다.
+        if !head.limited_sources.is_empty() || !head.rows.hidden.is_empty() {
+            let affected: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT DISTINCT p.source_id FROM docs_properties p
+                 JOIN docs_databases t ON t.document_id=p.document_id AND t.id=(to_jsonb(p)->>'target_id')::uuid
+                 WHERE p.document_id=$1 AND p.kind='relation' AND (t.page_id=ANY($2) OR EXISTS(
+                    SELECT 1 FROM docs_column_limits c WHERE c.document_id=p.document_id AND c.member_id=$3
+                    AND c.source_id=t.id AND c.property_id=(to_jsonb(p)->>'inverse_id')::uuid))"
+            ).bind(access.document_id).bind(&head.rows.hidden).bind(access.member_id)
+                .fetch_all(&mut **tx).await.map_err(db_error)?;
+            head.limited_sources.extend(affected);
+        }
         if let Some(page) = access.page_id {
             if head.rows.hidden.contains(&page) {
                 return Err(unavailable());
@@ -604,6 +617,17 @@ impl DocsRepository for PgDocsRepository {
                     active.insert(page.id);
                 }
                 pages.push(page);
+            }
+        }
+        // 제한된 행을 제외한 표시 순서만 보낸다. 실제 순서는 복원 ZIP과 저장소에 유지한다.
+        if !head.rows.hidden.is_empty() {
+            let mut positions = std::collections::HashMap::new();
+            for page in pages.iter_mut().chain(&mut inactive_pages) {
+                if page.row_id.is_some() {
+                    let next = positions.entry(page.parent_id).or_insert(0);
+                    page.position = *next;
+                    *next += 1;
+                }
             }
         }
         if !page_state.inactive() {

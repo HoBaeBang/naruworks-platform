@@ -413,3 +413,42 @@ body.doc-checking-row dialog {
 .db-form bdi, .db-file bdi {
   overflow-wrap: anywhere;
 }
+
+.db-related {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.db-related :is(a, button) {
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--nw-bg-sidebar);
+  font-size: 14px;
+  color: var(--nw-accent-text);
+}
+.db-related button {
+  background: transparent;
+  color: var(--nw-text-muted);
+}
+.db-related svg {
+  display: inline;
+  margin-inline: 3px;
+  vertical-align: text-bottom;
+}
+.db-relation-options {
+  max-height: 32vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.db-relation-options label:has(:checked) {
+  background: var(--nw-bg-sidebar);
+  border-radius: 6px;
+  color: var(--nw-accent-text);
+}
+.db-relation-options label:has(:disabled) {
+  color: var(--nw-text-muted);
+}
+.db-relation-options input {
+  flex-shrink: 0;
+}

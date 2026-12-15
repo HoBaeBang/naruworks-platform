@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Paperclip, ArrowUpRight, LocateFixed, MapPin, UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
+import { ArrowLeftRight, Paperclip, ArrowUpRight, LocateFixed, MapPin, UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
 import { displayField } from './propertyFields';
 import { stageNames, rowRecords } from './commands';
 import type { Page, PageControls, Property } from './editor';
+import { RelationCell } from './PropertyRelation';
 import { FileCell, FileDialog } from './PropertyFile';
 import { PropertyDialog, type Target } from './PropertyDialog';
 import { DatabaseAccess } from './ColumnAccess';
@@ -23,7 +24,7 @@ const timeFormat = (locale: string) => ({
 });
 const times = { ko: timeFormat('ko-KR'), en: timeFormat('en-US') };
 const icons = {
-  file: Paperclip, text: Type, number: Hash, checkbox: SquareCheck, select: Tag, multiSelect: ListChecks, status: CircleDot,
+  relation: ArrowLeftRight, file: Paperclip, text: Type, number: Hash, checkbox: SquareCheck, select: Tag, multiSelect: ListChecks, status: CircleDot,
   assignee: UserRoundCheck, autoNumber: ListOrdered, createdBy: UserRound, createdAt: Clock, editedBy: UserRoundPen, editedAt: History,
   date: CalendarDays, dateRange: CalendarRange, url: Link2, email: Mail, phone: Phone, location: LocateFixed, place: MapPin,
 };
@@ -83,6 +84,10 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
     );
   };
   function cell(row: Page, prop: Property) {
+    if (prop.kind === 'relation' && row.rowId) {
+      return <RelationCell view={view} documentId={documentId} row={row} property={prop} ready={ready}
+        open={() => open({ mode: 'cell', propertyId: prop.id, rowId: row.rowId! })} />;
+    }
     if (prop.kind === 'file' && row.rowId) {
       return <FileCell
         documentId={documentId}

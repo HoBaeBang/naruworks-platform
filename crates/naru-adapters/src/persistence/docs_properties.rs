@@ -11,6 +11,8 @@ mod options;
 pub(super) mod order;
 #[path = "docs_records.rs"]
 pub(super) mod records;
+#[path = "docs_relations.rs"]
+pub(super) mod relations;
 
 fn invalid() -> DomainError {
     DomainError::Unprocessable {
@@ -144,11 +146,20 @@ pub(crate) async fn load(
                     .map_err(db_error)?
                     .map(|j| j.0)
                     .unwrap_or_default(),
+                target_id: None,
+                inverse_id: None,
+                inverse_name: None,
                 read_only: automatic || prop.get::<bool, _>("read_only"),
                 id: prop.get("id"),
                 kind: prop.get("kind"),
                 name: prop.get("name"),
             });
+    }
+    if index
+        .values()
+        .any(|p| p.properties.iter().any(|prop| prop.kind == "relation"))
+    {
+        relations::load(tx, doc, reader, &rows, &mut index, &mut visible).await?;
     }
     if rows.is_empty() {
         return Ok(());
@@ -261,7 +272,7 @@ pub(super) async fn cell_kind(
             message: "행의 페이지 상태를 확인해 주세요.".into(),
         });
     }
-    if records::computed(&kind) {
+    if kind == "relation" || records::computed(&kind) {
         return Err(invalid());
     }
     Ok(kind)
@@ -522,7 +533,7 @@ pub(super) async fn apply(
         } => {
             let kind: String = sqlx::query_scalar(
                 "UPDATE docs_properties SET name=$4
-                 WHERE document_id=$1 AND source_id=$2 AND id=$3 AND kind<>'title' RETURNING kind",
+                 WHERE document_id=$1 AND source_id=$2 AND id=$3 AND kind NOT IN ('title','relation') RETURNING kind",
             )
             .bind(doc)
             .bind(source)
@@ -571,7 +582,7 @@ pub(super) async fn apply(
             }
             sqlx::query(
                 "DELETE FROM docs_properties
-                 WHERE document_id=$1 AND source_id=$2 AND id=$3 AND kind<>'title'",
+                 WHERE document_id=$1 AND source_id=$2 AND id=$3 AND kind NOT IN ('title','relation')",
             )
             .bind(doc)
             .bind(source)

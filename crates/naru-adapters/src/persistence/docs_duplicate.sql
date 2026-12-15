@@ -20,6 +20,12 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
     SELECT $1,dst,page_id,is_inline,structure_locked,shared_structure_editable,
            (SELECT count(*) FROM docs_rows r WHERE $6 AND r.document_id=$1 AND r.source_id=s.src)
     FROM sources s
+), new_links AS (
+    -- 양쪽 원본을 모두 복제한 연결만 새 ID로 옮긴다. 사본에서 외부 원본으로 쓰지 않는다.
+    INSERT INTO docs_database_links(document_id,host_id,target_id)
+    SELECT $1,h.dst,t.dst FROM docs_database_links l
+    JOIN sources h ON h.src=l.host_id JOIN sources t ON t.src=l.target_id
+    WHERE l.document_id=$1 ORDER BY l.position
 ), properties AS MATERIALIZED (
     SELECT p.id AS src,gen_random_uuid() AS dst,s.dst AS source_id,p.kind,p.name,p.position
     FROM sources s JOIN docs_properties p ON p.document_id=$1 AND p.source_id=s.src

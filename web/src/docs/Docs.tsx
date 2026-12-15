@@ -20,6 +20,7 @@ import { FolderDialog, More } from '../drive/FolderDialog';
 import type { HistoryControls } from './history';
 import { Find } from './Find';
 import { Presentation } from './Presentation';
+import { SourceLinks } from './SourceLinks';
 import { DatabaseTable } from './DatabaseTable';
 import { PageTree } from './PageTree';
 import type { PageControls, PresentationView } from './editor';
@@ -464,6 +465,17 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   const synced = remoteSeq !== undefined && pages !== undefined && pages.headSeq >= remoteSeq;
   const current = pages?.pages.find((p) => p.id === pageId);
   const database = current?.titlePropertyId;
+  // 문서 세션을 재시작하지 않고 이 방문 기록에만 선택을 보관한다.
+  const [selected, select] = useState<string | undefined>(() => window.history.state?.dbSource);
+  const linked = database && selected && current.linkedSourceIds?.includes(selected)
+    ? pages?.pages.find((p) => p.titlePropertyId && p.sourceId === selected)
+    : undefined;
+  // 연결 해제·이동·권한 회수 후 옛 선택으로 다시 전환되지 않게 한다.
+  if (selected && pages && !pages.checkingColumns && !linked) select(undefined);
+  useEffect(() => {
+    if (selected !== window.history.state?.dbSource)
+      window.history.replaceState({ ...window.history.state, dbSource: selected }, '');
+  }, [selected]);
   const paper = (
     <section className="doc-paper">
       <div className="doc-tools">
@@ -611,11 +623,22 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
           )}
         </p>
       )}
+      {pages && database && current && (
+        <SourceLinks
+          key={'sources-' + current.id}
+          host={current}
+          linked={linked}
+          view={pages}
+          ready={synced && (state === '저장됨' || state === '보기 전용')}
+          select={select}
+        />
+      )}
       {pages && pageId && (
         <DatabaseTable
-          key={pageId}
+          key={linked?.id ?? pageId}
+          linked={Boolean(linked)}
           documentId={id}
-          current={current}
+          current={linked ?? current}
           view={pages}
           ready={synced && state === '저장됨'}
         />
@@ -639,6 +662,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
     <div className="doc-layout">
       {doc && pages && (
         <PageTree
+          linked={Boolean(linked)}
           documentId={id}
           title={doc.title}
           pageId={pageId}

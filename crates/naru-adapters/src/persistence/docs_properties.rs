@@ -67,6 +67,7 @@ pub(crate) async fn load(
         Scope::Package => None,
         Scope::Page(_, actor) => actor,
     };
+    links::load(tx, doc, pages, &scope).await?;
     let (sources, rows): (Vec<Uuid>, Vec<Uuid>) = match scope {
         Scope::Package => (
             pages
@@ -78,7 +79,7 @@ pub(crate) async fn load(
         ),
         Scope::Page(id, _) => {
             let current = pages.iter().find(|p| Some(p.id) == id);
-            let tables: std::collections::HashSet<_> = pages
+            let mut tables: std::collections::HashSet<_> = pages
                 .iter()
                 .filter(|p| {
                     p.title_property_id.is_some()
@@ -86,6 +87,9 @@ pub(crate) async fn load(
                 })
                 .filter_map(|p| p.source_id)
                 .collect();
+            if let Some(page) = current {
+                tables.extend(&page.linked_source_ids);
+            }
             let rows = pages
                 .iter()
                 .filter(|p| Some(p.id) == id || p.source_id.is_some_and(|s| tables.contains(&s)))

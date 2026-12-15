@@ -48,6 +48,7 @@ export type Property = {
   readOnly?: boolean;
 };
 export type Page = {
+  linkedSourceIds?: string[];
   inline?: boolean;
   rowsLimited?: boolean;
   rowReadOnly?: boolean;

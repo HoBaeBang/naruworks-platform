@@ -310,6 +310,8 @@
 
 [#182](https://github.com/HoBaeBang/naruworks-platform/pull/182)에서 [원본 표와 모바일 행 상세의 속성 순서 변경](../web/tests/docs/database-order.mjs), 두 기기의 동시 편집, 응답 유실 후 재전송과 권한 회수 처리를 검증했다. [통합 시험](../crates/naru-http/tests/docs/database_order.rs)에서 기존 순서 이행, 제목 열 고정, 잠금과 권한, 복제와 복원 ZIP의 순서·값 보존을 확인했다.
 
+[#183](https://github.com/HoBaeBang/naruworks-platform/pull/183)에서 [직속 부모의 인라인 DB와 전체 페이지 전환](../web/tests/docs/database-inline.mjs), 두 표의 행·셀 편집, 모바일 상세와 다른 기기의 입력 충돌, 본문 미승인 변경 보호를 검증했다. [통합 시험](../crates/naru-http/tests/docs/database_inline.rs)에서 원본·상위 페이지 잠금, 이동 전 요청과 재전송, 권한, 복제와 복원 ZIP의 표시 방식·값 보존을 확인했다.
+
 - [ ] `DOC-B1`　인라인·전체 페이지 전환, 행 본문·배치, 여러 원본 연결과 이동, 데이터 포함·제외 복제, 구조 잠금 상태의 행 입력을 확인한다.
 - [ ] `DOC-B2`　스펙의 모든 속성에 대해 입력·수정·삭제·재열기를 검증한다. 양방향 관계와 수식·롤업의 변경 전파, 순환 참조·삭제·접근 제한을 확인한다.
 - [ ] `DOC-B6`　행·열 권한을 다르게 설정한 사용자로 조회·수정해 보고 집계·수식·검색·내보내기·실시간 응답·이력에서 제한한 값이 노출되지 않는지 확인한다.

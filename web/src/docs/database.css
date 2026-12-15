@@ -319,3 +319,42 @@ body.doc-checking-row dialog {
     padding-inline: 8px;
   }
 }
+.db-sources,
+.db-link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.db-sources {
+  max-width: 720px;
+  margin: 0 auto 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--nw-border-subtle);
+}
+.db-sources label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 220px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--nw-text-muted);
+}
+.db-sources select {
+  min-width: 0;
+  width: 100%;
+  background: var(--nw-bg-surface);
+  border: 1px solid var(--nw-border-subtle);
+  border-radius: 8px;
+  color: var(--nw-text-primary);
+  font-size: 15px;
+  padding: 8px;
+}
+.db-link-actions {
+  align-self: end;
+}
+@media (max-width: 600px) {
+  .db-link-actions .drive-btn {
+    padding-inline: 8px;
+  }
+}

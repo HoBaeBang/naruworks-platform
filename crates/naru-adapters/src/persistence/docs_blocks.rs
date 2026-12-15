@@ -216,10 +216,13 @@ async fn check_database_replay(
     operation: &BlockOperation,
 ) -> Result<(), DomainError> {
     let doc = access.document_id;
-    let target = pages::database_target(tx, access, operation, true).await?;
+    let target = pages::database_target(tx, access, operation, head, true).await?;
     match operation {
         BlockOperation::CreateRow {
             inline: true, id, ..
+        }
+        | BlockOperation::CreateRow {
+            linked: true, id, ..
         } => {
             pages::ensure_active(tx, doc, Some(*id)).await?;
         }
@@ -227,7 +230,11 @@ async fn check_database_replay(
             source_id,
             change,
             inline,
+            linked,
         } => {
+            if links::is_link_change(change) {
+                return links::edit(tx, access, head, *source_id, change, true).await;
+            }
             columns::authorize(tx, doc, *source_id, access.member_id, change, head).await?;
             use DatabaseChange::*;
             match change {
@@ -244,7 +251,7 @@ async fn check_database_replay(
                     )
                     .await?;
                 }
-                SetValue { row_id, .. } | ClearValue { row_id, .. } if *inline => {
+                SetValue { row_id, .. } | ClearValue { row_id, .. } if *inline || *linked => {
                     let page = sqlx::query_scalar("SELECT page_id FROM docs_rows WHERE document_id=$1 AND source_id=$2 AND id=$3")
                         .bind(doc).bind(source_id).bind(row_id).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(invalid)?;
                     pages::ensure_active(tx, doc, Some(page)).await?;

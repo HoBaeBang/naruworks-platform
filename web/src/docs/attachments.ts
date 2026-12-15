@@ -14,8 +14,11 @@ export type Attach = { action: 'attach'; file: File; controller: AbortController
 
 export class AttachmentDenied extends Error {}
 
-export async function fetchAttachment(file: Attachment, path: string, signal: AbortSignal) {
-  const response = await fetch('/api/v1' + path + '/attachments/' + encodeURIComponent(file.id), {
+export async function fetchAttachment(
+  file: Attachment, path: string, signal: AbortSignal, cell?: { rowId: string; propertyId: string },
+) {
+  const suffix = cell ? '?' + new URLSearchParams(cell).toString() : '';
+  const response = await fetch('/api/v1' + path + '/attachments/' + encodeURIComponent(file.id) + suffix, {
     signal,
     cache: 'no-store',
   });
@@ -85,7 +88,7 @@ export function upload(
   session: string,
   path: string,
   query: string,
-  op: Attach,
+  op: { file: File; controller?: AbortController },
   signal: AbortSignal,
 ) {
   const form = new FormData();
@@ -93,7 +96,7 @@ export function upload(
   return change(session, path + '/attachments?' + query, {
     method: 'POST',
     body: form,
-    signal: AbortSignal.any([signal, op.controller.signal]),
+    signal: op.controller ? AbortSignal.any([signal, op.controller.signal]) : signal,
   });
 }
 

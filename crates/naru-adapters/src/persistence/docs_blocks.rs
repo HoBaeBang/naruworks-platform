@@ -28,7 +28,7 @@ impl PgDocsRepository {
             &change.operation,
             BlockOperation::Database {
                 change: DatabaseChange::SetValue {
-                    value: PropertyValue::Text(_),
+                    value: PropertyValue::Text(_) | PropertyValue::File { .. },
                     ..
                 },
                 ..
@@ -119,6 +119,8 @@ impl PgDocsRepository {
                 matches!(change.operation, BlockOperation::Redo { .. }),
             )
             .await?;
+            // 이력에만 남았던 첨부를 되살릴 때도 현재 셀까지 합산한다.
+            attachments::ensure_capacity(&mut tx, id, None, 0).await?;
             body =
                 sqlx::query_scalar("SELECT body FROM docs_blocks WHERE document_id=$1 AND id=$2")
                     .bind(id)
@@ -209,7 +211,7 @@ impl PgDocsRepository {
     }
 }
 
-async fn check_database_replay(
+pub(super) async fn check_database_replay(
     tx: &mut Transaction<'_, Postgres>,
     access: DocumentAccess,
     head: &DocumentHead,
@@ -251,7 +253,30 @@ async fn check_database_replay(
                     )
                     .await?;
                 }
-                SetValue { row_id, .. } | ClearValue { row_id, .. } if *inline || *linked => {
+                SetValue {
+                    row_id,
+                    property_id,
+                    value: PropertyValue::File { .. },
+                }
+                | ClearValue {
+                    row_id,
+                    property_id,
+                } => {
+                    pages::ensure_active(tx, doc, target).await?;
+                    let kind = properties::cell_kind(
+                        tx,
+                        doc,
+                        target.ok_or_else(invalid)?,
+                        *source_id,
+                        *row_id,
+                        *property_id,
+                    )
+                    .await?;
+                    if matches!(change, SetValue { .. }) && kind != "file" {
+                        return Err(attachments::invalid());
+                    }
+                }
+                SetValue { row_id, .. } if *inline || *linked => {
                     let page = sqlx::query_scalar("SELECT page_id FROM docs_rows WHERE document_id=$1 AND source_id=$2 AND id=$3")
                         .bind(doc).bind(source_id).bind(row_id).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(invalid)?;
                     pages::ensure_active(tx, doc, Some(page)).await?;

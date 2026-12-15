@@ -15,7 +15,7 @@ export type Replace = {
 };
 export type PageState = 'active' | 'locked' | 'archived' | 'trashed';
 export type PropertyKind = 'text' | 'number' | 'checkbox' | 'select' | 'multiSelect' | 'status'
-  | 'date' | 'dateRange' | 'url' | 'email' | 'phone' | 'location' | 'place' | 'assignee' | keyof typeof rowRecords;
+  | 'date' | 'dateRange' | 'url' | 'email' | 'phone' | 'location' | 'place' | 'assignee' | 'file' | keyof typeof rowRecords;
 export const rowRecords = {
   autoNumber: ['자동 번호', 'Auto number'],
   createdBy: ['생성자', 'Created by'],
@@ -46,6 +46,7 @@ export type DatabaseChange =
   | { action: 'setValue'; propertyId: string; rowId: string; value: PropertyValue }
   | { action: 'clearValue'; propertyId: string; rowId: string };
 export type PageOperation =
+  | { action: 'uploadCell'; file: File; rowId: string; propertyId: string; sourceId: string; inline?: boolean; linked?: boolean }
   | { action: 'database'; linked?: boolean; inline?: boolean; sourceId: string; change: DatabaseChange }
   | { action: 'setPageState'; id: string; state: PageState }
   | { action: 'createRow'; linked?: boolean; inline?: boolean; id: string; sourceId: string; title: string }

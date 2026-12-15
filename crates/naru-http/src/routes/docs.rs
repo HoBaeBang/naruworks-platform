@@ -197,6 +197,9 @@ pub enum PropertyInput {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PageInfo {
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[schema(value_type = std::collections::HashMap<String, AttachmentInfo>)]
+    files: std::collections::BTreeMap<Uuid, naru_core::application::docs::Attachment>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     linked_source_ids: Vec<Uuid>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -463,6 +466,7 @@ pub async fn get_document(
         .await
         .map_err(|e| ApiError::from_domain(e, request_id))?;
     let page_info = |p: naru_core::application::docs::Page| PageInfo {
+        files: p.files,
         linked_source_ids: p.linked_source_ids,
         inline: p.inline,
         shared_structure_editable: p.shared_structure_editable,
@@ -1357,6 +1361,13 @@ pub async fn edit_block(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UploadQuery {
+    source_id: Option<Uuid>,
+    row_id: Option<Uuid>,
+    property_id: Option<Uuid>,
+    #[serde(default)]
+    inline: bool,
+    #[serde(default)]
+    linked: bool,
     page_id: Option<Uuid>,
     block_id: Uuid,
     change_id: Uuid,
@@ -1364,9 +1375,11 @@ pub struct UploadQuery {
 }
 
 #[utoipa::path(post,path="/api/v1/docs/documents/{id}/attachments",tag="docs",
- params(("id"=Uuid,Path,description="문서 ID"),("pageId"=Option<Uuid>,Query,description="생략 시 루트"),("blockId"=Uuid,Query,description="기준 블록"),("changeId"=Uuid,Query,description="변경 ID"),("baseSeq"=i64,Query,description="기준 순번")),
+ params(("id"=Uuid,Path,description="문서 ID"),("pageId"=Option<Uuid>,Query,description="생략 시 루트"),("blockId"=Uuid,Query,description="기준 블록"),("changeId"=Uuid,Query,description="변경 ID"),("baseSeq"=i64,Query,description="기준 순번"),
+ ("sourceId"=Option<Uuid>,Query,description="첨부 셀 원본"),("rowId"=Option<Uuid>,Query,description="행"),("propertyId"=Option<Uuid>,Query,description="첨부 속성"),
+ ("inline"=Option<bool>,Query,description="인라인 표"),("linked"=Option<bool>,Query,description="연결된 표")),
  request_body(content=inline(UploadBody),content_type="multipart/form-data"),
- responses((status=200,body=EditedBlock,description="첨부 블록 생성 승인"),(status=403,description="편집 권한 없음"),(status=404,description="열 수 없는 문서"),(status=409,description="변경 충돌"),(status=422,description="잘못된 파일 또는 용량 초과")))]
+ responses((status=200,body=EditedBlock,description="첨부 블록 또는 셀 저장 승인"),(status=403,description="편집 권한 없음"),(status=404,description="열 수 없는 문서"),(status=409,description="변경 충돌"),(status=422,description="잘못된 파일 또는 용량 초과")))]
 pub async fn upload_attachment(
     State(state): State<AppState>,
     session: CsrfVerifiedSession,
@@ -1382,6 +1395,22 @@ pub async fn upload_attachment(
             },
             &session.request_id,
         )
+    };
+    use naru_core::application::docs::{FileCell, FileTarget};
+    let target = match (query.source_id, query.row_id, query.property_id) {
+        (None, None, None) if !query.inline && !query.linked => None,
+        (Some(source_id), Some(row_id), Some(property_id)) if !(query.inline && query.linked) => {
+            Some(FileTarget {
+                source_id,
+                cell: FileCell {
+                    row_id,
+                    property_id,
+                },
+                inline: query.inline,
+                linked: query.linked,
+            })
+        }
+        _ => return Err(invalid()),
     };
     let field = form
         .next_field()
@@ -1407,6 +1436,7 @@ pub async fn upload_attachment(
                 ..access(id, &session.context)
             },
             naru_core::application::docs::FileUpload {
+                target,
                 block_id: query.block_id,
                 change_id: query.change_id,
                 base_seq: query.base_seq,
@@ -1429,16 +1459,41 @@ pub struct UploadBody {
     pub file: Vec<u8>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DownloadQuery {
+    row_id: Option<Uuid>,
+    property_id: Option<Uuid>,
+}
+
 #[utoipa::path(get,path="/api/v1/docs/documents/{id}/attachments/{attachment}",tag="docs",
- params(("id"=Uuid,Path,description="문서 ID"),("attachment"=Uuid,Path,description="첨부 ID")),
+ params(("id"=Uuid,Path,description="문서 ID"),("attachment"=Uuid,Path,description="첨부 ID"),
+ ("rowId"=Option<Uuid>,Query,description="행"),("propertyId"=Option<Uuid>,Query,description="첨부 속성")),
  responses((status=200,content_type="application/octet-stream",description="검증한 원본"),(status=404,description="열 수 없는 문서 또는 첨부")))]
 pub async fn download_attachment(
     State(state): State<AppState>,
     session: AuthenticatedSession,
     Path((id, attachment)): Path<(Uuid, Uuid)>,
+    Query(query): Query<DownloadQuery>,
 ) -> Result<Response, ApiError> {
+    let cell = match (query.row_id, query.property_id) {
+        (None, None) => None,
+        (Some(row_id), Some(property_id)) => Some(naru_core::application::docs::FileCell {
+            row_id,
+            property_id,
+        }),
+        _ => {
+            return Err(ApiError::from_domain(
+                DomainError::NotFound {
+                    code: "DOCUMENT_UNAVAILABLE",
+                    message: "열 수 없는 첨부입니다.".into(),
+                },
+                &session.request_id,
+            ));
+        }
+    };
     let (name, data) = repository(state, &session.request_id)?
-        .download(access(id, &session.context), attachment)
+        .download(access(id, &session.context), attachment, cell)
         .await
         .map_err(|err| ApiError::from_domain(err, session.request_id))?;
     let disposition = super::drive::build_content_disposition(&name);

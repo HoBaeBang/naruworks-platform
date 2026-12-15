@@ -328,7 +328,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 
 1. [첨부 입력](../web/src/docs/attachments.ts)은 문서 안의 파일 드롭과 블록 메뉴의 파일 선택을 처리한다. [편집기](../web/src/docs/editor.ts)가 직전 입력을 승인받은 뒤 `POST /api/v1/docs/documents/{id}/attachments`에 쿼리 `blockId`·`baseSeq`·`changeId`와 `multipart/form-data`의 `file` 한 개를 보낸다. 다시 보낼 때는 같은 변경 ID를 유지한다. 전송 취소 시 서버가 이미 승인했을 수 있어 현재 상태를 다시 읽는다.
 2. [저장소](../crates/naru-adapters/src/persistence/docs_attachments.rs)는 문서 편집 권한과 기준 순번, 파일명, 크기를 확인한다. ZIP 생성에 필요한 메모리를 고려해 나루닥스 첨부는 1바이트부터 10 MiB까지, 문서 내 고유 원본은 총 32 MiB까지 허용한다. 드라이브 일반 업로드 한도는 그대로다. 원본은 드라이브와 같은 객체 저장소의 문서별 경로에 저장한다. 공개 드라이브 항목은 추가하지 않는다.
-3. SHA-256과 저장한 바이트를 대조한 뒤 다시 문서 잠금을 잡고 권한과 순번을 확인한다. [첨부 테이블](../crates/naru-adapters/migrations/20261213000013_docs_attachments.sql)의 메타데이터와 `docs_blocks.attachment_id`, 승인 기록, 실행 취소 이력을 함께 저장하고 `seq`와 `createdBlockId`를 반환한다. 블록 복제 시 첨부 ID를 공유한다. 이력과 현재 블록에서 모두 사라진 원본과 확정되지 않은 임시 객체는 워커가 정리한다.
+3. SHA-256과 저장한 바이트를 대조한 뒤 다시 문서 잠금을 잡고 권한과 순번을 확인한다. [첨부 테이블](../crates/naru-adapters/migrations/20261213000013_docs_attachments.sql)의 메타데이터와 `docs_blocks.attachment_id`, 승인 기록, 실행 취소 이력을 함께 저장하고 `seq`와 `createdBlockId`를 반환한다. 블록 복제 시 첨부 ID를 공유한다. 이력과 현재 블록·첨부 셀에서 모두 사라진 원본과 확정되지 않은 임시 객체는 워커가 정리한다.
 4. `GET /api/v1/docs/documents/{id}/attachments/{attachment}`는 문서 접근 권한과 현재 블록 참조를 확인한다. 원본 다운로드가 금지된 열람자는 받을 수 없다. 크기와 SHA-256을 대조하고 `application/octet-stream`, `attachment`, `nosniff`, `no-store`로 전달한다. 문서 조회 응답의 `attachment`에는 이름·크기·MIME·ID·해시를 포함한다.
 5. [패키지 처리기](../crates/naru-adapters/src/persistence/docs_packages.rs)는 `document.json`에 블록별 첨부 ID와 고유 파일 목록을 기록한다. 원본은 ZIP에 한 번씩 포함하고 `manifest.json`의 크기와 SHA-256으로 대조할 수 있게 한다. 원본이 없거나 다르면 새 리비전을 공개하지 않는다. 보존 중인 ZIP은 원본이 정리돼도 독립적으로 읽을 수 있다.
 
@@ -436,6 +436,15 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 3. 원본 표, 인라인 표, 연결된 표와 해당 행 페이지에서 `setValue`(`propertyId`, `rowId`, `value`)와 `clearValue`(`propertyId`, `rowId`)를 사용한다. [서버](../crates/naru-adapters/src/persistence/docs_properties.rs)는 `text`에 한 줄 문자열 1~2,048자, `number`에 부호·소수점 포함 최대 128자의 십진 문자열(선택적 음수 부호, 정수부 필수, 소수점 뒤에는 숫자 필수), `checkbox`에 불리언만 받는다. JSON 숫자·지수·null은 거부한다. 지우면 레코드가 사라지므로 `"0"`과 `false`는 빈 값과 다르다.
 4. `GET /api/v1/docs/documents/{id}?pageId={pageId}`의 `pages`에 현재 원본의 추가 속성 목록 `properties`(`id`, `kind`, `name`)과 행별 `values`(속성 ID에서 값으로의 대응)를 넣는다. DB 화면에서는 자체 원본과 직접 연결한 원본의 활성·잠금 행을 읽고, 행 상세는 자기 값만 읽는다. 문서 루트와 본문에서는 직속 인라인 원본에 한해 볼 수 있는 열과 행 값을 함께 받는다. 그 밖의 원본과 복원 목록에는 속성과 값을 보내지 않는다. 빈 목록과 빈 값 맵은 생략한다. 복원 ZIP의 `document.json`은 같은 승인 순번의 전체 원본과 비활성 행까지 보존한다.
 5. 현재 드라이브 권한과 페이지 상태를 검사한다. 잠금·보관·휴지통 행에 값이 남아 있으면 속성 삭제를 409로 거부한다. 삭제를 확정하면 해당 속성의 값도 같은 트랜잭션에서 삭제한다. 속성 명령은 본문 실행 취소 이력에서 제외한다. 같은 변경 재전송에는 최초 승인 순번을 반환하고 다른 요청의 ID 재사용과 오래된 기준 순번은 409로 거부한다. [편집창](../web/src/docs/PropertyDialog.tsx)은 최신 내용을 확인하기 전에는 재저장을 막고 입력을 유지한다.
+
+**4.4 첨부 속성**
+
+1. 기존 원본 명령의 `createProperty`에서 `kind:"file"`을 받는다. [마이그레이션](../crates/naru-adapters/migrations/20261215000014_docs_property_files.sql)은 `docs_property_files(document_id, row_id, property_id)`를 기본 키로 두고 한 셀에 원본 하나를 연결한다. 행과 속성은 같은 문서·원본에 속해야 한다. 속성 유형과 첨부의 문서 ID도 복합 외래 키로 검사한다.
+2. [첨부 편집](../web/src/docs/PropertyFile.tsx)은 본문과 같은 승인 대기열을 쓴다. `POST /api/v1/docs/documents/{id}/attachments`에 본문 첨부의 쿼리와 파일 한 개, `sourceId`·`rowId`·`propertyId`를 함께 보낸다. 인라인 표는 `inline=true`, 연결된 표는 `linked=true`를 붙인다. 원본 표·행 상세는 두 표시를 생략한다. `pageId`는 요청을 보낸 화면의 페이지다. 일반 `setValue`에서 파일 ID나 메타데이터를 지정할 수 없다.
+3. [첨부 저장소](../crates/naru-adapters/src/persistence/docs_attachments.rs)는 문서·상위 경로·원본·행·열 접근과 현재 연결을 검사한다. 본문과 셀의 고유 원본 합계는 32 MiB까지다. 교체하는 셀의 이전 파일이 다른 곳에 남으면 계속 합산한다. 본문 실행 취소로 첨부를 복원할 때도 한도를 검사한다. 임시 객체 정리를 예약하고 저장한 바이트와 해시를 확인한다.
+4. 문서 잠금 아래에서 권한과 기준 순번을 다시 확인한 뒤 [셀 참조](../crates/naru-adapters/src/persistence/docs_properties.rs), 첨부 메타데이터, 행 수정 기록과 승인 순번을 함께 확정한다. 구조 잠금은 내용 편집을 막지 않는다. 같은 요청을 다시 보내면 권한과 변경 지문을 대조해 기존 승인 순번을 반환한다. 제거는 `POST /api/v1/docs/documents/{id}/blocks`의 `clearValue`로 처리한다. 셀 변경은 본문 실행 취소 대상에서 제외한다.
+5. 문서 조회는 열람 가능한 행의 `files`에 속성 ID별 파일 ID·이름·크기·MIME·SHA-256을 반환한다. `GET /api/v1/docs/documents/{id}/attachments/{attachment}?rowId={rowId}&propertyId={propertyId}`는 저장소를 읽기 전후에 권한과 해당 셀의 현재 참조를 확인하고 크기·해시를 검증한 원본을 내려준다. 교체·삭제 전 주소나 본문 첨부 주소로 다른 셀의 파일을 열 수 없다.
+6. [복제](../crates/naru-adapters/src/persistence/docs_duplicate.sql)는 데이터 포함 시에만 새 행·열 ID로 기존 첨부 ID를 참조한다. [복원 ZIP](../crates/naru-adapters/src/persistence/docs_packages.rs)은 `document.json`에 행별 참조를, `attachments/{id}`에 고유 원본을 한 번씩, `manifest.json`에 크기와 SHA-256을 보존한다. 현재 참조와 본문 이력이 모두 없는 원본, 한 시간 내 확정되지 않은 임시 객체는 기존 정리 작업으로 회수한다.
 
 **4.4 단일 선택·다중 선택·상태**
 

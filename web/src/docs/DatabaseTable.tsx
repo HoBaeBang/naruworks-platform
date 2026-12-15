@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowUpRight, LocateFixed, MapPin, UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
+import { Paperclip, ArrowUpRight, LocateFixed, MapPin, UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
 import { displayField } from './propertyFields';
 import { stageNames, rowRecords } from './commands';
 import type { Page, PageControls, Property } from './editor';
+import { FileCell, FileDialog } from './PropertyFile';
 import { PropertyDialog, type Target } from './PropertyDialog';
 import { DatabaseAccess } from './ColumnAccess';
 import { PropertyOrder } from './PropertyOrder';
@@ -22,7 +23,7 @@ const timeFormat = (locale: string) => ({
 });
 const times = { ko: timeFormat('ko-KR'), en: timeFormat('en-US') };
 const icons = {
-  text: Type, number: Hash, checkbox: SquareCheck, select: Tag, multiSelect: ListChecks, status: CircleDot,
+  file: Paperclip, text: Type, number: Hash, checkbox: SquareCheck, select: Tag, multiSelect: ListChecks, status: CircleDot,
   assignee: UserRoundCheck, autoNumber: ListOrdered, createdBy: UserRound, createdAt: Clock, editedBy: UserRoundPen, editedAt: History,
   date: CalendarDays, dateRange: CalendarRange, url: Link2, email: Mail, phone: Phone, location: LocateFixed, place: MapPin,
 };
@@ -34,7 +35,7 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
     ...parent,
     canEdit: parent.canEdit && sourceActive(current, parent.pages),
     run: (op, done) =>
-      (op.action === 'database' || op.action === 'createRow') &&
+      (op.action === 'database' || op.action === 'createRow' || op.action === 'uploadCell') &&
       op.sourceId === current.sourceId && parent.run({ ...op, ...(linked ? { linked } : { inline }) }, done),
     assignees: (row, prop, name, signal) => parent.assignees(row, prop, name, signal, current.id),
   } : parent;
@@ -82,6 +83,16 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
     );
   };
   function cell(row: Page, prop: Property) {
+    if (prop.kind === 'file' && row.rowId) {
+      return <FileCell
+        documentId={documentId}
+        row={row}
+        property={prop}
+        editable={view.canEdit && !row.rowReadOnly && !prop.readOnly && row.state === 'active'}
+        ready={ready}
+        open={() => open({ mode: 'cell', rowId: row.rowId!, propertyId: prop.id, file: true })}
+      />;
+    }
     const value = row.values?.[prop.id];
     if (prop.kind in rowRecords) {
       if (value === '미확인' || typeof value !== 'string')
@@ -332,7 +343,16 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
           </div>
         </>
       )}
-      {target && (
+      {target?.mode === 'cell' && target.file ? (
+        <FileDialog
+          view={view}
+          sourceId={source?.sourceId}
+          row={rows.find((r) => r.rowId === target.rowId)}
+          property={properties.find((p) => p.id === target.propertyId)}
+          ready={ready}
+          close={() => open(undefined)}
+        />
+      ) : target && (
         <PropertyDialog
           target={target}
           restricted={restricted}

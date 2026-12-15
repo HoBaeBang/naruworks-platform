@@ -122,10 +122,14 @@ pub(crate) async fn load(
     .fetch_all(&mut **tx)
     .await
     .map_err(db_error)?;
+    let mut files = Vec::new();
     let mut computed = Vec::new();
     let mut visible = Vec::new();
     for prop in props {
         visible.push(prop.get("id"));
+        if prop.get::<&str, _>("kind") == "file" {
+            files.push(prop.get::<Uuid, _>("id"));
+        }
         let automatic = records::computed(prop.get("kind"));
         if automatic {
             computed.push(prop.get("id"));
@@ -158,6 +162,32 @@ pub(crate) async fn load(
         &mut index,
     )
     .await?;
+    if !files.is_empty() {
+        // 두 목록 모두 현재 조회자에게 보이는 행과 열만 포함한다.
+        let cells=sqlx::query(
+            "SELECT r.page_id,f.property_id,a.id,a.name,a.mime,a.sha256,a.size_bytes
+             FROM docs_property_files f JOIN docs_rows r ON r.document_id=f.document_id AND r.id=f.row_id
+             JOIN docs_attachments a ON a.document_id=f.document_id AND a.id=f.attachment_id
+             WHERE f.document_id=$1 AND f.row_id=ANY($2) AND f.property_id=ANY($3)"
+        ).bind(doc).bind(&rows).bind(files).fetch_all(&mut **tx).await.map_err(db_error)?;
+        for file in cells {
+            index
+                .get_mut(&file.get::<Uuid, _>("page_id"))
+                .ok_or_else(invalid)?
+                .files
+                .insert(
+                    file.get("property_id"),
+                    Attachment {
+                        id: file.get("id"),
+                        name: file.get("name"),
+                        mime: file.get("mime"),
+                        size: file.get("size_bytes"),
+                        sha256: file.get("sha256"),
+                        pdf: false,
+                    },
+                );
+        }
+    }
     let values = sqlx::query(
         "SELECT r.page_id,v.property_id,v.value FROM (
             SELECT document_id,source_id,row_id,property_id,value FROM docs_property_values
@@ -200,6 +230,91 @@ pub(crate) async fn load(
     Ok(())
 }
 
+pub(super) async fn cell_kind(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    page: Uuid,
+    source: Uuid,
+    row_id: Uuid,
+    property_id: Uuid,
+) -> Result<String, DomainError> {
+    // 원본 표와 해당 행의 상세 페이지에서만 값을 쓸 수 있다.
+    let (kind, state): (String, String) = sqlx::query_as(
+        "SELECT t.kind,p.state FROM docs_rows r
+             JOIN docs_properties t ON t.document_id=r.document_id AND t.source_id=r.source_id
+             JOIN docs_pages p ON p.document_id=r.document_id AND p.id=r.page_id
+             WHERE r.document_id=$1 AND r.source_id=$2 AND r.id=$3 AND t.id=$4 AND t.kind<>'title'
+               AND $5 IN (r.source_page_id,r.page_id)",
+    )
+    .bind(doc)
+    .bind(source)
+    .bind(row_id)
+    .bind(property_id)
+    .bind(page)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_error)?
+    .ok_or_else(invalid)?;
+    if state != "active" {
+        return Err(DomainError::Conflict {
+            code: "PAGE_NOT_EDITABLE",
+            message: "행의 페이지 상태를 확인해 주세요.".into(),
+        });
+    }
+    if records::computed(&kind) {
+        return Err(invalid());
+    }
+    Ok(kind)
+}
+
+async fn set_file(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    source: Uuid,
+    row: Uuid,
+    property: Uuid,
+    change: &DatabaseChange,
+) -> Result<bool, DomainError> {
+    let result = match change {
+        DatabaseChange::SetValue {
+            value: PropertyValue::File { id, name, mime, size, sha256 }, ..
+        } => {
+            let file = Attachment {
+                id: *id,
+                name: name.clone(),
+                mime: mime.clone(),
+                sha256: sha256.clone(),
+                size: *size,
+                pdf: false,
+            };
+            attachments::claim(tx, doc, file).await?;
+            sqlx::query(
+                "INSERT INTO docs_property_files(document_id,source_id,row_id,property_id,attachment_id)
+                 VALUES ($1,$2,$3,$4,$5) ON CONFLICT(document_id,row_id,property_id)
+                 DO UPDATE SET attachment_id=excluded.attachment_id",
+            )
+            .bind(doc)
+            .bind(source)
+            .bind(row)
+            .bind(property)
+            .bind(id)
+            .execute(&mut **tx)
+            .await
+        }
+        DatabaseChange::ClearValue { .. } => sqlx::query(
+            "DELETE FROM docs_property_files WHERE document_id=$1 AND source_id=$2 AND row_id=$3 AND property_id=$4",
+        )
+        .bind(doc)
+        .bind(source)
+        .bind(row)
+        .bind(property)
+        .execute(&mut **tx)
+        .await,
+        _ => return Err(invalid()),
+    }.map_err(db_error)?;
+    Ok(result.rows_affected() > 0)
+}
+
 // 문서 잠금·권한·순번과 현재 페이지의 상위 상태는 호출자가 검사했다.
 pub(super) async fn apply(
     tx: &mut Transaction<'_, Postgres>,
@@ -223,33 +338,10 @@ pub(super) async fn apply(
         row_id,
     } = change
     {
-        // 원본 표와 해당 행의 상세 페이지에서만 값을 쓸 수 있다.
-        let (kind, state): (String, String) = sqlx::query_as(
-            "SELECT t.kind,p.state FROM docs_rows r
-             JOIN docs_properties t ON t.document_id=r.document_id AND t.source_id=r.source_id
-             JOIN docs_pages p ON p.document_id=r.document_id AND p.id=r.page_id
-             WHERE r.document_id=$1 AND r.source_id=$2 AND r.id=$3 AND t.id=$4 AND t.kind<>'title'
-               AND $5 IN (r.source_page_id,r.page_id)",
-        )
-        .bind(doc)
-        .bind(source)
-        .bind(row_id)
-        .bind(property_id)
-        .bind(page)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(db_error)?
-        .ok_or_else(invalid)?;
-        if state != "active" {
-            return Err(DomainError::Conflict {
-                code: "PAGE_NOT_EDITABLE",
-                message: "행의 페이지 상태를 확인해 주세요.".into(),
-            });
-        }
-        if records::computed(&kind) {
-            return Err(invalid());
-        }
-        let changed = if kind == "assignee" {
+        let kind = cell_kind(tx, doc, page, source, *row_id, *property_id).await?;
+        let changed = if kind == "file" {
+            set_file(tx, doc, source, *row_id, *property_id, change).await?
+        } else if kind == "assignee" {
             assignees::set(tx, doc, source, *row_id, *property_id, change).await?
         } else if options::selectable(&kind) {
             options::set(tx, doc, source, *property_id, *row_id, &kind, change).await?
@@ -399,7 +491,7 @@ pub(super) async fn apply(
             name: raw,
             options,
         } => {
-            if !(matches!(kind.as_str(), "text" | "number" | "checkbox" | "assignee")
+            if !(matches!(kind.as_str(), "text" | "number" | "checkbox" | "assignee" | "file")
                 || records::computed(kind)
                 || fields::supported(kind)
                 || options::selectable(kind))
@@ -453,6 +545,8 @@ pub(super) async fn apply(
             let blocked: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM (
                     SELECT document_id,source_id,property_id,row_id FROM docs_property_values
+                    UNION ALL
+                    SELECT document_id,source_id,property_id,row_id FROM docs_property_files
                     UNION ALL
                     SELECT document_id,source_id,property_id,row_id FROM docs_assignees
                     UNION ALL

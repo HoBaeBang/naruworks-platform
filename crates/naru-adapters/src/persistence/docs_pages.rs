@@ -45,6 +45,7 @@ pub(crate) async fn list(
         let parent_id = row.get("parent_id");
         children.entry(parent_id).or_default().push(Page {
             state: row.get::<Json<PageState>, _>("state").0,
+            files: Default::default(),
             linked_source_ids: Vec::new(),
             inline: row.get("is_inline"),
             effective: PageState::Active,

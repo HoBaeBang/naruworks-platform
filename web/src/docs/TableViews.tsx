@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowUp, ArrowDown, ListFilter, RotateCcw, Search, X } from 'lucide-react';
 import { Modal } from '../Common';
+import { ChartView, ChartSettings } from './ChartView';
+import { chartLabels, isChart } from './chart';
 import { GroupSettings } from './TableSummary';
 import { groupRows, tones, type GroupedRows } from './tableGroups';
 import type { RuleColor, DatabaseChange, DatabaseView, ViewRule, ViewSettings } from './commands';
@@ -54,6 +56,9 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
   const [mode, manage] = useState<Mode>();
   const { filters, sorts, search, matchAny } = settings;
   const { aggregates = [], colors = [], groupBy } = settings;
+  const [removed, markRemoved] = useState(current?.missingMetric ?? false);
+  const chart = isChart(settings.kind);
+  const missingMetric = removed || aggregates.length === 0;
   const board = settings.kind === 'board';
   const schedule = settings.kind === 'calendar' || settings.kind === 'timeline';
   const dates = fields.filter(p => p.kind === 'date' || p.kind === 'dateRange');
@@ -64,9 +69,14 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
     const lane = basis ?? lanes.find(p => p.kind === 'status') ?? lanes[0];
     const dateBy = kind === 'calendar' || kind === 'timeline'
       ? (schedule ? date?.id : dates[0]?.id) : undefined;
-    set({ ...settings, kind, dateBy, groupBy: kind === 'board' ? lane?.id : groupBy });
+    if (!chart && isChart(kind)) {
+      const numeric = fields.find(p => category(p) === 'number');
+      const defaults = [{ propertyId: (numeric ?? fields[0]).id, operator: numeric ? 'sum' : 'count', value: '' }];
+      set({ ...settings, kind, dateBy, groupBy: groupBy ?? (kind === 'number' ? undefined : (lane ?? fields[0]).id),
+        aggregates: aggregates.length || removed ? aggregates : defaults });
+    } else set({ ...settings, kind, dateBy, groupBy: kind === 'board' ? lane?.id : groupBy });
   };
-  const missing = (board && !basis) || (schedule && !date);
+  const missing = (chart && missingMetric) || (board && !basis) || (schedule && !date);
   const invalid = missing || [...filters, ...colors].some(rule => !validRule(fields.find(f => f.id === rule.propertyId)!, rule));
   const { i18n } = useTranslation();
   const lang = i18n.language === 'en' ? 'en' : 'ko';
@@ -75,8 +85,10 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
   const extra = aggregates.length + colors.length + (groupBy && !board ? 1 : 0);
   const count = filters.length + sorts.length + extra;
   const canModify = current && view.canEdit && (!current.shared || canShare);
-  const clear = () => set({ ...blank, name: settings.name, kind: settings.kind, dateBy: settings.dateBy, groupBy: board ? groupBy : undefined });
+  const clear = () => set({ ...blank, name: settings.name, kind: settings.kind, dateBy: settings.dateBy,
+    aggregates: chart && !missingMetric ? aggregates.slice(0, 1) : undefined, groupBy: board ? groupBy : undefined });
   const edit = (group: 'filters' | 'sorts' | 'colors' | 'aggregates', index: number, rule?: ViewRule) => {
+    if (group === 'aggregates' && index === 0) markRemoved(!rule);
     const rules = [...(settings[group] ?? [])];
     if (rule) rules[index] = rule;
     else rules.splice(index, 1);
@@ -160,6 +172,8 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
           <option value="board">{label('보드', 'Board')}</option>
           <option value="calendar">{label('캘린더', 'Calendar')}</option>
           <option value="timeline">{label('타임라인', 'Timeline')}</option>
+          {Object.entries(chartLabels).map(([kind, names]) =>
+            <option value={kind} key={kind}>{names[lang === 'en' ? 1 : 0]}</option>)}
         </select>
         <label className="db-search">
           <Search aria-hidden size={16} />
@@ -173,6 +187,9 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
         {(search || count > 0) && <button aria-label={extra ? label('모든 보기 설정 초기화', 'Clear all view settings') : label('검색·필터·정렬 초기화', 'Clear search, filters and sorts')}
           onClick={clear}><RotateCcw size={16} aria-hidden /></button>}
       </div>
+      {chart && <ChartSettings fields={fields} aggregates={aggregates} groupBy={groupBy} missing={missingMetric}
+        setGroup={id => set({ ...settings, groupBy: id })}
+        select={rules => { markRemoved(false); set({ ...settings, aggregates: rules }); }} />}
       {board && <div className="db-board-basis">
         {lanes.length > 0 && <label>{label('보드 기준', 'Board column')}
           <select aria-label={label('보드 기준', 'Board column')} value={basis?.id ?? ''} onChange={e => set({ ...settings, groupBy: e.target.value })}>
@@ -208,7 +225,7 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
           <small>{label('기간은 시작일로 비교합니다.', 'Ranges use the start date.')}</small>}
         {sorts.length > 0 && <small>{label('위에서부터 차례로 정렬합니다. 빈 값은 마지막에 표시합니다.', 'Sorts run in order. Empty values appear last.')}</small>}
         {sorts.map((rule, i) => ruleRow(rule, i, true))}
-        <GroupSettings board={board} fields={fields} groupBy={groupBy} aggregates={aggregates}
+        <GroupSettings hideGroup={board || chart} fields={fields} groupBy={groupBy} aggregates={aggregates}
           setGroup={id => set({ ...settings, groupBy: id })} edit={(i, rule) => edit('aggregates', i, rule)} />
         {colors.length > 0 && <small>{label('위에서 처음 일치한 규칙으로 행에 색을 표시합니다.', 'The first matching rule colors the row.')}</small>}
         {colors.map((rule, i) => ruleRow(rule, i, false))}
@@ -235,7 +252,9 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
           : label('이 화면에서만 적용됩니다. 편집 권한이 있어야 보기를 저장할 수 있습니다.', 'Changes are temporary. Saving requires edit access.')}</small>
       </div>}
     </div>
-    {children(visible, result, settings)}
+    {isChart(settings.kind)
+      ? !missingMetric && <ChartView kind={settings.kind} result={result} group={fields.find(p => p.id === groupBy)} />
+      : children(visible, result, settings)}
     {mode && createPortal(<ViewDialog mode={mode} current={current} settings={settings} source={source}
       view={view} ready={ready} canShare={canShare} choose={choose} close={() => manage(undefined)} />, document.body)}
   </>;

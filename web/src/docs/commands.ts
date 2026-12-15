@@ -34,12 +34,13 @@ export type AccessMode = 'inherit' | 'readOnly' | 'hidden';
 export type ButtonDefinition = { fieldId: string; argument: string; paused: boolean };
 export type RuleColor = 'blue' | 'green' | 'amber' | 'red' | 'purple';
 export type ViewRule = { color?: RuleColor; propertyId: string; operator: string; value: string };
+export type ChartKind = 'bar' | 'line' | 'donut' | 'number';
 export type ViewSettings = {
-  kind: 'table' | 'list' | 'gallery' | 'board' | 'calendar' | 'timeline'; name: string; search: string; matchAny: boolean;
+  kind: 'table' | 'list' | 'gallery' | 'board' | 'calendar' | 'timeline' | ChartKind; name: string; search: string; matchAny: boolean;
   filters: ViewRule[]; sorts: ViewRule[]; groupBy?: string; dateBy?: string;
   aggregates?: ViewRule[]; colors?: ViewRule[];
 };
-export type DatabaseView = { id: string; shared: boolean; settings: ViewSettings };
+export type DatabaseView = { id: string; shared: boolean; missingMetric?: boolean; settings: ViewSettings };
 export type DatabaseChange =
   | { action: 'saveView'; viewId?: string; shared: boolean; settings: ViewSettings }
   | { action: 'deleteView'; viewId: string; shared: boolean; confirm: true }

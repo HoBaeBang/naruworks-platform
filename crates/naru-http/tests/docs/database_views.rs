@@ -428,6 +428,47 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         check(&owner, id, state(id, "active"), 200).await;
     }
     assert_eq!(page(&read(&guest, db).await, row)["values"][&span], dates);
+    let mut chart = settings.clone();
+    chart["name"] = json!("분류별 금액");
+    chart["kind"] = json!("bar");
+    chart["aggregates"].as_array_mut().unwrap().swap(0, 1);
+    let mut invalid = chart.clone();
+    invalid["aggregates"] = json!([]);
+    check(&owner, db, save(true, &invalid), 422).await;
+    check(&owner, db, save(true, &chart), 200).await;
+    let chart_id = views(&owner).await[3]["id"].clone();
+    for kind in ["number", "line", "donut"] {
+        chart["kind"] = json!(kind);
+        let mut op = save(true, &chart);
+        op["change"]["viewId"] = chart_id.clone();
+        let update = request(db, op).await;
+        assert_eq!(send(&owner, &update).await, 200);
+        assert_eq!(send(&owner, &update).await, 200);
+        let actual = &views(&owner).await[3];
+        assert_eq!(actual["settings"], chart);
+        assert!(actual["missingMetric"].is_null());
+    }
+    let mut only_me = chart.clone();
+    only_me["name"] = json!("나만의 지표");
+    only_me["search"] = json!("차트 검색어");
+    check(&guest, db, save(false, &only_me), 200).await;
+    let private_chart = views(&guest)
+        .await
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(private_chart["settings"], only_me);
+    assert!(!views(&owner).await.to_string().contains("나만의 지표"));
+    check(&owner, db, column("hidden"), 200).await;
+    assert!(!views(&guest).await.to_string().contains("지표"));
+    assert!(!views(&guest).await.to_string().contains("분류별 금액"));
+    check(&guest, db, save(false, &only_me), 422).await;
+    check(&owner, db, column("inherit"), 200).await;
+    check(&owner, db, restrict("hidden"), 200).await;
+    assert!(!views(&guest).await.to_string().contains("분류별 금액"));
+    check(&owner, db, restrict("inherit"), 200).await;
     for data in [false, true] {
         let copy = Uuid::new_v4();
         check(
@@ -439,7 +480,18 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         .await;
         let snapshot = read(&guest, copy).await;
         let copied = &page(&snapshot, copy)["views"];
-        assert_eq!(copied.as_array().unwrap().len(), 3);
+        assert_eq!(copied.as_array().unwrap().len(), 4);
+        assert!(copied[3]["missingMetric"].is_null());
+        assert_eq!(copied[3]["settings"]["kind"], "donut");
+        assert_eq!(
+            copied[3]["settings"]["aggregates"][0]["propertyId"],
+            property(copy, "금액").await
+        );
+        assert_eq!(
+            copied[3]["settings"]["groupBy"],
+            property(copy, "분류").await
+        );
+        assert_eq!(copied[3]["settings"]["aggregates"][0]["operator"], "sum");
         for (i, name) in ["개막일", "운영 기간"].iter().enumerate() {
             let copy_plan = &copied[i + 1]["settings"];
             assert_eq!(copy_plan["kind"], plans[i]["kind"]);
@@ -520,6 +572,10 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     for (i, plan) in plans.iter().enumerate() {
         assert_eq!(saved_views[i + 1]["settings"], *plan);
     }
+    assert_eq!(saved_views[3]["settings"], chart);
+    assert!(!saved.to_string().contains("나만의 지표"));
+    assert!(!saved.to_string().contains("차트 검색어"));
+    check(&guest, db, delete(&private_chart), 200).await;
     check(&guest, db, delete(&private_plan), 200).await;
     check(
         &owner,
@@ -557,6 +613,12 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     .await;
     assert!(page(&read(&owner, db).await, row)["values"][&tag].is_null());
     let after = views(&owner).await;
+    assert_eq!(after[1]["missingMetric"], true);
+    assert_eq!(
+        after[1]["settings"]["aggregates"],
+        json!([settings["aggregates"][0]])
+    );
+    check(&owner, db, delete(&after[1]), 200).await;
     assert_eq!(after[0]["settings"]["groupBy"], tag);
     assert!(after[0]["settings"]["colors"].is_null());
     assert_eq!(
@@ -629,7 +691,7 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         .chain([&relation, &count])
         .map(|id| json!({"propertyId":id,"operator":"asc","value":""}))
         .collect();
-    let config = json!({"kind":"table","name":"촬영 기록","search":"","matchAny":false,
+    let config = json!({"kind":"line","name":"촬영 기록","search":"","matchAny":false,
         "groupBy":relation,"aggregates":[{"propertyId":count,"operator":"sum","value":""}],
         "colors":[{"propertyId":count,"operator":"gt","value":"0","color":"blue"}],
         "filters":[{"propertyId":flag,"operator":"checked","value":""},

@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import type { Property } from './editor';
 import type { ViewRule } from './commands';
+import { choices } from './chart';
 import { category } from './tableQuery';
 import { metrics, tones, type Summary, type Highlight, type Metric } from './tableGroups';
 
@@ -31,12 +32,8 @@ export function ColorMark({ highlight }: { highlight: Highlight }) {
   </span>;
 }
 
-function choices(prop: Property): Metric[] {
-  return category(prop) === 'number' ? ['count', 'sum', 'average', 'min', 'max'] : ['count'];
-}
-
-export function GroupSettings({ board, fields, groupBy, aggregates, setGroup, edit }: {
-  board: boolean; fields: Property[]; groupBy?: string; aggregates: ViewRule[];
+export function GroupSettings({ hideGroup, fields, groupBy, aggregates, setGroup, edit }: {
+  hideGroup: boolean; fields: Property[]; groupBy?: string; aggregates: ViewRule[];
   setGroup: (id?: string) => void; edit: (i: number, rule?: ViewRule) => void;
 }) {
   const en = useTranslation().i18n.language === 'en';
@@ -51,7 +48,7 @@ export function GroupSettings({ board, fields, groupBy, aggregates, setGroup, ed
   };
   return <>
     <div className="db-rule">
-      {!board && <label className="db-group-picker">{en ? 'Group by' : '그룹 기준'}
+      {!hideGroup && <label className="db-group-picker">{en ? 'Group by' : '그룹 기준'}
         <select aria-label={en ? 'Group by' : '그룹 기준'} value={groupBy ?? ''} onChange={e => setGroup(e.target.value || undefined)}>
           <option value="">{en ? 'No grouping' : '그룹 없음'}</option>
           {fields.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}

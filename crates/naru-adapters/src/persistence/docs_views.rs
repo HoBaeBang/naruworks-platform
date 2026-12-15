@@ -2,6 +2,10 @@ use super::*;
 use naru_core::application::docs::{DatabaseView, ViewRule, ViewSettings};
 use std::collections::HashSet;
 
+fn is_chart(kind: &str) -> bool {
+    matches!(kind, "bar" | "line" | "donut" | "number")
+}
+
 fn invalid_view() -> DomainError {
     DomainError::Unprocessable {
         code: "INVALID_DATABASE_VIEW",
@@ -31,6 +35,8 @@ pub(super) async fn load(
     };
     let views = sqlx::query(
         "SELECT d.page_id,v.id,v.owner_id IS NULL AS shared,v.kind,v.name,v.search,v.match_any,
+          EXISTS(SELECT 1 FROM docs_view_rules m
+              WHERE m.document_id=$1 AND m.source_id=v.source_id AND m.view_id=v.id AND m.position=0) AS primary_present,
           COALESCE((SELECT jsonb_agg(jsonb_build_object(
                 'propertyId',r.property_id,'operator',r.operator,'value',coalesce(r.option_id::text,r.argument),
                 'color',to_jsonb(r)->>'color')
@@ -88,6 +94,7 @@ pub(super) async fn load(
         page.views.push(DatabaseView {
             id: row.get("id"),
             shared,
+            missing_metric: is_chart(&settings.kind) && !row.get::<bool, _>("primary_present"),
             settings,
         });
     }
@@ -188,10 +195,14 @@ pub(in crate::persistence::docs_repo) async fn edit(
         return Ok(());
     };
     let name = settings.name.trim();
-    if !matches!(
-        settings.kind.as_str(),
-        "table" | "list" | "gallery" | "board" | "calendar" | "timeline"
-    ) || (settings.kind == "board" && settings.group_by.is_none())
+    let chart = is_chart(&settings.kind);
+    if (!chart
+        && !matches!(
+            settings.kind.as_str(),
+            "table" | "list" | "gallery" | "board" | "calendar" | "timeline"
+        ))
+        || (chart && settings.aggregates.is_empty())
+        || (settings.kind == "board" && settings.group_by.is_none())
         || matches!(settings.kind.as_str(), "calendar" | "timeline") != settings.date_by.is_some()
         || !(1..=80).contains(&name.chars().count())
         || settings.name.contains(char::is_control)
@@ -222,14 +233,15 @@ pub(in crate::persistence::docs_repo) async fn edit(
         Aggregate,
         Color,
     }
+    // 차트의 0번은 선택한 집계다. 속성 삭제로 순번에 빈자리가 생겨도 다음 지표로 대체하지 않는다.
     let rules: Vec<_> = settings
-        .filters
+        .aggregates
         .iter()
-        .map(|r| (Purpose::Filter, r))
+        .map(|r| (Purpose::Aggregate, r))
+        .chain(settings.filters.iter().map(|r| (Purpose::Filter, r)))
         .chain(settings.sorts.iter().map(|r| (Purpose::Sort, r)))
         .chain(date.iter().map(|r| (Purpose::Schedule, r)))
         .chain(group.iter().map(|r| (Purpose::Group, r)))
-        .chain(settings.aggregates.iter().map(|r| (Purpose::Aggregate, r)))
         .chain(settings.colors.iter().map(|r| (Purpose::Color, r)))
         .collect();
     let ids: Vec<_> = rules.iter().map(|(_, rule)| rule.property_id).collect();

@@ -1,0 +1,55 @@
+.db-chart {
+  --plot: #215fc2;
+  margin: 12px 0;
+  padding: 16px;
+  background: var(--nw-bg-surface);
+  border: 1px solid var(--nw-border-subtle);
+  border-radius: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--nw-text-primary);
+}
+[data-theme="dark"] .db-chart { --plot: #8cbcff; }
+.db-chart figcaption { font-weight: 650; }
+.db-chart > strong {
+  display: block;
+  margin-block: 12px;
+  font-size: clamp(24px, 5vw, 36px);
+  color: var(--plot);
+  line-height: 1.25;
+}
+.db-chart svg { display: block; margin: 12px auto; font-size: 13px; }
+.db-chart .db-ring { max-width: 100%; }
+.db-chart .db-scroll { margin-block: 8px; }
+.db-chart table {
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.db-chart :is(th, td) {
+  text-align: end;
+  padding: 9px;
+  border-bottom: 1px solid var(--nw-border-subtle);
+  white-space: nowrap;
+}
+.db-chart th:first-child {
+  text-align: start;
+  min-width: 110px;
+  max-width: 260px;
+  white-space: normal;
+}
+.db-chart tbody th { font-weight: 450; }
+.db-chart thead, .db-chart tfoot { background: var(--nw-bg-hover); font-weight: 650; }
+.db-chart-key {
+  display: inline-block;
+  margin-inline-end: 8px;
+  padding-inline: 4px;
+  border-inline-start: 4px solid var(--plot);
+  font-size: 12px;
+  font-weight: 650;
+}
+@media (max-width: 600px) {
+  .db-chart { padding: 10px; }
+  .db-chart :is(th, td) { padding: 6px 4px; font-size: 13px; }
+  .db-chart th:first-child { min-width: 70px; }
+  .db-chart-key { margin-inline-end: 4px; }
+}

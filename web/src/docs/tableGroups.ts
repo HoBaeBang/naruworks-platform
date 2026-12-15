@@ -1,3 +1,4 @@
+import { isChart } from './chart';
 import { stageNames, type RuleColor, type ViewSettings } from './commands';
 import type { Page, Property } from './editor';
 import { category, cell, localDay, matchesRule } from './tableQuery';
@@ -116,7 +117,7 @@ export function groupRows(rows: Page[], source: Page, pages: Page[], fields: Pro
       add(o.id, o.stage ? o.name + ' (' + stageNames[lang][o.stage] + ')' : o.name);
   }
   const groups = group ? [...buckets.values()].map(b => ({
-    key: b.key, rows: b.rows, summary: summarize(board ? b.name : group.name + ' · ' + b.name, b.rows),
+    key: b.key, rows: b.rows, summary: summarize(board || isChart(settings.kind) ? b.name : group.name + ' · ' + b.name, b.rows),
   })) : [{ key: 'rows', rows, summary: undefined }];
   const overall = group || aggregates.length ? summarize(lang === 'ko' ? '전체' : 'Total', rows) : undefined;
   return { groups, overall, highlights };

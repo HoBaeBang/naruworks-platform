@@ -1124,3 +1124,16 @@ mod database_sources;
 async fn docs_database_sources() {
     isolated_at(Some(20261215000012), database_sources::verify).await;
 }
+
+#[path = "docs/database_files.rs"]
+mod database_files;
+
+#[tokio::test]
+async fn docs_database_files() {
+    isolated_at(Some(20261215000013), database_files::verify).await;
+}
+
+#[tokio::test]
+async fn docs_database_files_storage() {
+    isolated_at(Some(20261215000013), database_files::storage).await;
+}

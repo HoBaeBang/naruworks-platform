@@ -58,6 +58,7 @@ export type Page = {
   structureLocked?: boolean;
   properties?: Property[];
   values?: Record<string, PropertyValue>;
+  files?: Record<string, Attachment>;
   sourceId?: string;
   titlePropertyId?: string;
   rowId?: string;
@@ -769,8 +770,15 @@ export function mountEditor(
             return;
           }
           edit.payload =
-            edit.operation.action === 'attach'
+            edit.operation.action === 'attach' || edit.operation.action === 'uploadCell'
               ? new URLSearchParams({
+                  ...(edit.operation.action === 'uploadCell' && {
+                    sourceId: edit.operation.sourceId,
+                    rowId: edit.operation.rowId,
+                    propertyId: edit.operation.propertyId,
+                    ...(edit.operation.inline && { inline: 'true' }),
+                    ...(edit.operation.linked && { linked: 'true' }),
+                  }),
                   changeId: crypto.randomUUID(),
                   ...(pageId ? { pageId } : {}),
                   blockId: edit.source.id,
@@ -785,7 +793,7 @@ export function mountEditor(
                 });
         }
         const response =
-          edit.operation.action === 'attach'
+          edit.operation.action === 'attach' || edit.operation.action === 'uploadCell'
             ? await upload(sessionId, path, edit.payload, edit.operation, abort.signal)
             : await change(sessionId, path + '/blocks', {
                 method: 'POST',
@@ -947,7 +955,7 @@ export function mountEditor(
         error instanceof ApiError &&
         ['DATABASE_STRUCTURE_FORBIDDEN', 'COLUMN_EDIT_FORBIDDEN', 'ROW_EDIT_FORBIDDEN'].includes(error.code);
       if (error instanceof ApiError && error.code === 'ROW_EDIT_FORBIDDEN' && pageId &&
-          task?.operation.action !== 'database' && task?.operation.action !== 'movePage') {
+          task?.operation.action !== 'database' && task?.operation.action !== 'uploadCell' && task?.operation.action !== 'movePage') {
         deny();
         pages?.reopen();
       } else if (fatal(error) && !restricted) deny();
@@ -977,11 +985,13 @@ export function mountEditor(
         delay = 0;
       } else if (
         error instanceof ApiError &&
-        (restricted || error.status === 409 || error.status === 422) &&
+        (restricted || error.status === 409 || error.status === 422 ||
+          (task?.operation.action === 'uploadCell' && [400, 413, 500].includes(error.status))) &&
         task &&
         [
           'createPage',
           'database',
+          'uploadCell',
           'createDatabase',
           'createRow',
           'duplicatePage',

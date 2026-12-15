@@ -358,3 +358,58 @@ body.doc-checking-row dialog {
     padding-inline: 8px;
   }
 }
+.db-file {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.db-file button {
+  display: flex;
+  align-items: center;
+  text-align: start;
+  gap: 8px;
+  border-radius: 6px;
+  padding: 5px;
+  min-height: 36px;
+}
+.db-file svg {
+  flex-shrink: 0;
+}
+.db-file .db-file-download {
+  color: var(--nw-accent-text);
+}
+.db-file-download small {
+  display: block;
+  margin: 2px 0 0;
+  color: var(--nw-text-muted);
+}
+.db-file-edit {
+  color: var(--nw-text-muted);
+  font-size: 14px;
+}
+.db-form .db-choose-file {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+}
+.db-choose-file input[type='file'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.db-choose-file:focus-within {
+  outline: 2px solid var(--nw-accent-text);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+.db-choose-file .drive-btn {
+  flex-shrink: 0;
+}
+.db-form bdi, .db-file bdi {
+  overflow-wrap: anywhere;
+}

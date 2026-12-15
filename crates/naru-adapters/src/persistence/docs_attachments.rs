@@ -1,4 +1,5 @@
 use super::*;
+use naru_core::application::docs::{DatabaseChange, PropertyValue};
 
 pub(super) fn invalid() -> DomainError {
     DomainError::Unprocessable {
@@ -39,7 +40,9 @@ fn media(data: &[u8]) -> Option<Media> {
     })
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Preview {
+    Cell(FileCell),
     Image,
     Pdf,
 }
@@ -79,19 +82,38 @@ impl PgDocsRepository {
             block_id: upload.block_id,
             change_id: upload.change_id,
             base_seq: upload.base_seq,
-            operation: BlockOperation::Attach {
-                media: if image || pdf {
-                    None
-                } else {
-                    media(&upload.data)
-                },
-                image,
-                pdf,
-                id,
-                name,
-                mime: upload.mime,
-                sha256: sha256.clone(),
-                size: size as i64,
+            operation: if let Some(target) = upload.target {
+                BlockOperation::Database {
+                    source_id: target.source_id,
+                    inline: target.inline,
+                    linked: target.linked,
+                    change: DatabaseChange::SetValue {
+                        row_id: target.cell.row_id,
+                        property_id: target.cell.property_id,
+                        value: PropertyValue::File {
+                            id,
+                            name,
+                            mime: upload.mime,
+                            sha256: sha256.clone(),
+                            size: size as i64,
+                        },
+                    },
+                }
+            } else {
+                BlockOperation::Attach {
+                    media: if image || pdf {
+                        None
+                    } else {
+                        media(&upload.data)
+                    },
+                    image,
+                    pdf,
+                    id,
+                    name,
+                    mime: upload.mime,
+                    sha256: sha256.clone(),
+                    size: size as i64,
+                }
             },
         };
         // 오래된 순번은 재전송이거나 충돌이다. 승인 기록을 대조할 때는 파일을 다시 쓰지 않는다.
@@ -100,7 +122,11 @@ impl PgDocsRepository {
             return self.apply_structure(access, change).await;
         }
         let doc = access.document_id;
-        pages::ensure_body_editable(&mut tx, doc, access.page_id).await?;
+        if upload.target.is_some() {
+            blocks::check_database_replay(&mut tx, access, &head, &change.operation).await?;
+        } else {
+            pages::ensure_body_editable(&mut tx, doc, access.page_id).await?;
+        }
         let exists: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM docs_blocks WHERE document_id=$1 AND id=$2 AND page_id IS NOT DISTINCT FROM $3)",
         )
@@ -112,13 +138,7 @@ impl PgDocsRepository {
         if !exists {
             return Err(resync());
         }
-        // 복제 블록은 원본을 공유한다. 현재 순번에서 고유 첨부 합계를 검사하고 순번이 바뀌면 확정을 거부한다.
-        let total:i64=sqlx::query_scalar("SELECT COALESCE(SUM(size_bytes),0)::bigint FROM docs_attachments
-            WHERE document_id=$1 AND id IN (SELECT attachment_id FROM docs_blocks WHERE document_id=$1)")
-            .bind(doc).fetch_one(&mut *tx).await.map_err(db_error)?;
-        if total + size as i64 > 32 * 1024 * 1024 {
-            return Err(invalid());
-        }
+        ensure_capacity(&mut tx, doc, upload.target.map(|t| t.cell), size).await?;
         let object_key = key(doc, id);
         sqlx::query("INSERT INTO docs_package_cleanup(object_key,due_at) VALUES ($1,now()+interval '1 hour')")
             .bind(&object_key).execute(&mut *tx).await.map_err(db_error)?;
@@ -140,6 +160,11 @@ impl PgDocsRepository {
     ) -> Result<sqlx::postgres::PgRow, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         let (_, head) = self.authorize(&mut tx, access, false).await?;
+        // 셀과 블록의 주소를 분리한다. 다른 사본에 참조가 남아 있어도 원래 셀에서는 열 수 없다.
+        let cell = match preview {
+            Some(Preview::Cell(cell)) => Some(cell),
+            _ => None,
+        };
         // 이력에서만 참조하는 파일은 다운로드 대상에서 제외한다.
         let row = sqlx::query(
             "WITH RECURSIVE visible(id) AS (
@@ -149,15 +174,24 @@ impl PgDocsRepository {
                 WHERE p.document_id=$1 AND p.state IN ('active','locked')
              )
              SELECT a.name,a.size_bytes,a.sha256,a.object_key FROM docs_attachments a
-          WHERE a.document_id=$1 AND a.id=$2 AND EXISTS(
+          WHERE a.document_id=$1 AND a.id=$2 AND CASE WHEN $5::uuid IS NOT NULL THEN EXISTS (
+            SELECT 1 FROM docs_property_files f
+            JOIN docs_rows r ON r.document_id=f.document_id AND r.id=f.row_id
+            WHERE f.document_id=$1 AND f.attachment_id=$2 AND f.row_id=$5 AND f.property_id=$6
+              AND r.page_id IN (SELECT id FROM visible) AND r.page_id<>ALL($4)
+              AND NOT EXISTS (SELECT 1 FROM docs_column_limits c WHERE c.document_id=f.document_id
+                AND c.source_id=f.source_id AND c.property_id=f.property_id AND c.member_id=$7 AND c.mode='hidden')
+          ) ELSE EXISTS(
             SELECT 1 FROM docs_blocks WHERE document_id=$1 AND attachment_id=$2
                 AND (page_id IS NULL OR (page_id IN (SELECT id FROM visible) AND page_id<>ALL($4))) AND ($3::text IS NULL
-                OR ($3='image' AND image IS NOT NULL) OR ($3='pdf' AND a.pdf)))",
+                OR ($3='image' AND image IS NOT NULL) OR ($3='pdf' AND a.pdf))) END",
         )
         .bind(access.document_id)
         .bind(id)
-        .bind(preview.map(|kind| match kind { Preview::Image => "image", Preview::Pdf => "pdf" }))
+        .bind(preview.map(|kind| match kind { Preview::Image => "image", Preview::Pdf => "pdf", Preview::Cell(_) => "file" }))
         .bind(&head.rows.hidden)
+        .bind(cell.map(|c|c.row_id)).bind(cell.map(|c|c.property_id))
+        .bind((!head.is_owner).then_some(access.member_id))
         .fetch_optional(&mut *tx)
         .await
         .map_err(db_error)?
@@ -179,8 +213,38 @@ impl PgDocsRepository {
         {
             return Err(damaged());
         }
+        if matches!(preview, Some(Preview::Cell(_))) {
+            // 저장소 읽기 중에도 파일 교체·열 숨김·공유 회수가 가능하다.
+            self.attachment_metadata(access, id, preview).await?;
+        }
         Ok((row.get("name"), data.to_vec()))
     }
+}
+
+pub(super) async fn ensure_capacity(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    replaced: Option<FileCell>,
+    size: usize,
+) -> Result<(), DomainError> {
+    // 교체할 셀만 빼고 나머지 블록·셀에서 공유하는 원본은 한 번만 센다.
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(size_bytes),0)::bigint FROM docs_attachments
+            WHERE document_id=$1 AND id IN (
+                SELECT attachment_id FROM docs_blocks WHERE document_id=$1
+                UNION SELECT attachment_id FROM docs_property_files WHERE document_id=$1
+                    AND (row_id,property_id) IS DISTINCT FROM ($2::uuid,$3::uuid))",
+    )
+    .bind(doc)
+    .bind(replaced.map(|t| t.row_id))
+    .bind(replaced.map(|t| t.property_id))
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    if total + size as i64 > 32 * 1024 * 1024 {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 pub(super) async fn claim(

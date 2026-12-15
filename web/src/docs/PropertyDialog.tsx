@@ -12,7 +12,7 @@ import type { Page, PageControls, Property } from './editor';
 export type Target =
   | { mode: 'create' }
   | { mode: 'manage'; propertyId: string }
-  | { mode: 'cell'; propertyId: string; rowId: string };
+  | { mode: 'cell'; propertyId: string; rowId: string; file?: boolean };
 type Props = {
   target: Target;
   sourceId?: string;
@@ -229,6 +229,7 @@ export function PropertyDialog({
                   <option value="phone">{label('전화번호', 'Phone')}</option>
                   <option value="location">{label('위치', 'Location')}</option>
                   <option value="place">{label('장소', 'Place')}</option>
+                  <option value="file">{label('첨부', 'File')}</option>
                   <option value="assignee">{label('담당자', 'Assignee')}</option>
                   <optgroup label={label('읽기 전용', 'Read only')}>
                     {Object.entries(rowRecords).map(([id, [ko, en]]) =>

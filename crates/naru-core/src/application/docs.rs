@@ -106,6 +106,15 @@ pub enum PropertyValue {
     Text(String),
     Checked(bool),
     Options(Vec<Uuid>),
+    // 업로드 처리기만 구성한다. 승인 지문에서 매번 새로 발급하는 원본 ID는 제외한다.
+    File {
+        #[serde(skip)]
+        id: Uuid,
+        name: String,
+        mime: String,
+        sha256: String,
+        size: i64,
+    },
 }
 
 #[derive(serde::Serialize)]
@@ -178,6 +187,8 @@ pub enum DatabaseChange {
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub files: std::collections::BTreeMap<Uuid, Attachment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_source_ids: Vec<Uuid>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -292,7 +303,22 @@ pub struct PdfPage {
     pub pages: i32,
 }
 
+#[derive(Clone, Copy)]
+pub struct FileCell {
+    pub row_id: Uuid,
+    pub property_id: Uuid,
+}
+
+#[derive(Clone, Copy)]
+pub struct FileTarget {
+    pub source_id: Uuid,
+    pub cell: FileCell,
+    pub inline: bool,
+    pub linked: bool,
+}
+
 pub struct FileUpload {
+    pub target: Option<FileTarget>,
     pub block_id: Uuid,
     pub base_seq: i64,
     pub change_id: Uuid,
@@ -623,6 +649,7 @@ pub trait DocsRepository: Send + Sync {
         &self,
         access: DocumentAccess,
         attachment: Uuid,
+        cell: Option<FileCell>,
     ) -> Result<(String, Vec<u8>), DomainError>;
     async fn mention_targets(
         &self,

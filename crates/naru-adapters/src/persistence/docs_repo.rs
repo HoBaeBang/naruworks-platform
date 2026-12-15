@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use naru_core::application::docs::inline::{self, InlineMark};
 use naru_core::application::docs::{
-    Attachment, FileUpload, ImageDescription, MAX_ATTACHMENT_BYTES, Media, PdfPage,
+    Attachment, FileCell, FileUpload, ImageDescription, MAX_ATTACHMENT_BYTES, Media, PdfPage,
 };
 use naru_core::application::docs::{
     DocsRepository, DocumentAccess, DocumentHead, DocumentSnapshot, Paragraph, ParagraphChange,
@@ -365,8 +365,10 @@ impl DocsRepository for PgDocsRepository {
         &self,
         access: DocumentAccess,
         attachment: Uuid,
+        cell: Option<FileCell>,
     ) -> Result<(String, Vec<u8>), DomainError> {
-        self.download_attachment(access, attachment, None).await
+        self.download_attachment(access, attachment, cell.map(attachments::Preview::Cell))
+            .await
     }
     async fn templates(
         &self,

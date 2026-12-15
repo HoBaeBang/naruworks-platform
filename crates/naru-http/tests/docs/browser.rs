@@ -305,7 +305,22 @@ async fn verify_database_sources(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::DatabaseSources).await;
 }
 
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_database_files() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_database_files).await;
+}
+
+async fn verify_database_files(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::DatabaseFiles).await;
+}
+
 enum Suite {
+    DatabaseFiles,
     DatabaseSources,
     DatabaseInline,
     Concurrency,
@@ -476,6 +491,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             "owner":owner.cookie,"guest":guest.cookie,"editorSuite":editor_suite,"tocSuite":toc_suite, "mediaSuite":media_suite,
             "databaseAssigneesSuite": matches!(suite,Suite::DatabaseAssignees),
             "databaseRecordsSuite": matches!(suite,Suite::DatabaseRecords),
+            "databaseFilesSuite": matches!(suite,Suite::DatabaseFiles),
             "databaseSourcesSuite": matches!(suite,Suite::DatabaseSources),
             "databaseInlineSuite": matches!(suite,Suite::DatabaseInline),
             "databaseOrderSuite": matches!(suite,Suite::DatabaseOrder),
@@ -613,6 +629,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 | Suite::Structure
                 | Suite::DatabaseCopy
                 | Suite::DatabaseOptions
+                | Suite::DatabaseFiles
                 | Suite::DatabaseSources
                 | Suite::DatabaseInline
                 | Suite::DatabaseOrder

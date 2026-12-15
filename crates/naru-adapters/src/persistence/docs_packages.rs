@@ -411,7 +411,8 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     })
     .collect();
     let (attachments,keys)=sqlx::query("SELECT id,name,mime,sha256,size_bytes,object_key,pdf FROM docs_attachments WHERE document_id=$1
-      AND id IN (SELECT attachment_id FROM docs_blocks WHERE document_id=$1) ORDER BY id")
+      AND id IN (SELECT attachment_id FROM docs_blocks WHERE document_id=$1
+                 UNION SELECT attachment_id FROM docs_property_files WHERE document_id=$1) ORDER BY id")
         .bind(id).fetch_all(&mut *tx).await.map_err(failed)?.into_iter()
         .map(|r|(naru_core::application::docs::Attachment{pdf:r.get("pdf"),id:r.get("id"),name:r.get("name"),mime:r.get("mime"),sha256:r.get("sha256"),size:r.get("size_bytes")},r.get("object_key"))).unzip();
     tx.commit().await.map_err(failed)?;
@@ -501,10 +502,11 @@ impl Candidate {
 }
 
 pub async fn cleanup(pool: &PgPool, store: &dyn ObjectStore) -> Result<(), DomainError> {
-    // 보존 중인 ZIP은 자체 원본을 가진다. 현재 블록과 실행 취소·다시 실행에서 모두 빠진 원본만 정리한다.
+    // 보존 중인 ZIP은 자체 원본을 가진다. 현재 블록·첨부 셀과 실행 취소·다시 실행에서 모두 빠진 원본만 정리한다.
     sqlx::query("DELETE FROM docs_attachments a WHERE (document_id,id) IN (
         SELECT f.document_id,f.id FROM docs_attachments f
         WHERE NOT EXISTS(SELECT 1 FROM docs_blocks b WHERE b.document_id=f.document_id AND b.attachment_id=f.id)
+        AND NOT EXISTS(SELECT 1 FROM docs_property_files v WHERE v.document_id=f.document_id AND v.attachment_id=f.id)
         AND NOT EXISTS(SELECT 1 FROM docs_edit_history h WHERE h.document_id=f.document_id AND
           (h.before_blocks @> jsonb_build_array(jsonb_build_object('attachment_id',f.id))
           OR h.after_blocks @> jsonb_build_array(jsonb_build_object('attachment_id',f.id))))

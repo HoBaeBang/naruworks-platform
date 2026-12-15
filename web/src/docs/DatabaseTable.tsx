@@ -16,6 +16,7 @@ import { StructureLock } from './StructureLock';
 import { DatabaseDisplay, InlineRow } from './DatabaseDisplay';
 import { sourceActive } from './SourceLinks';
 import { TableSummary, ColorMark } from './TableSummary';
+import { CardViews } from './CardViews';
 import { TableViews } from './TableViews';
 import './database.css';
 
@@ -302,7 +303,11 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
           </div>
           <TableViews key={current.sourceId + ':' + accessSeq} source={current}
             rows={rows} view={view} ready={ready} canShare={canShare}>
-            {(visibleRows, { groups, overall, highlights }) => (
+            {(visibleRows, { groups, overall, highlights }, settings) => settings.kind !== 'table' ? (
+              <CardViews key={settings.kind + ':' + settings.groupBy} documentId={documentId} source={current}
+                settings={settings} groups={groups} overall={overall} highlights={highlights}
+                view={view} ready={ready} cell={cell} empty={visibleRows.length === 0} />
+            ) : (
               <div className="db-scroll">
                 <table
                   className="doc-database"

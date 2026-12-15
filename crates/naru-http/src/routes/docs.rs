@@ -883,6 +883,7 @@ pub struct ViewRule {
 #[derive(ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ViewSettings {
+    /// table, list, gallery 또는 board. board는 상태나 단일 선택 속성의 groupBy가 필요하다.
     pub kind: String,
     pub name: String,
     pub search: String,

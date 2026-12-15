@@ -11,7 +11,7 @@ import { category, needsValue, operators, queryRows, validRule } from './tableQu
 
 type Props = {
   source: Page; rows: Page[]; view: PageControls; ready: boolean;
-  canShare: boolean; children: (rows: Page[], result: GroupedRows) => ReactNode;
+  canShare: boolean; children: (rows: Page[], result: GroupedRows, settings: ViewSettings) => ReactNode;
 };
 const blank: ViewSettings = { name: '', kind: 'table', search: '', matchAny: false, filters: [], sorts: [] };
 type PickView = { id: string } | { name: string; shared: boolean };
@@ -54,15 +54,22 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
   const [mode, manage] = useState<Mode>();
   const { filters, sorts, search, matchAny } = settings;
   const { aggregates = [], colors = [], groupBy } = settings;
-  const invalid = [...filters, ...colors].some(rule => !validRule(fields.find(f => f.id === rule.propertyId)!, rule));
+  const board = settings.kind === 'board';
+  const lanes = fields.filter(p => p.kind === 'status' || p.kind === 'select');
+  const basis = lanes.find(p => p.id === groupBy);
+  const switchKind = (kind: ViewSettings['kind']) => {
+    const lane = basis ?? lanes.find(p => p.kind === 'status') ?? lanes[0];
+    set({ ...settings, kind, groupBy: kind === 'board' ? lane?.id : groupBy });
+  };
+  const invalid = (board && !basis) || [...filters, ...colors].some(rule => !validRule(fields.find(f => f.id === rule.propertyId)!, rule));
   const { i18n } = useTranslation();
   const lang = i18n.language === 'en' ? 'en' : 'ko';
   const visible = queryRows(rows, source, view.pages, fields, settings, lang);
   const result = groupRows(visible, source, view.pages, fields, settings, lang);
-  const extra = aggregates.length + colors.length + (groupBy ? 1 : 0);
+  const extra = aggregates.length + colors.length + (groupBy && !board ? 1 : 0);
   const count = filters.length + sorts.length + extra;
   const canModify = current && view.canEdit && (!current.shared || canShare);
-  const clear = () => set({ ...blank, name: settings.name });
+  const clear = () => set({ ...blank, name: settings.name, kind: settings.kind, groupBy: board ? groupBy : undefined });
   const edit = (group: 'filters' | 'sorts' | 'colors' | 'aggregates', index: number, rule?: ViewRule) => {
     const rules = [...(settings[group] ?? [])];
     if (rule) rules[index] = rule;
@@ -139,6 +146,13 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
             {v.shared ? label('공용', 'Shared') : label('개인', 'Private')} · {v.settings.name}
           </option>)}
         </select>
+        <select aria-label={label('보기 형식', 'View layout')} value={settings.kind}
+          onChange={e => switchKind(e.target.value as ViewSettings['kind'])}>
+          <option value="table">{label('표', 'Table')}</option>
+          <option value="list">{label('목록', 'List')}</option>
+          <option value="gallery">{label('갤러리', 'Gallery')}</option>
+          <option value="board">{label('보드', 'Board')}</option>
+        </select>
         <label className="db-search">
           <Search aria-hidden size={16} />
           <input type="search" aria-label={label('표 검색', 'Search table')} placeholder={label('제목과 속성 검색', 'Search titles and properties')}
@@ -151,6 +165,18 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
         {(search || count > 0) && <button aria-label={extra ? label('모든 보기 설정 초기화', 'Clear all view settings') : label('검색·필터·정렬 초기화', 'Clear search, filters and sorts')}
           onClick={clear}><RotateCcw size={16} aria-hidden /></button>}
       </div>
+      {board && <div className="db-board-basis">
+        {lanes.length > 0 && <label>{label('보드 기준', 'Board column')}
+          <select aria-label={label('보드 기준', 'Board column')} value={basis?.id ?? ''} onChange={e => set({ ...settings, groupBy: e.target.value })}>
+            {!basis && <option value="" disabled>{label('선택하세요', 'Select')}</option>}
+            {lanes.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>}
+        {!basis && <p role="status">{lanes.length
+          ? label('보드 기준을 다시 선택해 주세요.', 'Select a board column again.')
+          : label('보드에는 상태나 단일 선택 속성이 필요합니다. 원본에서 속성을 추가해 주세요.',
+            'Add a status or single-select property to the source to use the board.')}</p>}
+      </div>}
       {expanded && <div className="db-view-options">
         {filters.length > 0 && <select aria-label={label('필터 결합', 'Combine filters')} value={matchAny ? 'or' : 'and'}
           onChange={e => set({ ...settings, matchAny: e.target.value === 'or' })}>
@@ -162,11 +188,11 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
           <small>{label('기간은 시작일로 비교합니다.', 'Ranges use the start date.')}</small>}
         {sorts.length > 0 && <small>{label('위에서부터 차례로 정렬합니다. 빈 값은 마지막에 표시합니다.', 'Sorts run in order. Empty values appear last.')}</small>}
         {sorts.map((rule, i) => ruleRow(rule, i, true))}
-        <GroupSettings fields={fields} groupBy={groupBy} aggregates={aggregates}
+        <GroupSettings board={board} fields={fields} groupBy={groupBy} aggregates={aggregates}
           setGroup={id => set({ ...settings, groupBy: id })} edit={(i, rule) => edit('aggregates', i, rule)} />
         {colors.length > 0 && <small>{label('위에서 처음 일치한 규칙으로 행에 색을 표시합니다.', 'The first matching rule colors the row.')}</small>}
         {colors.map((rule, i) => ruleRow(rule, i, false))}
-        {invalid && <small role="alert">{label('필터와 색 규칙의 값을 확인해 주세요.', 'Check filter and color rule values.')}</small>}
+        {invalid && (!board || basis) && <small role="alert">{label('필터와 색 규칙의 값을 확인해 주세요.', 'Check filter and color rule values.')}</small>}
         <div className="db-view-tools">
           <button className="drive-btn" disabled={filters.length >= 8}
             onClick={() => edit('filters', filters.length, { propertyId: fields[0].id, operator: 'contains', value: '' })}>
@@ -189,7 +215,7 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
           : label('이 화면에서만 적용됩니다. 편집 권한이 있어야 보기를 저장할 수 있습니다.', 'Changes are temporary. Saving requires edit access.')}</small>
       </div>}
     </div>
-    {children(visible, result)}
+    {children(visible, result, settings)}
     {mode && createPortal(<ViewDialog mode={mode} current={current} settings={settings} source={source}
       view={view} ready={ready} canShare={canShare} choose={choose} close={() => manage(undefined)} />, document.body)}
   </>;

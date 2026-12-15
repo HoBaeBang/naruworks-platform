@@ -6,10 +6,14 @@ import { category } from './tableQuery';
 import { metrics, tones, type Summary, type Highlight, type Metric } from './tableGroups';
 
 export function TableSummary({ summary, columns, total }: { summary: Summary; columns: number; total?: boolean }) {
-  const en = useTranslation().i18n.language === 'en';
   return <tr className={total ? 'db-total' : 'db-group'}>
-    <th colSpan={columns} scope={total ? 'row' : 'rowgroup'}>
-      <div className="db-summary">
+    <th colSpan={columns} scope={total ? 'row' : 'rowgroup'}><SummaryContent summary={summary} /></th>
+  </tr>;
+}
+
+export function SummaryContent({ summary }: { summary: Summary }) {
+  const en = useTranslation().i18n.language === 'en';
+  return <div className="db-summary">
         <strong>{summary.name} · {summary.size}{en ? (summary.size === 1 ? ' row' : ' rows') : '행'}</strong>
         {summary.values.map(({ name, metric, value, errors, empty }, i) =>
           <span key={i}>
@@ -17,9 +21,7 @@ export function TableSummary({ summary, columns, total }: { summary: Summary; co
             {empty > 0 && <small> · {en ? 'Empty' : '빈 값'} {empty}</small>}
             {errors > 0 && <small> · {en ? 'Errors' : '오류'} {errors}</small>}
           </span>)}
-      </div>
-    </th>
-  </tr>;
+      </div>;
 }
 
 export function ColorMark({ highlight }: { highlight: Highlight }) {
@@ -33,8 +35,8 @@ function choices(prop: Property): Metric[] {
   return category(prop) === 'number' ? ['count', 'sum', 'average', 'min', 'max'] : ['count'];
 }
 
-export function GroupSettings({ fields, groupBy, aggregates, setGroup, edit }: {
-  fields: Property[]; groupBy?: string; aggregates: ViewRule[];
+export function GroupSettings({ board, fields, groupBy, aggregates, setGroup, edit }: {
+  board: boolean; fields: Property[]; groupBy?: string; aggregates: ViewRule[];
   setGroup: (id?: string) => void; edit: (i: number, rule?: ViewRule) => void;
 }) {
   const en = useTranslation().i18n.language === 'en';
@@ -49,12 +51,12 @@ export function GroupSettings({ fields, groupBy, aggregates, setGroup, edit }: {
   };
   return <>
     <div className="db-rule">
-      <label className="db-group-picker">{en ? 'Group by' : '그룹 기준'}
+      {!board && <label className="db-group-picker">{en ? 'Group by' : '그룹 기준'}
         <select aria-label={en ? 'Group by' : '그룹 기준'} value={groupBy ?? ''} onChange={e => setGroup(e.target.value || undefined)}>
           <option value="">{en ? 'No grouping' : '그룹 없음'}</option>
           {fields.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
-      </label>
+      </label>}
       <button className="drive-btn" disabled={!suggested || aggregates.length >= 8} onClick={add}>
         {en ? 'Add calculation' : '집계 추가'}</button>
     </div>

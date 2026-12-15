@@ -125,6 +125,7 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         action(json!({"action":"saveView","shared":shared,"settings":data}))
     };
     let mut private = settings.clone();
+    private["kind"] = json!("list");
     private["search"] = json!("개인 검색어");
     private["colors"][1]["value"] = json!("404040.1234567");
     private["name"] = json!("개인 이름");
@@ -174,6 +175,17 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     ] {
         let mut invalid = settings.clone();
         invalid[part] = value;
+        check(&owner, db, save(true, &invalid), 422).await;
+    }
+    for (kind, group) in [
+        ("board", Value::Null),
+        ("board", json!(cost)),
+        ("board", json!(other_field)),
+        ("calendar", json!(tag)),
+    ] {
+        let mut invalid = settings.clone();
+        invalid["kind"] = json!(kind);
+        invalid["groupBy"] = group;
         check(&owner, db, save(true, &invalid), 422).await;
     }
     let approved = request(db, save(false, &private)).await;
@@ -266,6 +278,73 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         200,
     )
     .await;
+    // 같은 보기 ID를 유지해 형식을 바꾸고, 보드가 쓰는 셀 명령의 경합과 재전송을 확인한다.
+    for kind in ["gallery", "list", "board"] {
+        let mut next = update("공개 조건");
+        next["change"]["settings"]["kind"] = json!(kind);
+        check(&owner, db, next, 200).await;
+        let saved = &views(&guest).await;
+        let v = saved
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == public["id"])
+            .unwrap();
+        assert_eq!(v["settings"]["kind"], kind);
+        assert_eq!(v["settings"]["groupBy"], tag);
+    }
+    let moved = |i: usize| {
+        action(json!({"action":"setValue","propertyId":tag,"rowId":first,"value":[opts[i]["id"]]}))
+    };
+    let a = request(db, moved(0)).await;
+    let b = request(db, moved(1)).await;
+    let race = tokio::join!(send(&guest, &a), send(&owner, &b));
+    let winner = match race {
+        (200, 409) => {
+            assert_eq!(send(&guest, &a).await, 200);
+            0
+        }
+        (409, 200) => {
+            assert_eq!(send(&owner, &b).await, 200);
+            1
+        }
+        _ => panic!("카드 이동 경합 실패 {race:?}"),
+    };
+    assert_eq!(
+        page(&read(&guest, db).await, row)["values"][&tag],
+        json!([opts[winner]["id"]])
+    );
+    for mode in ["readOnly", "hidden"] {
+        check(&owner, db, restrict(mode), 200).await;
+        let attempt = request(db, moved(1 - winner)).await;
+        assert_eq!(send(&guest, &attempt).await, 403);
+    }
+    check(&owner, db, restrict("inherit"), 200).await;
+    for mode in ["readOnly", "hidden", "inherit"] {
+        check(&owner,db,action(json!({"action":"setColumnAccess","propertyId":tag,"memberId":guest.member,"mode":mode})),200).await;
+        if mode != "inherit" {
+            let attempt = request(db, moved(1 - winner)).await;
+            assert_eq!(send(&guest, &attempt).await, 403);
+        }
+        if mode == "hidden" {
+            assert!(views(&guest).await.is_null());
+        }
+    }
+    for id in [row, db] {
+        check(&owner, id, state(id, "locked"), 200).await;
+        let attempt = request(db, moved(1 - winner)).await;
+        assert_eq!(send(&guest, &attempt).await, 409);
+        check(&owner, id, state(id, "active"), 200).await;
+    }
+    let clear = request(
+        db,
+        action(json!({"action":"clearValue","propertyId":tag,"rowId":first})),
+    )
+    .await;
+    assert_eq!(send(&guest, &clear).await, 200);
+    assert_eq!(send(&guest, &clear).await, 200);
+    assert!(page(&read(&guest, db).await, row)["values"][&tag].is_null());
+    check(&owner, db, moved(0), 200).await;
     let history:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM docs_changes WHERE document_id=$1 AND block_operation ~ '개인 검색어|개인 이름|공개 조건|404040[.]1234567|1234567890[.]00012')").bind(doc).fetch_one(pool).await.unwrap();
     assert!(!history);
     for data in [false, true] {
@@ -282,6 +361,20 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         assert_eq!(copied.as_array().unwrap().len(), 1);
         assert_ne!(copied[0]["id"], public["id"]);
         let config = &copied[0]["settings"];
+        assert_eq!(config["kind"], "board");
+        let copied_row = snapshot["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["parentId"] == json!(copy) && p["title"] == "개막");
+        if data {
+            assert_eq!(
+                copied_row.unwrap()["values"][config["groupBy"].as_str().unwrap()],
+                json!([options(copy).await[0]["id"]])
+            );
+        } else {
+            assert!(copied_row.is_none());
+        }
         assert_eq!(config["filters"][0]["value"], options(copy).await[0]["id"]);
         assert_ne!(config["filters"][0]["value"], opts[0]["id"]);
         assert_eq!(config["groupBy"], property(copy, "분류").await);
@@ -326,18 +419,23 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         zip::ZipArchive::new(Cursor::new(store.get_bytes(&object).await.unwrap())).unwrap();
     let saved: Value = serde_json::from_reader(zip.by_name("document.json").unwrap()).unwrap();
     assert_eq!(page(&saved, db)["views"], views(&owner).await);
+    assert_eq!(page(&saved, db)["views"][0]["settings"]["kind"], "board");
     assert!(!saved.to_string().contains("개인 검색어"));
     assert!(!saved.to_string().contains("개인 이름"));
     assert!(!saved.to_string().contains("404040.1234567"));
+    let remove_option = action(
+        json!({"action":"renameProperty","propertyId":tag,"name":"분류","options":[opts[1]]}),
+    );
+    check(&owner, db, remove_option.clone(), 409).await;
     check(
         &owner,
         db,
-        action(
-            json!({"action":"renameProperty","propertyId":tag,"name":"분류","options":[opts[1]]}),
-        ),
+        action(json!({"action":"clearValue","propertyId":tag,"rowId":first})),
         200,
     )
     .await;
+    check(&owner, db, remove_option, 200).await;
+    check(&owner, db, moved(0), 422).await;
     check(
         &owner,
         db,
@@ -345,6 +443,7 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         200,
     )
     .await;
+    assert!(page(&read(&owner, db).await, row)["values"][&tag].is_null());
     let after = views(&owner).await;
     assert_eq!(after[0]["settings"]["groupBy"], tag);
     assert!(after[0]["settings"]["colors"].is_null());
@@ -513,6 +612,14 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
 
 // 새 열이 없는 시점의 조회와 이행 이후를 같은 요청으로 대조한다.
 pub(super) async fn upgrade(pool: &PgPool, fixture: Fixture) {
+    upgrade_from(pool, fixture, false).await;
+}
+
+pub(super) async fn cards_upgrade(pool: &PgPool, fixture: Fixture) {
+    upgrade_from(pool, fixture, true).await;
+}
+
+async fn upgrade_from(pool: &PgPool, fixture: Fixture, groups: bool) {
     let Fixture {
         owner, key, doc, ..
     } = fixture;
@@ -530,6 +637,14 @@ pub(super) async fn upgrade(pool: &PgPool, fixture: Fixture) {
         JOIN docs_properties p ON p.document_id=$1 AND p.source_id=old.source_id AND p.kind='number'
         CROSS JOIN (VALUES (0,'gt','12.3'),(1,'desc','')) AS r(n,op,arg)")
         .bind(doc).bind(db).bind(owner.member).execute(pool).await.unwrap();
+    if groups {
+        sqlx::query("INSERT INTO docs_view_rules(document_id,source_id,view_id,position,property_id,kind,operator,argument,color)
+            SELECT $1,v.source_id,v.id,r.n,p.id,p.kind,r.op,r.arg,r.color
+            FROM docs_views v JOIN docs_properties p ON p.document_id=v.document_id AND p.source_id=v.source_id AND p.kind='number'
+            CROSS JOIN (VALUES (2,'group','',NULL),(3,'sum','',NULL),(4,'lt','70','blue')) AS r(n,op,arg,color)
+            WHERE v.document_id=$1")
+            .bind(doc).execute(pool).await.unwrap();
+    }
     let app = router(pool, &key);
     let read = async || {
         let (code, data) = owner
@@ -545,6 +660,13 @@ pub(super) async fn upgrade(pool: &PgPool, fixture: Fixture) {
     let before = read().await;
     assert_eq!(before[0]["settings"]["filters"][0]["value"], "12.3");
     assert_eq!(before[0]["settings"]["sorts"][0]["operator"], "desc");
+    if groups {
+        let config = &before[0]["settings"];
+        assert_eq!(config["kind"], "table");
+        assert_eq!(config["groupBy"], config["sorts"][0]["propertyId"]);
+        assert_eq!(config["aggregates"][0]["operator"], "sum");
+        assert_eq!(config["colors"][0]["color"], "blue");
+    }
     run_migrations(pool).await.unwrap();
     assert_eq!(before, read().await);
 }

@@ -32,6 +32,7 @@ export type OptionDraft = { id?: string; name: string; stage?: Stage };
 export type PropertyValue = string | boolean | string[];
 export type AccessMode = 'inherit' | 'readOnly' | 'hidden';
 export type DatabaseChange =
+  | { action: 'setInline'; inline: boolean }
   | { action: 'setRowAccess'; rowId: string; memberId: string; mode: AccessMode }
   | { action: 'setColumnAccess'; propertyId: string; memberId: string; mode: AccessMode }
   | { action: 'setSharedStructure'; editable: boolean }
@@ -43,10 +44,11 @@ export type DatabaseChange =
   | { action: 'setValue'; propertyId: string; rowId: string; value: PropertyValue }
   | { action: 'clearValue'; propertyId: string; rowId: string };
 export type PageOperation =
-  | { action: 'database'; sourceId: string; change: DatabaseChange }
+  | { action: 'database'; inline?: boolean; sourceId: string; change: DatabaseChange }
   | { action: 'setPageState'; id: string; state: PageState }
-  | { action: 'createRow'; id: string; sourceId: string; title: string }
-  | { action: 'createPage' | 'createDatabase'; id: string; title: string }
+  | { action: 'createRow'; inline?: boolean; id: string; sourceId: string; title: string }
+  | { action: 'createDatabase'; inline?: boolean; id: string; title: string }
+  | { action: 'createPage'; id: string; title: string }
   | { action: 'duplicatePage'; id: string; title: string; includeData?: boolean }
   | { action: 'renamePage'; title: string }
   | { action: 'movePage'; parentId: string | null; position: number };

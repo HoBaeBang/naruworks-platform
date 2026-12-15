@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { LocateFixed, MapPin, UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
+import { ArrowUpRight, LocateFixed, MapPin, UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
 import { displayField } from './propertyFields';
 import { stageNames, rowRecords } from './commands';
 import type { Page, PageControls, Property } from './editor';
@@ -9,9 +9,10 @@ import { DatabaseAccess } from './ColumnAccess';
 import { PropertyOrder } from './PropertyOrder';
 import { StructureAccess } from './StructureAccess';
 import { StructureLock } from './StructureLock';
+import { DatabaseDisplay, InlineRow } from './DatabaseDisplay';
 import './database.css';
 
-type Props = { documentId: string; current?: Page; view: PageControls; ready: boolean };
+type Props = { embedded?: boolean; documentId: string; current?: Page; view: PageControls; ready: boolean };
 const timeFormat = (locale: string) => ({
   date: new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit' }),
   clock: new Intl.DateTimeFormat(locale, {
@@ -25,7 +26,16 @@ const icons = {
   date: CalendarDays, dateRange: CalendarRange, url: Link2, email: Mail, phone: Phone, location: LocateFixed, place: MapPin,
 };
 
-export function DatabaseTable({ documentId, current, view, ready }: Props) {
+export function DatabaseTable({ documentId, current, view: parent, ready, embedded }: Props) {
+  // 본문 세션의 기준 블록·순번은 그대로 쓰고, 표 명령만 이 직속 원본에 한정한다.
+  const view: PageControls = embedded && current ? {
+    ...parent,
+    canEdit: parent.canEdit && current.state === 'active' && !current.rowReadOnly,
+    run: (op, done) =>
+      (op.action === 'database' || op.action === 'createRow') &&
+      op.sourceId === current.sourceId && parent.run({ ...op, inline: true }, done),
+    assignees: (row, prop, name, signal) => parent.assignees(row, prop, name, signal, current.id),
+  } : parent;
   const { i18n } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
   const stages = stageNames[i18n.language === 'en' ? 'en' : 'ko'];
@@ -51,7 +61,7 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
       if (!source?.sourceId || !visible || !writable) open(undefined);
     }
   }
-  const order = canManage && source?.sourceId && properties.length > 1 && !current?.rowReadOnly && (
+  const order = !embedded && canManage && source?.sourceId && properties.length > 1 && !current?.rowReadOnly && (
     <PropertyOrder key={source.sourceId} sourceId={source.sourceId} properties={properties} view={view} ready={ready} />
   );
   const rows = source
@@ -127,7 +137,7 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
     );
   }
   return (
-    <div className="db-panel">
+    <div className={embedded ? "db-panel db-inline" : "db-panel"}>
       {!sharedEditable && view.canManagePages && (
         <div className="db-structure-status" role="status">
           <strong>{label('공유 편집자는 내용만 편집', 'Content-only access for shared editors')}</strong>
@@ -189,9 +199,22 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
           <div className="db-heading">
             <span>
               <Database aria-hidden size={16} />
-              {label('데이터베이스', 'Database')}
+              {embedded ? (
+                <a data-page-link="" href={'/docs/' + documentId + '/pages/' + current.id}>
+                  {current.title} <ArrowUpRight aria-hidden size={15} />
+                </a>
+              ) : current.inline ? label('인라인 데이터베이스', 'Inline database') : label('데이터베이스', 'Database')}
+              {embedded && current.state === 'locked' && (
+                <LockKeyhole size={15} aria-label={label('잠김', 'Locked')} />
+              )}
             </span>
-            {view.canEdit && view.isOwner && source?.sourceId && rows.length > 0 && (
+            {embedded && view.canEdit && current.sourceId && (
+              <InlineRow sourceId={current.sourceId} view={view} ready={ready} />
+            )}
+            {canManage && current.sourceId && (
+              <DatabaseDisplay source={current} view={view} ready={ready} />
+            )}
+            {!embedded && view.canEdit && view.isOwner && source?.sourceId && rows.length > 0 && (
               <DatabaseAccess
                 rows
                 documentId={documentId}
@@ -202,7 +225,7 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
                 ready={ready}
               />
             )}
-            {view.canEdit && view.isOwner && source?.sourceId && properties.length > 0 && (
+            {!embedded && view.canEdit && view.isOwner && source?.sourceId && properties.length > 0 && (
               <DatabaseAccess
                 documentId={documentId}
                 pageId={source.id}
@@ -212,7 +235,7 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
                 ready={ready}
               />
             )}
-            {view.canEdit && view.isOwner && source?.sourceId && (
+            {!embedded && view.canEdit && view.isOwner && source?.sourceId && (
               <StructureAccess
                 sourceId={source.sourceId}
                 editable={sharedEditable}
@@ -220,7 +243,7 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
                 ready={ready}
               />
             )}
-            {view.canEdit && !restricted && source?.sourceId && (
+            {!embedded && view.canEdit && !restricted && source?.sourceId && (
               <StructureLock
                 sourceId={source.sourceId}
                 locked={structureLocked}
@@ -245,7 +268,7 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
           <div className="db-scroll">
             <table
               className="doc-database"
-              aria-label={label('데이터베이스', 'Database')}
+              aria-label={embedded ? current.title : label('데이터베이스', 'Database')}
               style={{ minWidth: 184 + 160 * properties.length }}
             >
               <thead>
@@ -256,7 +279,7 @@ export function DatabaseTable({ documentId, current, view, ready }: Props) {
                   </th>
                   {properties.map((prop) => (
                     <th key={prop.id} scope="col">
-                      {canManage ? (
+                      {canManage && !embedded ? (
                         <button
                           disabled={!ready}
                           onClick={() => open({ mode: 'manage', propertyId: prop.id })}

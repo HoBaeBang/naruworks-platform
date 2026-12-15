@@ -48,6 +48,7 @@ export type Property = {
   readOnly?: boolean;
 };
 export type Page = {
+  inline?: boolean;
   rowsLimited?: boolean;
   rowReadOnly?: boolean;
   columnsLimited?: boolean;
@@ -67,7 +68,7 @@ export type Page = {
 };
 export type AssigneeChoice = { label: string; choice: string };
 export type PageControls = {
-  assignees: (rowId: string, propertyId: string, name: string | null, signal: AbortSignal) => Promise<AssigneeChoice[]>;
+  assignees: (rowId: string, propertyId: string, name: string | null, signal: AbortSignal, sourcePage?: string) => Promise<AssigneeChoice[]>;
   rowSeq: number;
   columnSeq: number;
   checkingColumns?: boolean;
@@ -1180,8 +1181,8 @@ export function mountEditor(
       pages: snapshot.pages ?? [],
       canEdit,
       headSeq: head,
-      assignees: async (rowId, propertyId, name, signal) => {
-        const response = await change(sessionId, path + '/pages/' + pageId + '/assignees', {
+      assignees: async (rowId, propertyId, name, signal, sourcePage = pageId) => {
+        const response = await change(sessionId, path + '/pages/' + sourcePage + '/assignees', {
           method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ rowId, propertyId, name }),
         });

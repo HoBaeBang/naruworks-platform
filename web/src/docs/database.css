@@ -285,3 +285,37 @@ body.doc-checking-row dialog {
 .db-order strong {
   color: var(--nw-accent-text);
 }
+
+.db-inline {
+  margin-block: 28px;
+}
+.db-inline .db-heading > span {
+  color: var(--nw-text-primary);
+  font-size: 17px;
+  font-weight: 600;
+  min-width: 0;
+}
+.db-inline .db-heading > span svg {
+  flex-shrink: 0;
+}
+.db-inline .db-heading a:hover,
+.db-inline .db-heading a:focus-visible {
+  color: var(--nw-accent-text);
+  text-decoration: underline;
+}
+.db-inline .db-property-actions {
+  margin-inline-start: 0;
+}
+.db-inline .db-heading a svg {
+  display: inline;
+  vertical-align: middle;
+  color: var(--nw-text-muted);
+}
+@media (max-width: 600px) {
+  .db-inline .db-heading > span {
+    flex-basis: 100%;
+  }
+  .db-inline .drive-btn {
+    padding-inline: 8px;
+  }
+}

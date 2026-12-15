@@ -13,11 +13,11 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
     INSERT INTO docs_pages(document_id,id,parent_id,position,title)
     SELECT $1,dst,parent_id,position,title FROM tree
 ), sources AS MATERIALIZED (
-    SELECT d.id AS src,gen_random_uuid() AS dst,t.dst AS page_id,d.structure_locked,d.shared_structure_editable
+    SELECT d.id AS src,gen_random_uuid() AS dst,t.dst AS page_id,d.is_inline,d.structure_locked,d.shared_structure_editable
     FROM tree t JOIN docs_databases d ON d.document_id=$1 AND d.page_id=t.src
 ), new_sources AS (
-    INSERT INTO docs_databases(document_id,id,page_id,structure_locked,shared_structure_editable,last_number)
-    SELECT $1,dst,page_id,structure_locked,shared_structure_editable,
+    INSERT INTO docs_databases(document_id,id,page_id,is_inline,structure_locked,shared_structure_editable,last_number)
+    SELECT $1,dst,page_id,is_inline,structure_locked,shared_structure_editable,
            (SELECT count(*) FROM docs_rows r WHERE $6 AND r.document_id=$1 AND r.source_id=s.src)
     FROM sources s
 ), properties AS MATERIALIZED (

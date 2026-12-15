@@ -65,13 +65,7 @@ impl PgDocsRepository {
                 });
             }
             // 승인 응답이 유실된 사이 권한이 줄어들었을 수 있다.
-            if let BlockOperation::Database {source_id,change} = &change.operation {
-                columns::authorize(&mut tx,access.document_id,*source_id,access.member_id,change,&head).await?;
-                if matches!(change, DatabaseChange::MoveProperty { .. }) {
-                    pages::ensure_active(&mut tx, id, access.page_id).await?;
-                    properties::order::authorize(&mut tx, id, *source_id, access.page_id.ok_or_else(invalid)?, head.is_owner).await?;
-                }
-            }
+            check_database_replay(&mut tx, access, &head, &change.operation).await?;
             if head.rows.seq>0 {
                 rows::check_replay(&mut tx,access,&head,&change.operation).await?;
             }
@@ -213,6 +207,54 @@ impl PgDocsRepository {
             created_block_id,
         })
     }
+}
+
+async fn check_database_replay(
+    tx: &mut Transaction<'_, Postgres>,
+    access: DocumentAccess,
+    head: &DocumentHead,
+    operation: &BlockOperation,
+) -> Result<(), DomainError> {
+    let doc = access.document_id;
+    let target = pages::database_target(tx, access, operation, true).await?;
+    match operation {
+        BlockOperation::CreateRow {
+            inline: true, id, ..
+        } => {
+            pages::ensure_active(tx, doc, Some(*id)).await?;
+        }
+        BlockOperation::Database {
+            source_id,
+            change,
+            inline,
+        } => {
+            columns::authorize(tx, doc, *source_id, access.member_id, change, head).await?;
+            use DatabaseChange::*;
+            match change {
+                MoveProperty { .. } | SetInline { .. } | CreateProperty { .. }
+                    if *inline || !matches!(change, CreateProperty { .. }) =>
+                {
+                    pages::ensure_active(tx, doc, target).await?;
+                    properties::order::authorize(
+                        tx,
+                        doc,
+                        *source_id,
+                        target.ok_or_else(invalid)?,
+                        head.is_owner,
+                    )
+                    .await?;
+                }
+                SetValue { row_id, .. } | ClearValue { row_id, .. } if *inline => {
+                    let page = sqlx::query_scalar("SELECT page_id FROM docs_rows WHERE document_id=$1 AND source_id=$2 AND id=$3")
+                        .bind(doc).bind(source_id).bind(row_id).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(invalid)?;
+                    pages::ensure_active(tx, doc, Some(page)).await?;
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 async fn apply_command(

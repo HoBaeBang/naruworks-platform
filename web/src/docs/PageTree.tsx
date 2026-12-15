@@ -23,6 +23,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
   const [closed, fold] = useState(new Set<string>());
   const [task, start] = useState<{ kind: Task; seq: number }>();
   const [copyId, setCopyId] = useState<string>();
+  const [inline, setInline] = useState(false);
   const [includeData, setIncludeData] = useState<boolean>();
   const [name, setName] = useState('');
   const [parent, setParent] = useState('');
@@ -74,7 +75,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
     setName('');
     setParent('');
   }
-  const keepDraft = database || copyDatabase || (current.rowId && task?.kind === 'rename');
+  const keepDraft = database || task?.kind === 'database' || copyDatabase || (current.rowId && task?.kind === 'rename');
   const copy = copyId ? index.get(copyId) : undefined;
   const path = [current];
   while (path[0] !== root) path.unshift(index.get(path[0].parentId ?? root.id)!);
@@ -90,6 +91,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
   function begin(kind: Task) {
     clearWarning();
     fail(false);
+    setInline(false);
     start({ kind, seq: view.headSeq });
     if (kind === 'duplicate') {
       setIncludeData(undefined);
@@ -291,7 +293,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
                       run({ action: 'createRow', sourceId: current.sourceId, title, id })
                     );
                   case 'database':
-                    return run({ action: 'createDatabase', title, id });
+                    return run({ action: 'createDatabase', title, id, ...(inline && { inline }) });
                   case 'duplicate':
                     if (copyDatabase && includeData === undefined) return false;
                     return run({
@@ -307,7 +309,7 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
                 return;
               }
               setCopyId(task.kind === 'duplicate' ? id : undefined);
-              if (['create', 'duplicate', 'database'].includes(task.kind)) {
+              if (['create', 'duplicate'].includes(task.kind) || (task.kind === 'database' && !inline)) {
                 const next = new Set(closed);
                 path.forEach((p) => next.delete(p.id));
                 fold(next);
@@ -318,12 +320,25 @@ export function PageTree({ documentId, title, pageId, view, ready, clearWarning 
             }}
           >
             {task.kind === 'database' && (
-              <p>
-                {label(
-                  '전체 페이지 데이터베이스를 만듭니다. 각 행을 페이지로 열어 본문을 쓸 수 있습니다.',
-                  'Create a full-page database. Open each row as a page to write its content.',
-                )}
-              </p>
+              <fieldset className="page-copy-options" disabled={saving}>
+                <legend>{label('표시 방식', 'Display')}</legend>
+                {[false, true].map((inside) => (
+                  <label key={String(inside)}>
+                    <input
+                      type="radio"
+                      name="databaseDisplay"
+                      checked={inline === inside}
+                      onChange={() => setInline(inside)}
+                    />
+                    <span>
+                      <strong>{inside ? label('인라인', 'Inline') : label('전체 페이지', 'Full page')}</strong>
+                      {inside
+                        ? label('이 페이지의 본문 끝에서 표를 편집합니다.', 'Edit the table at the end of this page.')
+                        : label('별도 페이지에서 표를 편집합니다.', 'Edit the table on its own page.')}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
             )}
             {copyDatabase && (
               <fieldset className="page-copy-options" disabled={saving}>

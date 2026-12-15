@@ -128,6 +128,9 @@ pub enum DatabaseChange {
     SetSharedStructure {
         editable: bool,
     },
+    SetInline {
+        inline: bool,
+    },
     SetStructureLock {
         locked: bool,
     },
@@ -165,6 +168,8 @@ pub enum DatabaseChange {
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inline: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_structure_editable: Option<bool>,
     #[serde(skip)]
@@ -334,15 +339,21 @@ pub struct FormatRange {
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
     Database {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        inline: bool,
         #[serde(rename = "sourceId")]
         source_id: Uuid,
         change: DatabaseChange,
     },
     CreateDatabase {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        inline: bool,
         id: Uuid,
         title: String,
     },
     CreateRow {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        inline: bool,
         id: Uuid,
         title: String,
         #[serde(rename = "sourceId")]

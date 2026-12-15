@@ -308,6 +308,8 @@
 
 [#181](https://github.com/HoBaeBang/naruworks-platform/pull/181)에서 [위치·장소](../web/tests/docs/database-locations.mjs)의 표와 모바일 행 편집, 한글 장소명과 선택적 좌표 보존, 동시 변경과 열 숨김 시 초안 폐기를 검증했다. [통합 시험](../crates/naru-http/tests/docs/database_fields.rs)에서 이전 자료 이행, 좌표 경계와 오류 처리, 권한·재전송, 복제와 복원 ZIP을 확인했다. 이 범위는 `DOC-B2`의 일부다.
 
+[#182](https://github.com/HoBaeBang/naruworks-platform/pull/182)에서 [원본 표와 모바일 행 상세의 속성 순서 변경](../web/tests/docs/database-order.mjs), 두 기기의 동시 편집, 응답 유실 후 재전송과 권한 회수 처리를 검증했다. [통합 시험](../crates/naru-http/tests/docs/database_order.rs)에서 기존 순서 이행, 제목 열 고정, 잠금과 권한, 복제와 복원 ZIP의 순서·값 보존을 확인했다.
+
 - [ ] `DOC-B1`　인라인·전체 페이지 전환, 행 본문·배치, 여러 원본 연결과 이동, 데이터 포함·제외 복제, 구조 잠금 상태의 행 입력을 확인한다.
 - [ ] `DOC-B2`　스펙의 모든 속성에 대해 입력·수정·삭제·재열기를 검증한다. 양방향 관계와 수식·롤업의 변경 전파, 순환 참조·삭제·접근 제한을 확인한다.
 - [ ] `DOC-B6`　행·열 권한을 다르게 설정한 사용자로 조회·수정해 보고 집계·수식·검색·내보내기·실시간 응답·이력에서 제한한 값이 노출되지 않는지 확인한다.

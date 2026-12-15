@@ -30,7 +30,7 @@ pub(crate) async fn authorize(
     if locked {
         return Err(DomainError::Conflict {
             code: "DATABASE_STRUCTURE_LOCKED",
-            message: "구조 잠금을 해제한 뒤 속성 순서를 변경해 주세요.".into(),
+            message: "데이터베이스 구조 잠금을 해제한 뒤 다시 시도해 주세요.".into(),
         });
     }
     Ok(())

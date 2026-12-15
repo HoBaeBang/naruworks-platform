@@ -621,6 +621,18 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         />
       )}
       <div className="doc-body" hidden={Boolean(database)} ref={root} />
+      {pages && !inactive && !database && pages.pages
+        .filter((p) => p.inline && p.parentId === (pageId ?? null))
+        .map((source) => (
+          <DatabaseTable
+            key={source.id}
+            embedded
+            documentId={id}
+            current={source}
+            view={pages}
+            ready={synced && state === '저장됨' && draft.trim() === doc?.title}
+          />
+        ))}
     </section>
   );
   return (

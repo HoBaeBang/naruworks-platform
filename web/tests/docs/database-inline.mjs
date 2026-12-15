@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+import { checkPendingAccess } from './database-views.mjs';
 
 export async function databaseInline(page, mobile, address, step) {
   const saved = (tab = page) => expect(tab.locator('output')).toHaveText('저장됨');
@@ -126,7 +127,8 @@ export async function databaseInline(page, mobile, address, step) {
   await dialog(mobile).getByLabel('장소').fill('임시 입력');
   await button('열 권한').click();
   await dialog().getByLabel('열 접근 범위').selectOption('hidden');
-  await button('열 권한 저장', dialog()).click();
+  await checkPendingAccess(mobile, () => button('열 권한 저장', dialog()).click(), /본관/, '임시 입력');
+  await expect(panel(first, mobile).getByLabel('표 검색')).toBeEditable();
   await expect(dialog(mobile)).toHaveCount(0);
   await expect(table(first, mobile).getByRole('columnheader')).toHaveText(['제목']);
   await expect(mobile.getByText('본관')).toHaveCount(0);

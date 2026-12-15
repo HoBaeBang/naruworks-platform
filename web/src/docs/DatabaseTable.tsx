@@ -213,7 +213,11 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
           </span>
         </div>
       )}
-      {!current ? null : current.rowId ? (
+      {!current ? null : view.checkingColumns ? (
+        <div className="db-structure-status" role="status">
+          {label('표 접근 권한을 확인하고 있습니다.', 'Checking table access.')}
+        </div>
+      ) : current.rowId ? (
         <>
           {order && <div className="db-heading">{order}</div>}
           <dl>

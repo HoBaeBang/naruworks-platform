@@ -180,6 +180,8 @@ export async function databaseGroups(page, mobile, address, step) {
   await dialog().getByLabel('대상 열').selectOption({ label: '예약' });
   await dialog().getByLabel('열 접근 범위').selectOption('hidden');
   await submit('열 권한 저장');
+  await expect(db.getByText(/^Column permissions apply/)).toBeVisible();
+  await expect(db.locator('table a')).toHaveCount(2);
   await expect(db).not.toContainText(/예약|Sum|Rule|Average/);
   await expect(db.locator('.db-total, .db-color-mark, .db-group')).toHaveCount(0);
 }

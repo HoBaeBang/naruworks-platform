@@ -60,6 +60,10 @@ pub(super) async fn define(
             .execute(&mut **tx)
             .await
             .map_err(|e| {
+                if e.as_database_error().and_then(|d| d.constraint()) == Some("docs_button_option")
+                {
+                    return actions::in_use();
+                }
                 if e.as_database_error()
                     .is_some_and(|d| d.is_foreign_key_violation())
                 {

@@ -9,6 +9,7 @@ import {
   controls,
   type Operation,
   type PageOperation,
+  type ButtonDefinition,
   type PropertyKind,
   type PropertyValue,
   type OptionDraft,
@@ -41,6 +42,7 @@ export type FindControls = {
   result?: 'stale' | 'invalid' | 'done';
 };
 export type Property = {
+  button?: ButtonDefinition;
   expression?: string;
   inputIds?: string[];
   canRollup?: boolean;
@@ -54,6 +56,8 @@ export type Property = {
   readOnly?: boolean;
 };
 export type Page = {
+  verifications?: Record<string, { actor: string; at: string; expiresOn: string; expired: boolean; cancelled: boolean; remainingMs?: number }>;
+  buttonRuns?: Record<string, { actor: string; at: string; executionId: string; fieldId: string; createdRowId?: string }[]>;
   linkedSourceIds?: string[];
   inline?: boolean;
   rowsLimited?: boolean;
@@ -179,6 +183,8 @@ export function mountEditor(
   let history: Pick<Snapshot, 'undo' | 'redo'> = { undo: null, redo: null };
   let undoAfterSave = false;
   let refresh = false;
+  let expiryTimer: number | undefined;
+  let checkExpiry = false;
   let superseded: HistoryControls['superseded'];
   const drafts = () => [task, ...queued].flatMap((op) => (op?.draft ? [op.draft] : []));
   const ordered = () => [...paragraphs.values()];
@@ -595,6 +601,7 @@ export function mountEditor(
   let retry = 300;
 
   function deny() {
+    window.clearTimeout(expiryTimer);
     if (stopped) return;
     stopped = true;
     document.body.classList.remove('doc-checking-row');
@@ -810,7 +817,7 @@ export function mountEditor(
         edit.receipt = await response.json();
         if (edit.operation.action === 'attach') attachments.clear();
       }
-      if (op || edit || head < target || refresh) {
+      if (op || edit || head < target || refresh || checkExpiry) {
         const snapshot = await read(head);
         if (stopped || drafts().some((d) => d.composing) || blocks.some((p) => p.composing)) return;
         if (
@@ -1110,7 +1117,7 @@ export function mountEditor(
       publishHistory();
       if (
         !stopped &&
-        (refresh || task || pending || head < target || ordered().some((p) => p.dirty))
+        (refresh || checkExpiry || task || pending || head < target || ordered().some((p) => p.dirty))
       )
         schedule(delay);
     }
@@ -1188,6 +1195,19 @@ export function mountEditor(
   }
   function publishPages(snapshot: Snapshot) {
     if (snapshot.headSeq < Math.max(columnSeq, rowSeq)) return;
+    // 서버가 계산한 남은 시간으로 재조회한다. 기기의 날짜나 표준시로 검증을 판정하지 않는다.
+    window.clearTimeout(expiryTimer);
+    checkExpiry = false;
+    let next = Infinity;
+    for (const page of snapshot.pages ?? [])
+      for (const item of Object.values(page.verifications ?? {}))
+        if (item.remainingMs) next = Math.min(next, item.remainingMs);
+    if (Number.isFinite(next)) {
+      expiryTimer = window.setTimeout(() => {
+        checkExpiry = true;
+        schedule(0);
+      }, Math.min(next, 2_147_483_647));
+    }
     pages?.update({
       rowSeq,
       columnSeq,

@@ -458,6 +458,16 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 7. 전체·증분 조회는 허용된 계산 열의 읽기 전용 결과를 행의 `values`에 포함한다. 빈 결과는 생략한다. 구조를 편집할 수 있는 사용자에게만 정의와 입력 ID 및 관계의 집계 후보(`canRollup`, `options`)를 제공한다. 숨긴 열·상대 원본, 상대 표에 숨긴 행이 있는 경우 또는 공유 회원에게 끊긴 참조가 있는 경우 해당 계산과 의존하는 모든 열의 이름·정의·결과·오류를 제외한다. 숨긴 행을 뺀 부분 합계도 표시하지 않는다.
 8. [복제 SQL](../crates/naru-adapters/src/persistence/docs_duplicate.sql)은 데이터 포함·구조만 복제 모두 참조 순서를 보존하고 사본 안의 새 ID로 바꾼다. 범위 밖이나 삭제된 입력은 외부를 가리키지 않는 새 ID를 발급해 누락 오류로 남긴다. 소유자의 복원 ZIP `document.json`에는 원래 정의와 참조 배열, 승인된 결과와 오류를 보존한다.
 
+**4.4 행 검증과 DB 버튼**
+
+1. [이행](../crates/naru-adapters/migrations/20261215000017_docs_actions.sql)은 `docs_properties`에 `verification`과 `button`을 허용한다. `docs_verifications`는 행·속성별 마지막 검증 또는 취소 승인 순번과 만료일을 저장한다. `docs_buttons`는 같은 원본의 대상 열, 선택지 또는 인수와 일시중지 상태, 정의 승인 순번을 보관한다. `docs_button_runs`는 실행 승인 순번에 요청 행, 버튼과 당시 대상 열, 생성한 행을 연결한다.
+2. 기존 `POST /api/v1/docs/documents/{id}/blocks`의 `database` 명령을 사용한다. 검증 열은 `createProperty`·`renameProperty`·`deleteProperty`로 관리한다. `verifyRow`는 `propertyId`·`rowId`·`expiresOn`을, `cancelVerification`은 두 ID를 받는다. 만료일은 사용자가 고른 한국시간의 오늘 이후 날짜로 오늘을 포함한다. 형식은 `YYYY-MM-DD`다. PostgreSQL의 명령 시작 시각과 한국시간 기준 다음 날 0시를 비교한다. 검증과 취소는 행의 수정 기록을 갱신한다. 자연 만료는 새 쓰기를 만들지 않는다.
+3. `saveButton`은 `name`·`fieldId`·`argument`·`paused`와 수정 시 `propertyId`를 받는다. 제목 열이면 새 행 제목을, 숫자·텍스트·체크박스면 문자열 값 또는 `true`·`false` 문자열을, 상태·단일 선택이면 선택지 ID를 지정한다. 외래 키가 사용 중인 대상 열과 선택지 삭제를 차단한다. 일시중지해도 참조는 유지된다. 버튼 삭제는 `deleteProperty`로 확인을 받는다.
+4. [실행 처리기](../crates/naru-adapters/src/persistence/docs_actions.rs)는 `runButton`의 `propertyId`·`rowId`와 `confirm=true`를 요구한다. 로그인·서비스·드라이브·공유를 확인하고 문서 잠금 안에서 기준 순번, 표시 경로와 원본·행·상위 페이지 상태, 실행 주체의 행과 각 열 변경 권한, 일시중지를 검사한다. 구조 잠금은 정의 편집을 막고 허용된 행 작업은 유지한다. 기존 셀 변경 또는 행 삽입 한 건과 계산 갱신·실행 기록을 한 트랜잭션에서 승인한다. 다른 버튼 호출, 임의 코드, 외부 전송 경로는 없다.
+5. 실행 키는 문서·주체·`changeId` 조합이다. 승인 내역에는 명령 원문 대신 지문을 저장한다. 재전송 시 현재 권한과 생성 행의 접근, 정의 순번을 다시 확인한다. 설정이 달라진 요청은 재실행 없이 거절한다. 권한·입력·버전 오류는 전체를 롤백하고 실행 기록을 남기지 않는다.
+6. 전체·증분 조회에서 허용된 행의 `verifications`에 마지막 처리자 표시명, 시각, 만료일·상태를 담는다. [편집기](../web/src/docs/editor.ts)가 서버가 보낸 `remainingMs`에 맞춰 변경 순번이 같아도 다시 조회한다. `button`은 편집 가능한 버튼과 대상 열의 설정이다. `buttonRuns`는 해당 행에서 보이는 대상과 생성 행의 실행만 최근순으로 최대 10건 제공한다. 숨김 처리한 참조는 기록의 개수에도 포함하지 않는다.
+7. [복제](../crates/naru-adapters/src/persistence/docs_duplicate.sql)는 구조만 복제하거나 행까지 포함하는 두 방식 모두 버튼의 대상 열·선택지 ID를 사본 ID로 바꾸고 일시중지를 유지한다. 검증과 실행 기록은 비운다. 복원 ZIP에는 원본 설정·마지막 검증 상태와 전체 실행 이력을 보존하고 일시적인 남은 시간은 제외한다. 가져온 자동화는 향후 가져오기 단계에서 일시중지해야 한다.
+
 **4.4 첨부 속성**
 
 1. 기존 원본 명령의 `createProperty`에서 `kind:"file"`을 받는다. [마이그레이션](../crates/naru-adapters/migrations/20261215000014_docs_property_files.sql)은 `docs_property_files(document_id, row_id, property_id)`를 기본 키로 두고 한 셀에 원본 하나를 연결한다. 행과 속성은 같은 문서·원본에 속해야 한다. 속성 유형과 첨부의 문서 ID도 복합 외래 키로 검사한다.

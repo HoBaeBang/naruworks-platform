@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Calculator, Sigma, ArrowLeftRight, Paperclip, ArrowUpRight, LocateFixed, MapPin, UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
+import { BadgeCheck, MousePointerClick, Calculator, Sigma, ArrowLeftRight, Paperclip, ArrowUpRight, LocateFixed, MapPin, UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
 import { displayField } from './propertyFields';
 import { stageNames, rowRecords } from './commands';
 import type { Page, PageControls, Property } from './editor';
+import { ActionCell } from './PropertyAction';
 import { CalculationCell } from './PropertyCalculation';
 import { RelationCell } from './PropertyRelation';
 import { FileCell, FileDialog } from './PropertyFile';
@@ -25,6 +26,7 @@ const timeFormat = (locale: string) => ({
 });
 const times = { ko: timeFormat('ko-KR'), en: timeFormat('en-US') };
 const icons = {
+  verification: BadgeCheck, button: MousePointerClick,
   formula: Calculator, rollup: Sigma, relation: ArrowLeftRight, file: Paperclip, text: Type, number: Hash, checkbox: SquareCheck, select: Tag, multiSelect: ListChecks, status: CircleDot,
   assignee: UserRoundCheck, autoNumber: ListOrdered, createdBy: UserRound, createdAt: Clock, editedBy: UserRoundPen, editedAt: History,
   date: CalendarDays, dateRange: CalendarRange, url: Link2, email: Mail, phone: Phone, location: LocateFixed, place: MapPin,
@@ -85,6 +87,9 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
     );
   };
   function cell(row: Page, prop: Property) {
+    if (prop.kind === 'verification' || prop.kind === 'button') {
+      return <ActionCell key={accessSeq} row={row} prop={prop} source={source!} view={view} ready={ready} />;
+    }
     if (prop.kind === 'relation' && row.rowId) {
       return <RelationCell view={view} documentId={documentId} row={row} property={prop} ready={ready}
         open={() => open({ mode: 'cell', propertyId: prop.id, rowId: row.rowId! })} />;

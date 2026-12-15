@@ -176,7 +176,41 @@ impl From<OptionInput> for naru_core::application::docs::OptionDraft {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct ButtonInfo {
+    pub field_id: Uuid,
+    pub argument: String,
+    pub paused: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VerificationInfo {
+    pub actor: String,
+    pub at: String,
+    pub expires_on: String,
+    pub cancelled: bool,
+    pub expired: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_ms: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ButtonRunInfo {
+    pub actor: String,
+    pub at: String,
+    pub execution_id: Uuid,
+    pub field_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_row_id: Option<Uuid>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct PropertyInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type=Option<ButtonInfo>)]
+    button: Option<naru_core::application::docs::Button>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     can_rollup: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -209,6 +243,12 @@ pub enum PropertyInput {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PageInfo {
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[schema(value_type=std::collections::HashMap<String, VerificationInfo>)]
+    verifications: std::collections::BTreeMap<Uuid, naru_core::application::docs::Verification>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[schema(value_type=std::collections::HashMap<String, Vec<ButtonRunInfo>>)]
+    button_runs: std::collections::BTreeMap<Uuid, Vec<naru_core::application::docs::ButtonRun>>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     #[schema(value_type = std::collections::HashMap<String, AttachmentInfo>)]
     files: std::collections::BTreeMap<Uuid, naru_core::application::docs::Attachment>,
@@ -478,6 +518,8 @@ pub async fn get_document(
         .await
         .map_err(|e| ApiError::from_domain(e, request_id))?;
     let page_info = |p: naru_core::application::docs::Page| PageInfo {
+        verifications: p.verifications,
+        button_runs: p.button_runs,
         files: p.files,
         linked_source_ids: p.linked_source_ids,
         inline: p.inline,
@@ -500,6 +542,7 @@ pub async fn get_document(
                         stage: o.stage,
                     })
                     .collect(),
+                button: prop.button,
                 can_rollup: prop.can_rollup,
                 expression: prop.expression,
                 input_ids: prop.input_ids,
@@ -864,6 +907,36 @@ pub enum DatabaseCommand {
     SetStructureLock {
         locked: bool,
     },
+    SaveButton {
+        #[serde(rename = "propertyId")]
+        property_id: Option<Uuid>,
+        name: String,
+        #[serde(rename = "fieldId")]
+        field_id: Uuid,
+        argument: String,
+        paused: bool,
+    },
+    VerifyRow {
+        #[serde(rename = "rowId")]
+        row_id: Uuid,
+        #[serde(rename = "propertyId")]
+        property_id: Uuid,
+        #[serde(rename = "expiresOn")]
+        expires_on: String,
+    },
+    CancelVerification {
+        #[serde(rename = "rowId")]
+        row_id: Uuid,
+        #[serde(rename = "propertyId")]
+        property_id: Uuid,
+    },
+    RunButton {
+        #[serde(rename = "rowId")]
+        row_id: Uuid,
+        #[serde(rename = "propertyId")]
+        property_id: Uuid,
+        confirm: bool,
+    },
     SaveCalculation {
         #[serde(rename = "propertyId")]
         property_id: Option<Uuid>,
@@ -980,6 +1053,44 @@ impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
             DatabaseCommand::UnlinkSource { target_id } => Self::UnlinkSource { target_id },
             DatabaseCommand::SetInline { inline } => Self::SetInline { inline },
             DatabaseCommand::SetStructureLock { locked } => Self::SetStructureLock { locked },
+            DatabaseCommand::SaveButton {
+                property_id,
+                name,
+                field_id,
+                argument,
+                paused,
+            } => Self::SaveButton {
+                property_id,
+                name,
+                field_id,
+                argument,
+                paused,
+            },
+            DatabaseCommand::VerifyRow {
+                row_id,
+                property_id,
+                expires_on,
+            } => Self::VerifyRow {
+                row_id,
+                property_id,
+                expires_on,
+            },
+            DatabaseCommand::CancelVerification {
+                row_id,
+                property_id,
+            } => Self::CancelVerification {
+                row_id,
+                property_id,
+            },
+            DatabaseCommand::RunButton {
+                row_id,
+                property_id,
+                confirm,
+            } => Self::RunButton {
+                row_id,
+                property_id,
+                confirm,
+            },
             DatabaseCommand::SaveCalculation {
                 property_id,
                 kind,

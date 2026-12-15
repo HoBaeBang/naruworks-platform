@@ -21,6 +21,7 @@ pub(crate) fn affects_inputs(op: &BlockOperation) -> bool {
                 | DeleteProperty { .. }
                 | DeleteRelation { .. }
                 | ChangeRelations { .. }
+                | RunButton { .. }
                 | SetValue { .. }
                 | ClearValue { .. },
             ..

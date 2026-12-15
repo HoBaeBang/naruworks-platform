@@ -466,3 +466,36 @@ body.doc-checking-row dialog {
   color: var(--nw-text-muted);
   word-break: keep-all;
 }
+.db-action > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+button.db-action > span {
+  color: var(--nw-accent-text);
+  font-weight: 600;
+}
+.db-action small, .db-runs small {
+  display: block;
+  margin-top: 4px;
+  color: var(--nw-text-muted);
+}
+.db-action-preview {
+  display: grid;
+  gap: 8px;
+  background: var(--nw-bg-sidebar);
+  padding: 14px;
+  border-radius: 10px;
+}
+.db-runs {
+  max-height: 24vh;
+  overflow: auto;
+}
+.db-runs summary {
+  cursor: pointer;
+  padding-block: 10px;
+}
+.db-runs div {
+  border-top: 1px solid var(--nw-border-subtle);
+  padding-block: 8px;
+}

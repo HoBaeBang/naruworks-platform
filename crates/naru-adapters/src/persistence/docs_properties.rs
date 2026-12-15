@@ -1,6 +1,8 @@
 use super::*;
 use naru_core::application::docs::{DatabaseChange, Page, Property, PropertyValue};
 use std::collections::HashMap;
+#[path = "docs_actions.rs"]
+pub(super) mod actions;
 #[path = "docs_arithmetic.rs"]
 mod arithmetic;
 #[path = "docs_assignees.rs"]
@@ -150,6 +152,7 @@ pub(crate) async fn load(
                     .map_err(db_error)?
                     .map(|j| j.0)
                     .unwrap_or_default(),
+                button: None,
                 can_rollup: false,
                 expression: None,
                 input_ids: Vec::new(),
@@ -176,6 +179,13 @@ pub(crate) async fn load(
             .any(|prop| calculations::computed(&prop.kind) || prop.kind == "relation")
     }) {
         calculations::load(tx, doc, &scope, &rows, &mut index).await?;
+    }
+    if index.values().any(|p| {
+        p.properties
+            .iter()
+            .any(|prop| matches!(prop.kind.as_str(), "verification" | "button"))
+    }) {
+        actions::load(tx, doc, &scope, &rows, &mut index, &visible).await?;
     }
     if rows.is_empty() {
         return Ok(());
@@ -366,6 +376,9 @@ pub(super) async fn apply(
     } = change
     {
         let kind = cell_kind(tx, doc, page, source, *row_id, *property_id).await?;
+        if matches!(kind.as_str(), "button" | "verification") {
+            return Err(invalid());
+        }
         let changed = if kind == "file" {
             set_file(tx, doc, source, *row_id, *property_id, change).await?
         } else if kind == "assignee" {
@@ -509,6 +522,9 @@ pub(super) async fn apply(
             message: "데이터베이스 구조 잠금을 해제한 뒤 속성을 변경해 주세요.".into(),
         });
     }
+    if matches!(change, SaveButton { .. }) {
+        return actions::define(tx, doc, source, change, head.head_seq + 1).await;
+    }
     if matches!(change, SaveCalculation { .. } | DeleteCalculation { .. }) {
         return calculations::define(tx, doc, source, change, head, false).await;
     }
@@ -521,7 +537,7 @@ pub(super) async fn apply(
             name: raw,
             options,
         } => {
-            if !(matches!(kind.as_str(), "text" | "number" | "checkbox" | "assignee" | "file")
+            if !(matches!(kind.as_str(), "text" | "number" | "checkbox" | "assignee" | "file" | "verification")
                 || records::computed(kind)
                 || fields::supported(kind)
                 || options::selectable(kind))
@@ -552,7 +568,7 @@ pub(super) async fn apply(
         } => {
             let kind: String = sqlx::query_scalar(
                 "UPDATE docs_properties SET name=$4
-                 WHERE document_id=$1 AND source_id=$2 AND id=$3 AND kind NOT IN ('title','relation','formula','rollup') RETURNING kind",
+                 WHERE document_id=$1 AND source_id=$2 AND id=$3 AND kind NOT IN ('title','relation','formula','rollup','button') RETURNING kind",
             )
             .bind(doc)
             .bind(source)
@@ -574,6 +590,10 @@ pub(super) async fn apply(
             // 보관·휴지통·잠금 행의 값은 연쇄 삭제로도 바꿀 수 없다.
             let blocked: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM (
+                    SELECT document_id,source_id,property_id,row_id FROM docs_verifications
+                    UNION ALL
+                    SELECT document_id,source_id,property_id,row_id FROM docs_button_runs
+                    UNION ALL
                     SELECT document_id,source_id,property_id,row_id FROM docs_property_values
                     UNION ALL
                     SELECT document_id,source_id,property_id,row_id FROM docs_property_files
@@ -611,7 +631,13 @@ pub(super) async fn apply(
         }
         _ => return Err(invalid()),
     }
-    .map_err(entry_error)?;
+    .map_err(|e| {
+        if e.as_database_error().and_then(|d| d.constraint()) == Some("docs_button_field") {
+            actions::in_use()
+        } else {
+            entry_error(e)
+        }
+    })?;
     if result.rows_affected() != 1 {
         return Err(invalid());
     }

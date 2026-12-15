@@ -57,7 +57,8 @@ const url = 'http://127.0.0.1:' + vite.httpServer.address().port;
 const browser = await chromium.launch();
 let stage = '초기화';
 async function open(cookie, readOnly = false, observe) {
-  const context = await browser.newContext({ locale: 'ko-KR', hasTouch: input.presentation });
+  const context = await browser.newContext({ locale: 'ko-KR', hasTouch: input.presentation,
+    ...(input.databaseActionsSuite ? { timezoneId: cookie === input.owner ? 'Asia/Seoul' : 'America/Los_Angeles' } : {}) });
   const [name, value] = cookie.split('=');
   await context.addCookies([{ name, value, url, httpOnly: true, sameSite: 'Lax' }]);
   const page = await context.newPage();
@@ -353,6 +354,9 @@ try {
   } else if (input.databaseCalculationsSuite) {
     const { databaseCalculations } = await import('./database-calculations.mjs');
     await databaseCalculations(await open(input.owner), await open(input.guest), address, step);
+  } else if (input.databaseActionsSuite) {
+    const { databaseActions } = await import('./database-actions.mjs');
+    await databaseActions(await open(input.owner), await open(input.guest), address, step);
   } else if (input.databaseRelationsSuite) {
     const { databaseRelations } = await import('./database-relations.mjs');
     await databaseRelations(await open(input.owner), await open(input.guest), address, step);
@@ -487,7 +491,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|database-options|database-fields|database-locations|database-files|database-sources|database-relations|database-calculations|database-inline|database-order|database-records|database-assignees|database-rows|database-columns|database-access|database-copy|properties|structure|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
+      /(?:visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|database-options|database-fields|database-locations|database-files|database-sources|database-relations|database-actions|database-calculations|database-inline|database-order|database-records|database-assignees|database-rows|database-columns|database-access|database-copy|properties|structure|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

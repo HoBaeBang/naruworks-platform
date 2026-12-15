@@ -8,7 +8,7 @@ fn invalid() -> DomainError {
     }
 }
 
-fn title(text: &str) -> Result<&str, DomainError> {
+pub(super) fn title(text: &str) -> Result<&str, DomainError> {
     let name = text.trim();
     if name.is_empty() || name.chars().count() > 200 || text.contains(char::is_control) {
         return Err(invalid());
@@ -45,6 +45,8 @@ pub(crate) async fn list(
         let parent_id = row.get("parent_id");
         children.entry(parent_id).or_default().push(Page {
             state: row.get::<Json<PageState>, _>("state").0,
+            verifications: Default::default(),
+            button_runs: Default::default(),
             files: Default::default(),
             linked_source_ids: Vec::new(),
             inline: row.get("is_inline"),
@@ -173,6 +175,9 @@ pub(super) async fn database_target(
             source_id,
             change:
                 DatabaseChange::ChangeRelations { .. }
+                | DatabaseChange::VerifyRow { .. }
+                | DatabaseChange::CancelVerification { .. }
+                | DatabaseChange::RunButton { .. }
                 | DatabaseChange::SetValue { .. }
                 | DatabaseChange::ClearValue { .. },
         }
@@ -196,8 +201,15 @@ pub(super) async fn database_target(
             if !matches!(
                 change,
                 DatabaseChange::SetInline { inline: false }
+                    | DatabaseChange::VerifyRow { .. }
+                    | DatabaseChange::CancelVerification { .. }
+                    | DatabaseChange::RunButton { .. }
                     | DatabaseChange::SetValue { .. }
                     | DatabaseChange::ClearValue { .. }
+                    | DatabaseChange::SaveButton {
+                        property_id: None,
+                        ..
+                    }
                     | DatabaseChange::SaveCalculation {
                         property_id: None,
                         ..
@@ -257,6 +269,18 @@ pub(super) async fn apply(
             if links::is_link_change(change) {
                 return links::edit(tx, access, head, *source_id, change, false).await;
             }
+            if properties::actions::handles(change) {
+                return properties::actions::edit(
+                    tx,
+                    access,
+                    head,
+                    current.ok_or_else(invalid)?,
+                    *source_id,
+                    change,
+                    None,
+                )
+                .await;
+            }
             if properties::relations::handles(change) {
                 columns::authorize(tx, doc, *source_id, access.member_id, change, head).await?;
                 return properties::relations::edit(
@@ -292,48 +316,8 @@ pub(super) async fn apply(
                 BlockOperation::CreateRow { source_id, .. } => Some(*source_id),
                 _ => None,
             };
-            if source_for_page(tx, doc, current).await? != expected {
-                return Err(database_guard());
-            }
-            if *id == doc || id.is_nil() {
-                return Err(invalid());
-            }
-            sqlx::query(
-                "INSERT INTO docs_pages(document_id,id,parent_id,position,title)
-                SELECT $1,$2,$3,count(*)::int,$4 FROM docs_pages
-                WHERE document_id=$1 AND parent_id IS NOT DISTINCT FROM $3",
-            )
-            .bind(doc)
-            .bind(id)
-            .bind(current)
-            .bind(title(name)?)
-            .execute(&mut **tx)
-            .await
-            .map_err(entry_error)?;
-            sqlx::query(
-                "INSERT INTO docs_blocks(document_id,page_id,id,position,body,last_seq)
-                VALUES ($1,$2,gen_random_uuid(),0,'',$3)",
-            )
-            .bind(doc)
-            .bind(id)
-            .bind(head.head_seq + 1)
-            .execute(&mut **tx)
-            .await
-            .map_err(db_error)?;
-            if let Some(source) = expected {
-                sqlx::query(
-                    "INSERT INTO docs_rows(document_id,source_id,source_page_id,page_id,created_seq,edited_seq)
-                     VALUES ($1,$2,$3,$4,$5,$5)",
-                )
-                .bind(doc)
-                .bind(source)
-                .bind(current)
-                .bind(id)
-                .bind(head.head_seq + 1)
-                .execute(&mut **tx)
-                .await
-                .map_err(db_error)?;
-            } else if let BlockOperation::CreateDatabase { inline, .. } = change.operation {
+            insert_page(tx, doc, current, *id, name, expected, head.head_seq + 1).await?;
+            if let BlockOperation::CreateDatabase { inline, .. } = change.operation {
                 sqlx::query(
                     "WITH source AS (
                         INSERT INTO docs_databases(document_id,page_id,is_inline) VALUES ($1,$2,$3) RETURNING id
@@ -598,4 +582,58 @@ async fn duplicate(
         .await
         .map_err(entry_error)?;
     Ok(())
+}
+
+pub(super) async fn insert_page(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    current: Option<Uuid>,
+    id: Uuid,
+    name: &str,
+    expected: Option<Uuid>,
+    seq: i64,
+) -> Result<Option<Uuid>, DomainError> {
+    if source_for_page(tx, doc, current).await? != expected {
+        return Err(database_guard());
+    }
+    if id == doc || id.is_nil() {
+        return Err(invalid());
+    }
+    sqlx::query(
+        "INSERT INTO docs_pages(document_id,id,parent_id,position,title)
+                SELECT $1,$2,$3,count(*)::int,$4 FROM docs_pages
+                WHERE document_id=$1 AND parent_id IS NOT DISTINCT FROM $3",
+    )
+    .bind(doc)
+    .bind(id)
+    .bind(current)
+    .bind(title(name)?)
+    .execute(&mut **tx)
+    .await
+    .map_err(entry_error)?;
+    sqlx::query(
+        "INSERT INTO docs_blocks(document_id,page_id,id,position,body,last_seq)
+                VALUES ($1,$2,gen_random_uuid(),0,'',$3)",
+    )
+    .bind(doc)
+    .bind(id)
+    .bind(seq)
+    .execute(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    if let Some(source) = expected {
+        return sqlx::query_scalar(
+                    "INSERT INTO docs_rows(document_id,source_id,source_page_id,page_id,created_seq,edited_seq)
+                     VALUES ($1,$2,$3,$4,$5,$5) RETURNING id",
+                )
+                .bind(doc)
+                .bind(source)
+                .bind(current)
+                .bind(id)
+                .bind(seq)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(db_error);
+    }
+    Ok(None)
 }

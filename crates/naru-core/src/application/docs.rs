@@ -197,6 +197,9 @@ pub struct ViewSettings {
 pub struct DatabaseView {
     pub id: Uuid,
     pub shared: bool,
+    /// 선택한 차트 지표가 삭제된 경우 다시 지정해야 한다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing_metric: bool,
     pub settings: ViewSettings,
 }
 

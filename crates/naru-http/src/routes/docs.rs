@@ -883,7 +883,8 @@ pub struct ViewRule {
 #[derive(ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ViewSettings {
-    /// table, list, gallery, board, calendar 또는 timeline. board는 상태나 단일 선택 속성의 groupBy가 필요하다.
+    /// table, list, gallery, board, calendar, timeline, bar, line, donut 또는 number.
+    /// board에는 상태·단일 선택 속성이 필요하며, 차트 네 종류는 첫 집계를 지표로 사용한다.
     pub kind: String,
     pub name: String,
     pub search: String,
@@ -904,6 +905,9 @@ pub struct ViewSettings {
 pub struct DatabaseView {
     pub id: Uuid,
     pub shared: bool,
+    /// 선택한 차트 지표가 삭제된 경우 다시 지정해야 한다.
+    #[schema(required = false)]
+    pub missing_metric: bool,
     pub settings: ViewSettings,
 }
 

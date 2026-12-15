@@ -1181,6 +1181,11 @@ async fn docs_database_view_cards_upgrade() {
 }
 
 #[tokio::test]
+async fn docs_database_view_charts_upgrade() {
+    isolated_at(Some(20261215000021), database_views::calendar_upgrade).await;
+}
+
+#[tokio::test]
 async fn docs_database_view_calendar_upgrade() {
     isolated_at(Some(20261215000020), database_views::calendar_upgrade).await;
 }

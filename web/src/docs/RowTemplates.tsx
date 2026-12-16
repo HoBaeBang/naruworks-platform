@@ -86,6 +86,7 @@ export default function RowTemplates({ source, view, seq, documentId, ready, clo
     <Modal title={name} close={close}><p role="alert">{label('문서가 변경되었습니다. 창을 다시 열어 주세요.',
       'The document changed. Reopen to review.')}</p></Modal>, document.body);
   const { id, title, body, fields } = template;
+  const inUse = source.automations?.some(rule => rule.templateId === id);
   const props = source.properties?.filter(p => supported.has(p.kind)) ?? [];
   const values = new Map(fields.map(f => [f.propertyId, f.value]));
   const defaults = props.filter(p => values.has(p.id));
@@ -94,7 +95,7 @@ export default function RowTemplates({ source, view, seq, documentId, ready, clo
   const invalid = invalidToken || /\p{Cc}/u.test(title + body.replaceAll('\n', '') + [...values.values()].join('')) || [...expand(title)].length > 200 || [...expand(body)].length > 8192 ||
     body.split('\n').length > 64 || fields.length > 32 ||
     defaults.some(p => !validValue(p.kind, values.get(p.id)!, expand(values.get(p.id)!)));
-  const blocked = !ready || saving || (draft || deleting ? !manage : !writable)
+  const blocked = !ready || saving || (deleting && inUse) || (draft || deleting ? !manage : !writable)
     || !!(draft && (invalid || !draft.name.trim() || !title.trim()));
   function submit(repeat?: DatabaseChange) {
     if (blocked || !source.sourceId) return;
@@ -164,8 +165,11 @@ export default function RowTemplates({ source, view, seq, documentId, ready, clo
       {!deleting && !draft && (manage || template.repeat) &&
         <RepeatSummary repeat={template.repeat} show={manage && !saving ? () => scheduling(true) : undefined} />}
       {draft?.repeat && <p>{label('저장하면 반복 예약이 일시 정지됩니다.', 'Saving pauses the repeat schedule.')}</p>}
-      {deleting && template.repeat && <p>{label('반복 예약도 함께 해제됩니다.', 'This will also remove the schedule.')}</p>}
-      {deleting && <p>{label('템플릿을 삭제할까요? 이미 만든 행은 유지됩니다.', 'Delete this template? Existing rows will stay.')}</p>}
+      {draft && inUse && <p>{label('저장하면 연결된 자동화가 정지됩니다. 변경한 내용을 확인하고 규칙을 다시 저장하세요.',
+        'Saving pauses linked automations. Review and save their rules again.')}</p>}
+      {deleting && inUse && <p role="alert">{label('자동화에서 이 템플릿을 먼저 해제하세요.', 'Remove this template from automations first.')}</p>}
+      {deleting && !inUse && template.repeat && <p>{label('반복 예약도 함께 해제됩니다.', 'This will also remove the schedule.')}</p>}
+      {deleting && !inUse && <p>{label('템플릿을 삭제할까요? 이미 만든 행은 유지됩니다.', 'Delete this template? Existing rows will stay.')}</p>}
       {draft && invalid && <p role="alert">{invalidToken ? label('변수는 {{date}}와 {{time}}만 지원합니다.', 'Use only {{date}} and {{time}}.')
         : label('제목 200자, 본문 64줄·8,192자, 속성 32개 한도와 기본값 형식을 확인하세요.',
           'Check defaults and limits of 200 title characters, 64 lines, 8,192 body characters and 32 properties.')}</p>}

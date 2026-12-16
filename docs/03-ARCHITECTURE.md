@@ -648,11 +648,20 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 **4.5 자동화의 새 행 생성과 날짜 도래**
 
 1. [이행](../crates/naru-adapters/migrations/20261216000011_docs_automation_schedule.sql)에서 `docs_automations`에 템플릿 참조·승인 순번, 실행 분·적용 시작일·최근 보류 시각을 추가한다. `docs_automation_runs`는 생성 행·예정일·행 순번을 보존한다. 기존 셀 규칙, 실행 내역과 재전송 지문을 유지한다.
-2. [기존 명령](../crates/naru-http/src/routes/docs.rs)의 `saveAutomation`은 행 추가·속성 변경에 `fieldId`와 `argument`를 보내거나 같은 원본의 `templateId`만 보낸다. 날짜 조건은 `watchId`에 단일 날짜 열, `dueMinute`에 한국 시간 자정부터 0~1439분을 지정하고 셀 수정만 허용한다. `GET /api/v1/docs/documents/{id}`의 `automations`에 `templateId`, `templateChanged`, `dueMinute`를, 실행 기록에 `createdRowId`, `dueOn`을 해당하는 경우에만 보낸다.
+2. [기존 명령](../crates/naru-http/src/routes/docs.rs)의 `saveAutomation`은 행 추가·속성 변경에 `fieldId`와 `argument`를 보내거나 같은 원본의 `templateId`만 보낸다. 날짜 조건은 `watchId`에 단일 날짜 열, `dueMinute`에 한국 시간 자정부터 0~1439분을 지정하고 셀 수정 또는 내부 알림을 허용한다. `GET /api/v1/docs/documents/{id}`의 `automations`에 `templateId`, `templateChanged`, `dueMinute`를, 실행 기록에 `createdRowId`, `dueOn`을 해당하는 경우에만 보낸다.
 3. [실행 처리기](../crates/naru-adapters/src/persistence/docs_automations.rs)는 원인 행과 등록자·편집자의 현재 권한, 원본 및 템플릿의 승인 순번을 확인한다. [템플릿 생성 처리](../crates/naru-adapters/src/persistence/docs_row_templates.rs)를 통해 제목·본문·기본값과 계산을 같은 저장점에서 확정한다. 새 행은 추가 조건으로 되돌리지 않는다. 수정한 템플릿은 연결된 규칙을 정지시키고 규칙을 다시 저장하기 전까지 재개를 막는다. 외래 키로 사용 중인 템플릿 삭제를 거부한다.
 4. `docs_property_values`의 `date_actor`로 날짜 입력자의 현재 권한도 확인한다. 이전 자료와 제출 전용 폼처럼 입력 주체가 없으면 등록자의 권한으로만 판단한다. 자동 생성 행의 기본 날짜와 날짜 편집으로 함께 이동한 후행 작업의 날짜는 `automatic_date`로 제외한다. 날짜를 직접 바꾸면 새 입력 주체와 함께 다시 적용한다.
 5. [반복 예약 처리기](../crates/naru-adapters/src/persistence/docs_repeat.rs)의 `naru_adapters::persistence::docs_repeat::tick(&pool).await`이 10초마다 날짜 조건도 최대 32건 처리한다. `docs_automation_due` 뷰에서 저장·재개한 한국 날짜부터 현재 시각까지 도래한 셀을 찾는다. `FOR UPDATE OF d SKIP LOCKED`로 문서를 잠그고 규칙·날짜·정지 여부·회차를 재조회한다. 서비스가 숨겨지거나 등록자의 문서 접근이 거부되면 문서 변경 없이 보류한다. 구조·행·열 제한이나 저장 오류는 실패 이력에 남기고 명시적 재시도를 기다린다.
 6. 규칙·행·예정일별 최초 시도에 유일 인덱스를 두며 워커 재기동·동시 실행 또는 날짜 재입력으로 같은 회차를 중복 처리하지 않는다. 실패 시도 이후 행 수정 순번 또는 규칙 정의가 바뀌면 재시도를 거부한다. 셀과 계산 결과·이력·문서 승인 순번을 함께 확정한다. 두 복제 방식과 복원 ZIP에는 실행 규칙·이력·입력자 정보를 넣지 않는다.
+
+**4.5 자동화 내부 알림과 회원별 읽음**
+
+1. [이행](../crates/naru-adapters/migrations/20261216000012_docs_notifications.sql)은 기존 규칙과 이력을 유지한다. `POST /api/v1/docs/documents/{id}/blocks`의 `database` → `saveAutomation`에 `notify`로 `creator` 또는 `assignee`를 지정한다. 후자는 속성 변경·날짜 도래에서만 허용하고 같은 원본 담당자 열의 `assigneeId`를 요구한다. 회원 ID는 받지 않는다. `fieldId`·`templateId`·`notify` 중 하나만 저장한다.
+2. [실행 처리기](../crates/naru-adapters/src/persistence/docs_automations.rs)와 날짜 도래 워커가 현재 규칙을 다시 조회한다. 등록자·원래 편집자의 권한 및 구조 잠금을 검사하고 [알림 처리기](../crates/naru-adapters/src/persistence/docs_notifications.rs)가 수신자 계정, 공유, 현재 담당 여부와 행·상위 페이지·관련 열의 접근권을 확인한다. 전달에 실패하면 규칙별 저장점으로 되돌려 원래 입력을 유지한다. 이력과 재시도는 기존 경로를 쓴다.
+3. `docs_notifications`는 원본·규칙·최초 사건·수신자별 한 건만 허용한다. 제목과 셀 값, 표시명을 저장하지 않는다. 실행 이력에 대한 지연 외래 키로 같은 거래에서 확정한다. 규칙·행·참조 열 삭제와 담당 변경 시 관련 알림을 지운다. 담당 열을 비웠다가 같은 회원을 다시 지정해도 이전 알림을 복구하지 않는다.
+4. [알림 API](../crates/naru-http/src/routes/docs.rs)의 `GET /api/v1/docs/documents/{id}/notifications?offset=0`은 세션·서비스·문서 열람권 확인 후 `docs_visible_notifications`에서 현재 회원의 공유 시점, 계정과 `docs_can_receive` 조건을 다시 검사한다. 최신순 50건의 `items`에 알림 ID, 행 페이지 ID, 조건, 시각, 읽음 상태를 담고 `unread`·`more`·`sessionId`를 반환한다. 미확인 수는 본인이 지금 볼 수 있는 전체 알림만 센다.
+5. `PUT /api/v1/docs/documents/{id}/notifications/{notice}/read`는 세션·CSRF와 동일한 열람 조건을 확인하고 최초 `read_at`을 유지해 `pageId`를 반환한다. 타인 또는 접근할 수 없는 알림은 404로 처리한다. 읽음은 문서 순번·복원 ZIP·자동화 실행에 관여하지 않는다. 두 응답 모두 캐시하지 않는다.
+6. [문서 알림함](../web/src/docs/Notifications.tsx)은 페이지 트리가 보이면 10초마다, 목록을 열면 2초마다 다시 조회한다. 문서 순번이 바뀌면 즉시 갱신하고 세션이 다르거나 조회가 실패하면 목록을 숨긴다. 현재 문서에서 받은 페이지 이름을 표시하고 ‘행 열기’는 읽음 응답의 페이지와 항목이 일치할 때만 미저장 이동 검사를 거쳐 원본을 연다.
 
 **4.5 차트 보기**
 

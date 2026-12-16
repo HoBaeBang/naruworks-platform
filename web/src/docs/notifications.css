@@ -1,0 +1,13 @@
+.doc-inbox li {
+  display: grid;
+  gap: 8px;
+  padding-block: 14px;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--nw-border-subtle);
+}
+.doc-inbox small { color: var(--nw-text-muted); }
+.doc-inbox strong { color: var(--nw-accent-text); }
+.doc-inbox .drive-controls { flex-wrap: wrap; }
+@media (max-width: 700px) {
+  .doc-inbox .drive-btn { min-height: 44px; }
+}

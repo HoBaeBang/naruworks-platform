@@ -377,6 +377,20 @@ async fn verify_database_dashboard(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_database_notices() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_database_notices).await;
+}
+
+async fn verify_database_notices(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::DatabaseNotices).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_database_scheduled() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
@@ -575,6 +589,7 @@ enum Suite {
     DatabaseGroups,
     DatabaseCards,
     DatabaseCalendar,
+    DatabaseNotices,
     DatabaseScheduled,
     DatabaseAutomations,
     DatabaseRowRepeat,
@@ -734,7 +749,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         app
     };
     let worker_pool = pool.clone();
-    let testing_scheduled = matches!(suite, Suite::DatabaseScheduled);
+    let testing_scheduled = matches!(suite, Suite::DatabaseScheduled | Suite::DatabaseNotices);
     let testing_repeats = matches!(suite, Suite::DatabaseRowRepeat);
     let worker = tokio::spawn(async move {
         let mut failed_once = false;
@@ -845,6 +860,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         None
     };
     config["wikiSuite"] = json!(matches!(suite, Suite::Wiki));
+    config["databaseNoticesSuite"] = json!(matches!(suite, Suite::DatabaseNotices));
     config["databaseScheduledSuite"] = json!(matches!(suite, Suite::DatabaseScheduled));
     config["databaseAutomationsSuite"] = json!(matches!(suite, Suite::DatabaseAutomations));
     config["databaseRowRepeatSuite"] = json!(matches!(suite, Suite::DatabaseRowRepeat));
@@ -985,6 +1001,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 | Suite::DatabaseForms
                 | Suite::ChartCreator
                 | Suite::Wiki
+                | Suite::DatabaseNotices
                 | Suite::DatabaseScheduled
                 | Suite::DatabaseAutomations
                 | Suite::DatabaseRowRepeat

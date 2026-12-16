@@ -672,7 +672,7 @@ pub(super) async fn apply(
     .map_err(|e| {
         if e.as_database_error().and_then(|d| d.constraint()) == Some("docs_row_template_field") {
             row_templates::in_use()
-        } else if matches!(e.as_database_error().and_then(|d| d.constraint()),Some("docs_automation_watch"|"docs_automation_field")) {
+        } else if matches!(e.as_database_error().and_then(|d| d.constraint()),Some("docs_automation_watch"|"docs_automation_field"|"docs_automation_assignee")) {
             automations::in_use()
         } else if e.as_database_error().and_then(|d| d.constraint()) == Some("docs_button_field") {
             actions::in_use()

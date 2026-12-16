@@ -237,6 +237,20 @@ pub struct DatabaseView {
     rename_all_fields = "camelCase"
 )]
 pub enum DatabaseChange {
+    SaveRowTemplate {
+        template_id: Option<Uuid>,
+        name: String,
+        title: String,
+        body: String,
+        fields: Vec<RowTemplateField>,
+    },
+    DeleteRowTemplate {
+        template_id: Uuid,
+    },
+    ApplyRowTemplate {
+        template_id: Uuid,
+        page_id: Uuid,
+    },
     SaveSprint {
         sprint_id: Option<Uuid>,
         name: String,
@@ -389,6 +403,23 @@ pub enum DatabaseChange {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct RowTemplate {
+    pub id: Uuid,
+    pub name: String,
+    pub title: String,
+    pub body: String,
+    pub fields: Vec<RowTemplateField>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RowTemplateField {
+    pub property_id: Uuid,
+    pub value: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct Sprint {
     pub id: Uuid,
     pub name: String,
@@ -417,6 +448,8 @@ pub struct RowReaction {
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub row_templates: Vec<RowTemplate>,
     #[serde(skip)]
     pub my_task: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

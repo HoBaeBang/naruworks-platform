@@ -60,6 +60,11 @@ pub(super) async fn define(
             .execute(&mut **tx)
             .await
             .map_err(|e| {
+                if e.as_database_error().and_then(|d| d.constraint())
+                    == Some("docs_row_template_option")
+                {
+                    return row_templates::in_use();
+                }
                 if e.as_database_error().and_then(|d| d.constraint()) == Some("docs_button_option")
                 {
                     return actions::in_use();

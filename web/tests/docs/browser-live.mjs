@@ -57,8 +57,8 @@ const url = 'http://127.0.0.1:' + vite.httpServer.address().port;
 const browser = await chromium.launch();
 let stage = '초기화';
 async function open(cookie, readOnly = false, observe) {
-  const context = await browser.newContext({ locale: 'ko-KR', hasTouch: input.wikiSuite || input.presentation || input.databaseMapSuite || input.databaseSprintsSuite || input.databaseTasksSuite || input.databaseFeedSuite,
-    ...(input.wikiSuite || input.databaseActionsSuite || input.databaseSprintsSuite || input.databaseTasksSuite || input.databaseCalendarSuite ? { timezoneId: cookie === input.owner ? 'Asia/Seoul' : 'America/Los_Angeles' } : {}) });
+  const context = await browser.newContext({ locale: 'ko-KR', hasTouch: input.wikiSuite || input.presentation || input.databaseMapSuite || input.databaseRowTemplatesSuite || input.databaseSprintsSuite || input.databaseTasksSuite || input.databaseFeedSuite,
+    ...(input.wikiSuite || input.databaseActionsSuite || input.databaseRowTemplatesSuite || input.databaseSprintsSuite || input.databaseTasksSuite || input.databaseCalendarSuite ? { timezoneId: cookie === input.owner ? 'Asia/Seoul' : 'America/Los_Angeles' } : {}) });
   const [name, value] = cookie.split('=');
   await context.addCookies([{ name, value, url, httpOnly: true, sameSite: 'Lax' }]);
   const page = await context.newPage();
@@ -374,6 +374,9 @@ try {
   } else if (input.wikiSuite) {
     const { wiki } = await import('./wiki.mjs');
     await wiki(await open(input.owner), await open(input.guest), address, step, input.file, input.member);
+  } else if (input.databaseRowTemplatesSuite) {
+    const { databaseRowTemplates } = await import('./database-row-templates.mjs');
+    await databaseRowTemplates(await open(input.owner), await open(input.guest), address, step);
   } else if (input.databaseSprintsSuite) {
     const { databaseSprints } = await import('./database-sprints.mjs');
     await databaseSprints(await open(input.owner), await open(input.guest), address, step);

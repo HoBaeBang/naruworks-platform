@@ -61,6 +61,19 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
     FROM view_ids v JOIN docs_view_rules r ON r.document_id=$1 AND r.view_id=v.src
     JOIN properties p ON p.src=r.property_id AND p.source_id=v.source_id
     LEFT JOIN option_ids o ON o.src=r.option_id
+), template_ids AS MATERIALIZED (
+    SELECT t.id AS src,gen_random_uuid() AS dst,s.src AS old_source,s.dst AS source_id,t.name,t.title,t.body
+    FROM sources s JOIN docs_row_templates t ON t.document_id=$1 AND t.source_id=s.src
+), new_templates AS (
+    INSERT INTO docs_row_templates(document_id,source_id,id,name,title,body,defined_seq)
+    SELECT $1,source_id,dst,name,title,body,$5 FROM template_ids
+), new_defaults AS (
+    INSERT INTO docs_row_template_fields(document_id,source_id,template_id,property_id,kind,argument,option_id)
+    SELECT $1,t.source_id,t.dst,p.dst,f.kind,f.argument,o.dst
+    FROM template_ids t JOIN docs_row_template_fields f
+      ON f.document_id=$1 AND f.source_id=t.old_source AND f.template_id=t.src
+    JOIN properties p ON p.src=f.property_id AND p.source_id=t.source_id
+    LEFT JOIN option_ids o ON o.src=f.option_id AND o.property_id=p.dst
 ), new_buttons AS (
     -- 복제한 원본의 필드와 선택지만 사용한다. 검증과 실행 이력은 복제하지 않는다.
     INSERT INTO docs_buttons(document_id,source_id,property_id,field_id,field_kind,argument,option_id,paused,defined_seq)

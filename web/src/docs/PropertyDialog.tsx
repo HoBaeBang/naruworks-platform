@@ -178,6 +178,9 @@ export function PropertyDialog({
     else send({ action: 'renameProperty', ...definition, propertyId: target.propertyId, name: String(draft).trim() });
   }
   const message = () => {
+    if (error === 'ROW_TEMPLATE_IN_USE')
+      return label('행 템플릿의 기본값을 먼저 해제하세요.',
+        'Remove the row template default first.');
     if (error === 'BUTTON_IN_USE')
       return label('버튼이 사용 중입니다. 버튼 설정에서 이 열이나 선택지를 먼저 변경하세요.',
         'A button uses this field or option. Update the button first.');

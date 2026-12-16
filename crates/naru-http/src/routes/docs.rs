@@ -268,6 +268,23 @@ pub struct RowReactionInfo {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct RowTemplateFieldInfo {
+    pub property_id: Uuid,
+    pub value: String,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RowTemplateInfo {
+    pub id: Uuid,
+    pub name: String,
+    pub title: String,
+    pub body: String,
+    pub fields: Vec<RowTemplateFieldInfo>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct SprintInfo {
     pub id: Uuid,
     pub name: String,
@@ -287,6 +304,9 @@ pub struct TaskLinkInfo {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PageInfo {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schema(value_type=Vec<RowTemplateInfo>)]
+    row_templates: Vec<naru_core::application::docs::RowTemplate>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     my_task: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -579,6 +599,7 @@ pub async fn get_document(
         .map_err(|e| ApiError::from_domain(e, request_id))?;
     let page_info = |p: naru_core::application::docs::Page| PageInfo {
         my_task: p.my_task,
+        row_templates: p.row_templates,
         sprints: p.sprints,
         sprint_id: p.sprint_id,
         task_links: p.task_links,
@@ -1010,6 +1031,25 @@ pub struct DatabaseView {
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum DatabaseCommand {
+    SaveRowTemplate {
+        #[serde(rename = "templateId")]
+        template_id: Option<Uuid>,
+        name: String,
+        title: String,
+        body: String,
+        #[schema(value_type=Vec<RowTemplateFieldInfo>)]
+        fields: Vec<naru_core::application::docs::RowTemplateField>,
+    },
+    DeleteRowTemplate {
+        #[serde(rename = "templateId")]
+        template_id: Uuid,
+    },
+    ApplyRowTemplate {
+        #[serde(rename = "templateId")]
+        template_id: Uuid,
+        #[serde(rename = "pageId")]
+        page_id: Uuid,
+    },
     SaveSprint {
         #[serde(rename = "sprintId")]
         sprint_id: Option<Uuid>,
@@ -1211,6 +1251,29 @@ pub enum DatabaseCommand {
 impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
     fn from(command: DatabaseCommand) -> Self {
         match command {
+            DatabaseCommand::SaveRowTemplate {
+                template_id,
+                name,
+                title,
+                body,
+                fields,
+            } => Self::SaveRowTemplate {
+                template_id,
+                name,
+                title,
+                body,
+                fields,
+            },
+            DatabaseCommand::DeleteRowTemplate { template_id } => {
+                Self::DeleteRowTemplate { template_id }
+            }
+            DatabaseCommand::ApplyRowTemplate {
+                template_id,
+                page_id,
+            } => Self::ApplyRowTemplate {
+                template_id,
+                page_id,
+            },
             DatabaseCommand::SaveSprint {
                 sprint_id,
                 name,

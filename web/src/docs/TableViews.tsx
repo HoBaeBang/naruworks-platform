@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { ArrowUp, ArrowDown, ListFilter, RotateCcw, Search, X } from 'lucide-react';
+import { ArrowUp, ArrowDown, ChartColumn, ListFilter, RotateCcw, Search, X } from 'lucide-react';
 import { Modal } from '../Common';
 import { DashboardView } from './DashboardView';
 import { newDashboard } from './dashboard';
+import { ChartCreator, chartName, newChart, type ChartDraft } from './ChartCreator';
 import { ChartView, ChartSettings } from './ChartView';
 import { chartLabels, isChart } from './chart';
 import { GroupSettings } from './TableSummary';
@@ -19,7 +20,7 @@ type Props = {
 };
 const blank: ViewSettings = { name: '', kind: 'table', search: '', matchAny: false, filters: [], sorts: [] };
 type PickView = { id: string } | { name: string; shared: boolean };
-type Mode = 'new' | 'edit' | 'delete';
+type Mode = 'new' | 'edit' | 'delete' | 'chart';
 
 function useLabel() {
   const { i18n } = useTranslation();
@@ -45,7 +46,7 @@ export function TableViews(props: Props) {
   }, [key, id]);
   // 다른 기기의 저장·삭제, 권한 회수 또는 참조 삭제 시 이전 초안을 새 설정에 덮어쓰지 않는다.
   const refs = source.properties?.map(p => [p.id, p.options?.map(o => o.id).sort()]).sort();
-  return <TableQuery {...props} key={JSON.stringify([current, refs])} current={current} choose={choose} />;
+  return <TableQuery {...props} key={JSON.stringify([current, refs, props.canShare, props.view.canEdit])} current={current} choose={choose} />;
 }
 
 function TableQuery({ source, view, rows, ready, canShare, current, choose, children }:
@@ -89,7 +90,8 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
   const incomplete = dashboard && (!settings.widgets?.length || settings.widgets.length > 8 ||
     settings.widgets.some(w => w.aggregate === undefined || !aggregates[w.aggregate]));
   const missing = incomplete || (chart && missingMetric) || (board && !basis) || (schedule && !date);
-  const invalid = missing || [...filters, ...colors].some(rule => !validRule(fields.find(f => f.id === rule.propertyId)!, rule));
+  const invalidRules = [...filters, ...colors].some(rule => !validRule(fields.find(f => f.id === rule.propertyId)!, rule));
+  const invalid = missing || invalidRules;
   const { i18n } = useTranslation();
   const lang = i18n.language === 'en' ? 'en' : 'ko';
   const visible = queryRows(rows, source, view.pages, fields, settings, lang);
@@ -194,6 +196,10 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
             maxLength={200} value={search} onChange={e => set({ ...settings, search: e.target.value })} />
         </label>
         <span aria-live="polite">{visible.length} / {rows.length}</span>
+        <button className="drive-btn chart-create" aria-haspopup="dialog" disabled={invalidRules || (view.canEdit && !ready)}
+          onClick={() => manage('chart')}>
+          <ChartColumn size={17} aria-hidden />{label('차트 만들기', 'Create chart')}
+        </button>
         <button aria-expanded={expanded} className="drive-btn" onClick={() => expand(!expanded)}>
           <ListFilter size={16} aria-hidden />{label('보기 설정', 'View settings')}{count > 0 && ' (' + count + ')'}
         </button>
@@ -270,60 +276,82 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
       ? !missingMetric && <ChartView kind={settings.kind} result={result} group={fields.find(p => p.id === groupBy)} />
       : children(visible, result, settings)}
     {mode && createPortal(<ViewDialog mode={mode} current={current} settings={settings} source={source}
+      fields={fields} rows={rows} apply={draft => { markRemoved(false); set(draft); }}
       view={view} ready={ready} canShare={canShare} choose={choose} close={() => manage(undefined)} />, document.body)}
   </>;
 }
 
-function ViewDialog({ mode, current, settings, source, view, ready, canShare, choose, close }:
-  Pick<Props, 'source' | 'view' | 'ready' | 'canShare'> & { mode: Mode; current?: DatabaseView; settings: ViewSettings;
-    choose: (pick: PickView) => void; close: () => void }) {
+function ViewDialog({ mode, current, settings, source, view, ready, canShare, fields, rows, apply, choose, close }:
+  Pick<Props, 'source' | 'view' | 'ready' | 'canShare' | 'rows'> & { mode: Mode; current?: DatabaseView; settings: ViewSettings;
+    fields: Property[]; apply: (draft: ChartDraft) => void; choose: (pick: PickView) => void; close: () => void }) {
   const label = useLabel();
-  const [name, rename] = useState(mode === 'new' ? '' : settings.name);
-  const [shared, share] = useState(mode !== 'new' && Boolean(current?.shared));
+  const en = useTranslation().i18n.language === 'en';
+  const create = mode === 'new' || mode === 'chart';
+  const remove = mode === 'delete';
+  const [draft, update] = useState(() => mode === 'chart' ? newChart(settings, fields) : undefined);
+  const [entered, rename] = useState(create ? undefined : settings.name);
+  const [shared, share] = useState(!create && Boolean(current?.shared));
   const [busy, pending] = useState(false);
+  const submitting = useRef(false);
   const [failed, fail] = useState(false);
   const [seq] = useState(view.headSeq);
-  const stale = seq !== view.headSeq || !view.canEdit || (shared && !canShare);
-  const remove = mode === 'delete';
-  const disabled = !ready || busy || stale || !name.trim();
-  const title = remove ? label('보기 삭제', 'Delete view') : mode === 'new'
+  const names = new Set(source.views?.filter(v => v.shared === shared).map(v => v.settings.name.trim().toLowerCase()));
+  const name = entered ?? (draft ? chartName(draft.kind, en, names) : '');
+  const duplicate = create && names.has(name.trim().toLowerCase());
+  const temporary = draft && !view.canEdit;
+  const stale = (!draft && (seq !== view.headSeq || !view.canEdit)) || (shared && !canShare);
+  const disabled = !temporary && (!ready || busy || stale || !name.trim() || duplicate);
+  const title = draft ? label('차트 만들기', 'Create chart') : remove ? label('보기 삭제', 'Delete view') : mode === 'new'
     ? label('새 보기 저장', 'Save new view') : label('보기 편집', 'Edit view');
-  const cancel = () => { if (!busy) close(); };
+  const cancel = () => { if (!submitting.current) close(); };
+  const savedSearch = shared ? '' : settings.search;
+  const controls = temporary ? <small>{label('보기 전용입니다. 이 화면에만 차트를 적용할 수 있습니다.',
+    'Read only. You can apply this chart to the current screen only.')}</small> : <>
+    <label className="view-name">{label('보기 이름', 'View name')}
+      <input autoFocus={!draft} required maxLength={80} value={name} disabled={busy}
+        onChange={e => { rename(e.target.value); fail(false); }} />
+    </label>
+    {create && canShare && <label>{label('공유 범위', 'Visibility')}
+      <select value={shared ? 'shared' : 'private'} disabled={busy} onChange={e => { share(e.target.value === 'shared'); fail(false); }}>
+        <option value="private">{label('개인', 'Private')}</option>
+        <option value="shared">{label('공용', 'Shared')}</option>
+      </select>
+    </label>}
+    <small>{shared
+      ? label('이름과 필터 값 등 보기 설정은 다른 회원과 공유합니다. 검색어는 제외합니다.', 'The name, filter values and other settings are shared. Search text is excluded.')
+      : label('이름·검색어와 모든 보기 설정은 나에게만 저장됩니다.', 'The name, search and all view settings are private.')}</small>
+  </>;
   return <Modal title={title} close={cancel}>
-    <form className="page-form db-form" onSubmit={e => {
+    <form className={'page-form db-form' + (draft ? ' chart-creator' : '')} onSubmit={e => {
       e.preventDefault();
-      if (disabled || !source.sourceId) return;
+      if (disabled || !source.sourceId || submitting.current) return;
+      if (draft && temporary) { apply(draft); close(); return; }
       const change: DatabaseChange = remove
         ? { action: 'deleteView', viewId: current!.id, shared, confirm: true }
-        : { action: 'saveView', viewId: mode === 'new' ? undefined : current?.id, shared,
-          settings: { ...settings, name: name.trim(), search: shared ? '' : settings.search } };
+        : { action: 'saveView', viewId: create ? undefined : current?.id, shared,
+          settings: { ...(draft ?? settings), name: name.trim(), search: savedSearch } };
+      submitting.current = true;
       const accepted = view.run({ action: 'database', sourceId: source.sourceId, change }, error => {
+        submitting.current = false;
         pending(false);
         if (error) { fail(true); return; }
         choose(remove ? { id: '' } : { name: name.trim(), shared });
         close();
       });
+      if (!accepted) submitting.current = false;
       pending(accepted);
       fail(!accepted);
     }}>
-      {remove ? <p>{name}{label(' 보기를 삭제할까요? 원본 행과 속성은 유지됩니다.', ' will be deleted. Rows and properties are preserved.')}</p> : <>
-        <label>{label('보기 이름', 'View name')}
-          <input autoFocus required maxLength={80} value={name} disabled={busy} onChange={e => rename(e.target.value)} />
-        </label>
-        {mode === 'new' && canShare && <label>{label('공유 범위', 'Visibility')}
-          <select value={shared ? 'shared' : 'private'} disabled={busy} onChange={e => share(e.target.value === 'shared')}>
-            <option value="private">{label('개인', 'Private')}</option>
-            <option value="shared">{label('공용', 'Shared')}</option>
-          </select>
-        </label>}
-        <small>{shared
-          ? label('이름·필터 값·정렬·그룹·집계·위젯·색 규칙을 다른 회원과 공유합니다. 검색어는 저장하지 않습니다.', 'Name, filters, sorts, groups, calculations, widgets and color rules are shared. Search is discarded.')
-          : label('이름·검색어와 모든 보기 설정은 나에게만 저장됩니다.', 'The name, search and all view settings are private.')}</small>
-      </>}
+      {remove ? <p>{name}{label(' 보기를 삭제할까요? 원본 행과 속성은 유지됩니다.', ' will be deleted. Rows and properties are preserved.')}</p>
+        : draft ? <ChartCreator draft={{ ...draft, search: savedSearch }} fields={fields} source={source} rows={rows}
+          pages={view.pages} busy={busy} update={next => update({ ...next, search: settings.search })}>{controls}</ChartCreator>
+        : controls}
+      {duplicate && <p role="alert">{label('같은 이름의 보기가 있습니다. 다른 이름을 입력해 주세요.', 'A view with this name already exists. Choose another name.')}</p>}
       {(failed || (stale && !busy)) && <p role="alert">{label('이름과 최신 보기 설정을 확인한 뒤 다시 시도해 주세요.', 'Check the name and latest settings, then try again.')}</p>}
       <div className="drive-controls">
         <button type="button" className="drive-btn" disabled={busy} onClick={cancel}>{label('취소', 'Cancel')}</button>
-        <button className="drive-btn primary" disabled={disabled}>{remove ? label('삭제 확인', 'Confirm deletion') : label('보기 저장', 'Save view')}</button>
+        <button className="drive-btn primary" disabled={disabled}>{remove ? label('삭제 확인', 'Confirm deletion')
+          : temporary ? label('이 화면에 적용', 'Apply temporarily') : draft ? label('차트 저장', 'Save chart') : label('보기 저장', 'Save view')}</button>
       </div>
     </form>
   </Modal>;

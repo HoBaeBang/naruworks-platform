@@ -343,6 +343,8 @@
 
 [#193](https://github.com/HoBaeBang/naruworks-platform/pull/193)에서 [막대·선·도넛·숫자 차트](../web/tests/docs/database-charts.mjs)의 개인·공용 저장과 재열기, 원본·인라인·연결한 표의 동기화, 모바일 행·열 권한 회수를 검증했다. [수치 시험](../web/tests/docs/chart.spec.ts)과 [통합 시험](../crates/naru-http/tests/docs/database_views.rs)에서 긴 십진수와 비중, 삭제한 지표의 재선택, 이행·복제와 복원 ZIP을 확인했다. `DOC-B3`·`DOC-B4`·`DOC-B6`는 후속 검증이 남아 있다.
 
+- [ ] `DOC-B3·B4`　[차트 만들기 검사](../web/tests/docs/chart-creator.mjs)에서 원본·인라인·연결한 표의 진입, 네 가지 유형과 실제 집계, 빈 표·행 수, 키보드·Esc·모바일 다크 모드, 검색·필터·정렬 유지와 공용 검색어 제외를 확인한다. 개인·공용 저장과 재열기, 중복 제출과 오류 재시도, 구조·페이지 잠금, 읽기 전용 임시 적용, 행 회수도 확인한다.
+- [ ] `DOC-B3·B4`　[기존 차트 검사](../web/tests/docs/database-charts.mjs)에서 음수 도넛, 열 권한 변경 중 검색어·이름 초안과 미리보기 제거, 지표 삭제 시 열려 있던 만들기 창의 종료를 검증한다. 격리된 PostgreSQL과 Chromium에서 `cargo test -p naru-http --test docs_sync -- --ignored --exact browser::browser_live_chart_creator browser::browser_live_database_charts --test-threads=1`을 실행한다.
 - [ ] `DOC-B3`　표·보드·목록·갤러리·캘린더·타임라인·차트·대시보드·폼·지도·피드와 위키 홈을 모두 연다. 개인·공용 보기, 검색·필터·그룹·정렬·집계·조건부 색 저장을 검증한다.
 - [ ] `DOC-B4`　보드 상태 변경과 달력·타임라인 일정 이동을 다른 보기에서 대조한다. 차트 유형과 위젯·지도 핀·피드 반응을 검증한다. 피드 댓글은 4.6에서 통합 확인한다.
 - [ ] `DOC-B4`　S-04F 내부·링크 응답을 행으로 저장하고 중복 제출 방지, 링크 회수, 다른 응답과 DB 원본 접근 차단을 검증한다.

@@ -45,8 +45,8 @@ pub fn guide(language: Language) -> Guide {
                 ),
             ),
             text(
-                "페이지 트리에서 자세한 사용법을 열 수 있어요. 아래 표의 ‘보기 선택’에서 보드로 바꿔 카드를 옮기거나 차트로 예상 시간을 비교해 보세요.",
-                "Open the page tree for more tips. Use “Select view” below to move a card on the board or compare hours in the chart.",
+                "페이지 트리에서 자세한 사용법을 열 수 있어요. 아래 표에서 보드로 바꿔 카드를 옮기거나 ‘차트 만들기’로 예상 시간을 비교해 보세요.",
+                "Open the page tree for more tips. Switch to the board to move a card, or use “Create chart” below to compare estimated hours.",
             ),
             text("", ""),
         ],
@@ -120,8 +120,8 @@ pub fn guide(language: Language) -> Guide {
                     ),
                     heading("차트와 대시보드", "Charts and dashboard"),
                     text(
-                        "예상 시간을 바꾸고 차트에서 상태별 합계를 확인하세요. 대시보드는 같은 업무의 예상 시간과 건수를 함께 표시해요. ‘보기 설정’에서 조건을 바꿔 새 보기로 저장할 수 있어요.",
-                        "Change an estimate and check the total hours by status in the chart. The dashboard combines hours and task counts. Adjust filters in View settings and save a new view.",
+                        "표에서 ‘차트 만들기’를 누르세요. 막대 차트에서 상태별 예상 시간 합계를 미리 보고 이름을 정해 ‘차트 저장’을 누르세요. 대시보드에서는 예상 시간과 건수를 함께 볼 수 있어요.",
+                        "Select “Create chart” above the table. Preview the total estimated hours by status in a bar chart. Name it and choose “Save chart”. The dashboard shows both hours and task counts.",
                     ),
                 ],
             ),

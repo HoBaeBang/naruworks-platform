@@ -609,6 +609,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 2. [보기 저장소](../crates/naru-adapters/src/persistence/docs_views.rs)는 집계를 다른 규칙보다 먼저 저장한다. 차트는 `docs_view_rules.position=0`에 선택한 지표를 둔다. 지표가 삭제되면 외래 키로 해당 규칙을 지우되 나머지 순번은 보존한다. 조회 응답의 `pages[].views[].missingMetric`이 참이면 다른 집계가 남아 있어도 지표 재선택을 요구한다. 두 복제 방식은 공용 보기 순번을 보존하면서 새 속성 ID를 사용하고 복원 ZIP은 원래 ID를 쓴다.
 3. 전체·증분 조회 시 개인 보기는 본인만 받는다. 숨긴 속성·계산 참조가 있으면 해당 보기를 제외하고 행·열을 제한한 회원에게 공용 보기를 내리지 않는다. 권한 재확인 중에는 차트와 설정을 내린다. [보기 전환](../web/src/docs/TableViews.tsx)은 원본·인라인·연결한 표에서 같은 검색·필터·정렬·그룹을 사용한다. [차트](../web/src/docs/ChartView.tsx)는 승인된 행의 집계로 다시 그리며 결과를 저장하거나 기기 간 전송하지 않는다.
 4. [좌표 계산](../web/src/docs/chart.ts)은 십진수의 소수 자릿수를 맞춘 정수로 최솟값·최댓값과 비중을 구한다. 도넛의 경계는 누적 비율로 계산하고 표의 백분율은 그룹별로 소수 첫째 자리까지 반올림한다. 0으로 반올림되는 작은 양수는 0.1% 미만으로 안내한다. 원래 정밀도의 집계는 표에서 확인할 수 있다.
+5. [차트 만들기](../web/src/docs/ChartCreator.tsx)는 현재 보기의 검색·필터·정렬·색 조건을 복사하고 별도 초안에 유형과 집계를 둔다. 권한을 통과한 현재 행에 `queryRows`와 `groupRows`를 적용해 기존 `ChartView`로 미리 본다. 공용은 미리보기와 저장 모두 검색어를 비운다. 기존 보기의 ID를 보내지 않고 `saveView`로 새 보기를 생성한다. 권한 재확인 또는 지표 열 삭제 시 열린 초안을 제거한다. [시작 문서](../crates/naru-core/src/application/docs_guide.rs)의 차트 안내는 새로 생성하는 문서에만 적용한다.
 
 **4.5 대시보드 보기**
 

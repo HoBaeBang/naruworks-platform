@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 
-export async function checkPendingAccess(mobile, save, forbidden, draft) {
+export async function checkPendingAccess(mobile, save, forbidden, ...drafts) {
   // 권한 확인과 일반 동기화가 같은 순번을 각각 조회할 수 있어 둘 다 보류한다.
   const changes = url => url.searchParams.has('afterSeq') && url.pathname.includes('/docs/documents/');
   const held = [];
@@ -15,7 +15,7 @@ export async function checkPendingAccess(mobile, save, forbidden, draft) {
     const db = mobile.locator('.db-panel');
     await expect(db.getByText('표 접근 권한을 확인하고 있습니다.').first()).toBeVisible();
     await expect(mobile.locator('body')).not.toContainText(forbidden);
-    await expect(mobile.locator('input[value="' + draft + '"]')).toHaveCount(0);
+    for (const draft of drafts) await expect(mobile.locator('input[value="' + draft + '"]')).toHaveCount(0);
     await expect(db.locator('table, .db-views')).toHaveCount(0);
     await expect(mobile.getByLabel('표시할 원본')).toHaveCount(0);
   } finally {

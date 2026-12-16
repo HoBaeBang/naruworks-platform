@@ -509,7 +509,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
             inactivePages: verified?.inactivePages ?? [],
             pages: verified?.pages ?? (rowSeq > old.headSeq
               ? []
-              : old.pages.map((p) => ({ ...p, properties: [], values: {}, files: {}, views: [], taskLinks: [], reactions: [], verifications: {}, buttonRuns: {} }))),
+              : old.pages.map((p) => ({ ...p, properties: [], values: {}, files: {}, views: [], myTask: false, sprints: [], sprintId: undefined, taskLinks: [], reactions: [], verifications: {}, buttonRuns: {} }))),
             run: () => false,
           });
         },

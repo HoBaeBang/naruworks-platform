@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, Copy, Database, FileText, FolderInput, PanelLeft, Pencil, Plus } from 'lucide-react';
 import { Modal } from '../Common';
+import { MyTasks } from './Sprints';
 import { PageActions } from './PageActions';
 import type { Page, PageControls } from './editor';
 import './pages.css';
@@ -164,6 +165,8 @@ export function PageTree({ linked, documentId, title, pageId, view, ready, clear
       {open && (
         <nav className="doc-tree" aria-label={tree}>
           <strong>{label('페이지', 'Pages')}</strong>
+          {!view.checkingColumns && <MyTasks key={Math.max(view.rowSeq, view.columnSeq)}
+            documentId={documentId} pages={view.pages} />}
           <ul>{row(root, 0)}</ul>
         </nav>
       )}

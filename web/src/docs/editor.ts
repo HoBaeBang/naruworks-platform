@@ -56,6 +56,9 @@ export type Property = {
   readOnly?: boolean;
 };
 export type Page = {
+  myTask?: boolean;
+  sprints?: import('./commands').Sprint[];
+  sprintId?: string;
   taskLinks?: import('./commands').TaskLink[];
   reactions?: { kind: import('./commands').ReactionKind; count: number; mine: boolean }[];
   views?: import('./commands').DatabaseView[];

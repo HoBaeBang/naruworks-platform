@@ -6,8 +6,10 @@ export type SourceKind = 'code' | 'math' | 'mermaid';
 export function isSource(kind?: string): kind is SourceKind {
   return kind === 'code' || kind === 'math' || kind === 'mermaid';
 }
+export const isLayout = (kind?: string) =>
+  kind === 'columns' || kind === 'tabs' || kind === 'column' || kind === 'tab';
 export function isEmptyBlock(kind?: string) {
-  return kind === 'divider' || kind === 'toc';
+  return isLayout(kind) || kind === 'divider' || kind === 'toc';
 }
 export type LocalEdit = { before: string; apply: () => void };
 export type InlineMark = { kind: string; start: number; end: number; value: string | null };
@@ -148,7 +150,7 @@ export class Paragraph {
     if (this.leaf) {
       this.row
         .querySelector<HTMLElement>(
-          '.doc-toc,.doc-divider,.doc-table,.doc-source,.doc-attachment,.doc-pdf button,.media-play,.doc-bookmark a,.image-tools button',
+          '.layout-bar button[aria-selected=true],.layout-bar button:enabled,.doc-toc,.doc-divider,.doc-table,.doc-source,.doc-attachment,.doc-pdf button,.media-play,.doc-bookmark a,.image-tools button',
         )
         ?.focus();
       return;

@@ -948,6 +948,15 @@ impl DocsRepository for PgDocsRepository {
                 message: "일반 표는 표 편집에서 변경해 주세요.".into(),
             });
         }
+        if matches!(
+            block.get::<&str, _>("kind"),
+            "columns" | "tabs" | "column" | "tab"
+        ) {
+            return Err(DomainError::Unprocessable {
+                code: "LAYOUT_TEXT",
+                message: "다단과 탭의 이름은 블록 메뉴에서 변경해 주세요.".into(),
+            });
+        }
         if block.get::<&str, _>("kind") == "toc" {
             if change.base_seq < head.head_seq {
                 return Err(resync());

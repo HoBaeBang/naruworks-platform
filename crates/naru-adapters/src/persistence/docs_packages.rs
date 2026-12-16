@@ -175,6 +175,10 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
                 "> "
             }
             "divider" => "---",
+            "columns" => "[다단]",
+            "tabs" => "[탭 묶음]",
+            "column" => "단 · ",
+            "tab" => "탭 · ",
             "toc" => "[TOC]",
             "heading1" => "# ",
             "heading2" => "## ",

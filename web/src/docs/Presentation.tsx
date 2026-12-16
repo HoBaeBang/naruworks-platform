@@ -12,7 +12,7 @@ function splitSlides(rows: Paragraph[]) {
   const slides: Paragraph[][] = [];
   let current: Paragraph[] = [];
   for (const row of rows) {
-    if (row.row.dataset.kind !== 'divider') current.push(row);
+    if (row.row.dataset.kind !== 'divider' || row.row.closest('.layout-panel')) current.push(row);
     else if (current.length) {
       slides.push(current);
       current = [];

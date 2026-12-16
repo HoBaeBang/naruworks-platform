@@ -58,7 +58,7 @@ pub(super) async fn capture(
     let rows = sqlx::query(
         "SELECT id,parent_id,position,kind,language,attachment_id,image,media,checked,
               CASE WHEN id=ANY($2) OR last_seq=$3 OR id=$4 THEN cells END AS cells,
-              CASE WHEN id=ANY($2) OR last_seq=$3 THEN body END AS body,
+              CASE WHEN id=ANY($2) OR last_seq=$3 OR kind IN ('columns','tabs','column','tab') THEN body END AS body,
               CASE WHEN id=ANY($2) OR last_seq=$3 THEN marks END AS marks
          FROM docs_blocks WHERE document_id=$1 AND page_id IS NOT DISTINCT FROM $5",
     )

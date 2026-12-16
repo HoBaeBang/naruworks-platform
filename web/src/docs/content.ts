@@ -1,3 +1,4 @@
+import { layouts } from './layout';
 import { tocView, updateToc } from './toc';
 import { bookmarkView } from './bookmarks';
 import { pdfView } from './pdf';
@@ -24,6 +25,7 @@ export function contentBlocks(
 ) {
   const rendered = new WeakMap<Paragraph, string>();
   const folded = new Set<string>();
+  const groups = layouts(issue, locked, layout);
   function layout() {
     const list = ordered();
     let hiddenBelow = Infinity;
@@ -31,7 +33,7 @@ export function contentBlocks(
     for (const p of list) {
       const kind = p.row.dataset.kind;
       if (p.depth <= hiddenBelow) hiddenBelow = Infinity;
-      p.row.hidden = p.depth > hiddenBelow;
+      p.row.hidden = p.depth > hiddenBelow || !!p.row.closest('.layout-panel[hidden]');
       if (p.row.hidden && p.media) p.row.querySelector<HTMLMediaElement>('video,audio')?.pause();
       if (kind === 'toggle') {
         const closed = folded.has(p.id);
@@ -56,6 +58,7 @@ export function contentBlocks(
     const byId = new Map(ordered().map((row) => [row.id, row]));
     let parent = p.parentId;
     while (parent) {
+      groups.reveal(parent);
       folded.delete(parent);
       parent = byId.get(parent)?.parentId ?? null;
     }
@@ -79,12 +82,13 @@ export function contentBlocks(
     const headings = ordered().filter((p) => /^heading[1-4]$/.test(p.row.dataset.kind ?? ''));
     for (const nav of outlines) updateToc(nav, headings, jump);
   }
-  function render(editable: boolean) {
+  function render(editable: boolean, activate?: string) {
     outlines.clear();
     const list = ordered();
     const toggles = new Set<string>();
     for (const [i, p] of list.entries()) {
       const kind = p.row.dataset.kind;
+      p.row.querySelector('.layout-tools')?.remove();
       const old = p.row.querySelector<HTMLElement>('.doc-marker');
       const focused = old && document.activeElement === old;
       if (kind === 'attachment' && p.attachment?.pdf) {
@@ -181,11 +185,13 @@ export function contentBlocks(
       p.row.insertBefore(marker, p.view.dom);
       if (focused) marker.focus({ preventScroll: true });
     }
+    groups.render(list, editable, activate);
     for (const id of folded) if (!toggles.has(id)) folded.delete(id);
     layout();
     refreshToc();
   }
   return {
+    resetLayout: groups.reset,
     render,
     refreshToc,
     reveal,

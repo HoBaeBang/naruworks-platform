@@ -101,6 +101,19 @@ impl PgDocsRepository {
                 });
             }
             // 승인 응답이 유실된 사이 권한이 줄어들었을 수 있다.
+            if matches!(
+                change.operation,
+                BlockOperation::WrapColumns
+                    | BlockOperation::WrapTabs
+                    | BlockOperation::AddPanel { .. }
+                    | BlockOperation::RenamePanel { .. }
+                    | BlockOperation::RemovePanel
+                    | BlockOperation::UnwrapLayout
+                    | BlockOperation::AfterLayout
+                    | BlockOperation::MoveIntoPanel { .. }
+            ) {
+                pages::ensure_body_editable(&mut tx, id, access.page_id).await?;
+            }
             if wiki {
                 pages::ensure_active(&mut tx, id, access.page_id).await?;
             }
@@ -458,11 +471,29 @@ async fn apply_command(
     let mut body: String = row.get("body");
     let kind: String = row.get("kind");
 
+    if matches!(kind.as_str(), "columns" | "tabs" | "column" | "tab")
+        && !matches!(
+            operation,
+            BlockOperation::AddPanel { .. }
+                | BlockOperation::RenamePanel { .. }
+                | BlockOperation::RemovePanel
+                | BlockOperation::UnwrapLayout
+                | BlockOperation::AfterLayout
+                | BlockOperation::Move { .. }
+                | BlockOperation::Duplicate
+                | BlockOperation::Batch { .. }
+        )
+    {
+        return Err(invalid());
+    }
     let marks = row.get::<Json<Vec<InlineMark>>, _>("marks").0;
     if matches!(kind.as_str(), "attachment" | "bookmark")
         && !matches!(
             operation,
             BlockOperation::Add
+                | BlockOperation::MoveIntoPanel { .. }
+                | BlockOperation::WrapTabs
+                | BlockOperation::WrapColumns
                 | BlockOperation::Attach { .. }
                 | BlockOperation::SetBookmark { .. }
                 | BlockOperation::SetMediaDescription { .. }
@@ -630,7 +661,15 @@ async fn apply_command(
                     || is_source(block_kind)
                     || matches!(
                         block_kind,
-                        "divider" | "toc" | "table" | "attachment" | "bookmark"
+                        "divider"
+                            | "toc"
+                            | "table"
+                            | "attachment"
+                            | "bookmark"
+                            | "columns"
+                            | "tabs"
+                            | "column"
+                            | "tab"
                     )
                 {
                     return Err(invalid());

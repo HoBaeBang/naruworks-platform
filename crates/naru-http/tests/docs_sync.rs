@@ -945,6 +945,20 @@ async fn docs_pdf_pages_permissions_and_export() {
     isolated(attachments::pdf).await;
 }
 
+#[path = "docs/layout.rs"]
+mod layout;
+#[tokio::test]
+async fn docs_layout_migration_history_and_export() {
+    isolated_at(Some(20261216000012), layout::verify).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_layout() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    isolated(browser::verify_layout).await;
+}
+
 #[path = "docs/toc.rs"]
 mod toc;
 #[tokio::test]

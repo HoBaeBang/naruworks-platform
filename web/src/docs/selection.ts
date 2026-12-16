@@ -183,7 +183,13 @@ export function blockSelection(
       'delete',
       label('삭제', 'Delete'),
       label('선택 블록 삭제', 'Delete selection'),
-      count === list.length,
+      count === list.length ||
+        chosen.some(
+          (p) =>
+            p.depth === 2 &&
+            p.row.closest('.layout-panel') &&
+            list.every((row) => row.parentId !== p.parentId || selected.has(row)),
+        ),
     );
     const done = button('×', label('선택 해제', 'Clear selection'));
     done.onclick = () => {

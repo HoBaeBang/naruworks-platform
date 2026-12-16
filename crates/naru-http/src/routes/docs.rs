@@ -242,7 +242,18 @@ pub enum PropertyInput {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct RowReactionInfo {
+    pub kind: String,
+    pub count: i64,
+    pub mine: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct PageInfo {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schema(value_type=Vec<RowReactionInfo>)]
+    reactions: Vec<naru_core::application::docs::RowReaction>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[schema(value_type=Vec<DatabaseView>)]
     views: Vec<naru_core::application::docs::DatabaseView>,
@@ -521,6 +532,7 @@ pub async fn get_document(
         .await
         .map_err(|e| ApiError::from_domain(e, request_id))?;
     let page_info = |p: naru_core::application::docs::Page| PageInfo {
+        reactions: p.reactions,
         views: p.views,
         verifications: p.verifications,
         button_runs: p.button_runs,
@@ -892,7 +904,7 @@ pub struct ViewWidget {
 #[derive(ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ViewSettings {
-    /// table, list, gallery, board, calendar, timeline, map, bar, line, donut, number 또는 dashboard.
+    /// table, list, gallery, board, calendar, timeline, map, feed, bar, line, donut, number 또는 dashboard.
     /// board에는 상태·단일 선택 속성이 필요하며, 차트 네 종류는 첫 집계를 지표로 사용한다.
     pub kind: String,
     pub name: String,
@@ -927,6 +939,13 @@ pub struct DatabaseView {
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum DatabaseCommand {
+    SetReaction {
+        #[serde(rename = "rowId")]
+        row_id: Uuid,
+        /// like, heart 또는 celebrate.
+        kind: String,
+        active: bool,
+    },
     SaveView {
         #[serde(rename = "viewId")]
         view_id: Option<Uuid>,
@@ -1091,6 +1110,15 @@ pub enum DatabaseCommand {
 impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
     fn from(command: DatabaseCommand) -> Self {
         match command {
+            DatabaseCommand::SetReaction {
+                row_id,
+                kind,
+                active,
+            } => Self::SetReaction {
+                row_id,
+                kind,
+                active,
+            },
             DatabaseCommand::SaveView {
                 view_id,
                 shared,

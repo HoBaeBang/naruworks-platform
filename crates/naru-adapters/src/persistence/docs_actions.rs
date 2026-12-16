@@ -86,7 +86,7 @@ pub(crate) fn handles(change: &DatabaseChange) -> bool {
     use DatabaseChange::*;
     matches!(
         change,
-        VerifyRow { .. } | CancelVerification { .. } | RunButton { .. }
+        SetReaction { .. } | VerifyRow { .. } | CancelVerification { .. } | RunButton { .. }
     )
 }
 
@@ -148,6 +148,9 @@ pub(crate) async fn edit(
     use DatabaseChange::*;
     let doc = access.document_id;
     let actor = access.member_id;
+    if matches!(change, SetReaction { .. }) {
+        return reactions::edit(tx, access, head, page, source, change, replay.is_some()).await;
+    }
     let (row, prop) = match change {
         VerifyRow {
             row_id,

@@ -15,6 +15,8 @@ mod fields;
 mod options;
 #[path = "docs_property_order.rs"]
 pub(super) mod order;
+#[path = "docs_reactions.rs"]
+mod reactions;
 #[path = "docs_records.rs"]
 pub(super) mod records;
 #[path = "docs_relations.rs"]
@@ -192,6 +194,9 @@ pub(crate) async fn load(
     views::load(tx, doc, &scope, &sources, &mut index).await?;
     if rows.is_empty() {
         return Ok(());
+    }
+    if let Scope::Page(_, member, _) = scope {
+        reactions::load(tx, doc, member, &rows, &mut index).await?;
     }
     records::load(
         tx,

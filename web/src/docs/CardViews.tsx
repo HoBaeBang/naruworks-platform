@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowRightLeft, FileText, GripVertical, LockKeyhole } from 'lucide-react';
 import { Modal } from '../Common';
 import { sourceActive } from './SourceLinks';
+import { FeedReactions } from './FeedReactions';
 import { ColorMark, SummaryContent } from './TableSummary';
 import type { DatabaseChange, ViewSettings } from './commands';
 import type { Page, PageControls, Property } from './editor';
@@ -33,13 +34,18 @@ export function CardViews({ documentId, source, view, ready, settings, groups, o
     }
   }, [move, ready]);
   const props = source.properties ?? [];
+  const feed = settings.kind === 'feed';
+  const react = feed && view.canEdit && !view.checkingColumns && sourceActive(source, view.pages);
   const board = settings.kind === 'board';
   const basis = board ? props.find(p => p.id === settings.groupBy && (p.kind === 'select' || p.kind === 'status')) : undefined;
   const layout = board && !basis ? 'list' : settings.kind;
   const fields = props.filter(p => p !== basis);
   const primary = fields.find(p => p.kind === 'status' || p.kind === 'select' || p.kind === 'date');
-  const ordered = primary ? [primary, ...fields.filter(p => p !== primary)] : fields;
-  const limit = layout === 'gallery' ? 3 : layout === 'list' ? 1 : 2;
+  const text = feed && fields.find(p => p.kind === 'text');
+  const records = feed ? fields.filter(p => p.kind === 'createdBy' || p.kind === 'createdAt') : [];
+  const rest = fields.filter(p => p !== text && !records.includes(p));
+  const ordered = primary ? [primary, ...rest.filter(p => p !== primary)] : rest;
+  const limit = feed ? (text ? 1 : 2) : layout === 'gallery' ? 3 : layout === 'list' ? 1 : 2;
   const allowed = Boolean(basis && !basis.readOnly && view.canEdit && sourceActive(source, view.pages));
   const movable = (row: Page) => allowed && row.state === 'active' && !row.rowReadOnly;
   const active = move && view.pages.find(row => row.sourceId === source.sourceId && row.rowId === move.rowId);
@@ -59,12 +65,16 @@ export function CardViews({ documentId, source, view, ready, settings, groups, o
         {title}
         {(row.rowReadOnly || row.state !== 'active') && <LockKeyhole size={15} aria-label={en ? 'Read only' : '읽기 전용'} />}
       </div>
+      {records.length > 0 && <div className="db-feed-records">{records.map(show)}</div>}
       {highlight && <ColorMark highlight={highlight} />}
+      {text && <div className="db-feed-text">{show(text)}</div>}
       {ordered.slice(0, limit).map(show)}
       {ordered.length > limit && <details>
         <summary>{en ? 'More properties' : '속성 더 보기'} · {ordered.length - limit}</summary>
         {ordered.slice(limit).map(show)}
       </details>}
+      {feed && <FeedReactions row={row} view={view} ready={ready}
+        editable={react && !row.rowReadOnly && row.state === 'active'} />}
       {movable(row) && <button className="db-card-move" draggable={ready} data-move-row={row.rowId}
         disabled={!ready} aria-label={row.title + (en ? ' · Move card' : ' · 카드 이동')}
         onDragStart={e => {
@@ -80,6 +90,9 @@ export function CardViews({ documentId, source, view, ready, settings, groups, o
     </article>;
   };
   return <div className="db-card-view" data-layout={layout}>
+    {feed && <div className="db-feed-heading"><strong>{en ? 'Feed' : '피드'}</strong>
+      <span>{settings.sorts.length ? (en ? 'Custom order' : '지정한 정렬 순서')
+        : en ? 'Last row first' : '표의 마지막 행부터'}</span></div>}
     {empty && <p className="db-empty">{en ? 'No rows to show.' : '표시할 행이 없습니다.'}</p>}
     <div className="db-card-groups" ref={lanes} tabIndex={basis ? 0 : undefined}
       role={basis ? 'group' : undefined} aria-label={basis && (en ? 'Board columns' : '보드 열')}>

@@ -57,7 +57,7 @@ const url = 'http://127.0.0.1:' + vite.httpServer.address().port;
 const browser = await chromium.launch();
 let stage = '초기화';
 async function open(cookie, readOnly = false, observe) {
-  const context = await browser.newContext({ locale: 'ko-KR', hasTouch: input.presentation || input.databaseMapSuite,
+  const context = await browser.newContext({ locale: 'ko-KR', hasTouch: input.presentation || input.databaseMapSuite || input.databaseFeedSuite,
     ...(input.databaseActionsSuite || input.databaseCalendarSuite ? { timezoneId: cookie === input.owner ? 'Asia/Seoul' : 'America/Los_Angeles' } : {}) });
   const [name, value] = cookie.split('=');
   await context.addCookies([{ name, value, url, httpOnly: true, sameSite: 'Lax' }]);
@@ -371,6 +371,9 @@ try {
   } else if (input.chartCreatorSuite) {
     const { chartCreator } = await import('./chart-creator.mjs');
     await chartCreator(await open(input.owner), await open(input.guest), address, step);
+  } else if (input.databaseFeedSuite) {
+    const { databaseFeed } = await import('./database-feed.mjs');
+    await databaseFeed(await open(input.owner), await open(input.guest), address, step);
   } else if (input.databaseMapSuite) {
     const { databaseMap } = await import('./database-map.mjs');
     await databaseMap(await open(input.owner), await open(input.guest), address, step);
@@ -526,7 +529,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:public-forms|database-forms|getting-started|visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|database-options|database-fields|database-locations|database-files|database-sources|database-relations|database-dashboard|chart-creator|database-map|database-charts|database-calendar|database-cards|database-groups|database-views|database-actions|database-calculations|database-inline|database-order|database-records|database-assignees|database-rows|database-columns|database-access|database-copy|properties|structure|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
+      /(?:public-forms|database-forms|getting-started|visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|database-options|database-fields|database-locations|database-files|database-sources|database-relations|database-dashboard|chart-creator|database-feed|database-map|database-charts|database-calendar|database-cards|database-groups|database-views|database-actions|database-calculations|database-inline|database-order|database-records|database-assignees|database-rows|database-columns|database-access|database-copy|properties|structure|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

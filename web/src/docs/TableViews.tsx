@@ -98,7 +98,8 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
   const invalid = missing || invalidRules;
   const { i18n } = useTranslation();
   const lang = i18n.language === 'en' ? 'en' : 'ko';
-  const visible = queryRows(rows, source, view.pages, fields, settings, lang);
+  const queried = queryRows(rows, source, view.pages, fields, settings, lang);
+  const visible = settings.kind === 'feed' && !sorts.length ? [...queried].reverse() : queried;
   const result = groupRows(visible, source, view.pages, fields, settings, lang);
   const extra = aggregates.length + colors.length + (groupBy && !board ? 1 : 0);
   const count = filters.length + sorts.length + extra;
@@ -194,6 +195,7 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
             <option value={kind} key={kind}>{names[lang === 'en' ? 1 : 0]}</option>)}
           <option value="dashboard">{label('대시보드', 'Dashboard')}</option>
           <option value="map">{label('지도', 'Map')}</option>
+          <option value="feed">{label('피드', 'Feed')}</option>
         </select>
         <label className="db-search">
           <Search aria-hidden size={16} />

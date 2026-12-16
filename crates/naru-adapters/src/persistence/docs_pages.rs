@@ -47,6 +47,7 @@ pub(crate) async fn list(
             state: row.get::<Json<PageState>, _>("state").0,
             views: Vec::new(),
             verifications: Default::default(),
+            reactions: Vec::new(),
             button_runs: Default::default(),
             files: Default::default(),
             linked_source_ids: Vec::new(),
@@ -178,6 +179,7 @@ pub(super) async fn database_target(
                 DatabaseChange::SaveView { .. }
                 | DatabaseChange::DeleteView { .. }
                 | DatabaseChange::ChangeRelations { .. }
+                | DatabaseChange::SetReaction { .. }
                 | DatabaseChange::VerifyRow { .. }
                 | DatabaseChange::CancelVerification { .. }
                 | DatabaseChange::RunButton { .. }
@@ -204,6 +206,7 @@ pub(super) async fn database_target(
             if !matches!(
                 change,
                 DatabaseChange::SetInline { inline: false }
+                    | DatabaseChange::SetReaction { .. }
                     | DatabaseChange::VerifyRow { .. }
                     | DatabaseChange::CancelVerification { .. }
                     | DatabaseChange::RunButton { .. }

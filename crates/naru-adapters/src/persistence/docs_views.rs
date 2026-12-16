@@ -231,7 +231,7 @@ pub(in crate::persistence::docs_repo) async fn edit(
         && !dashboard
         && !matches!(
             settings.kind.as_str(),
-            "table" | "list" | "gallery" | "board" | "calendar" | "timeline" | "map"
+            "table" | "list" | "gallery" | "board" | "calendar" | "timeline" | "map" | "feed"
         ))
         || (chart && settings.aggregates.is_empty())
         || (settings.kind == "map") != settings.location_by.is_some()

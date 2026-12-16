@@ -1673,6 +1673,20 @@ impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockCommand {
+    WrapColumns,
+    WrapTabs,
+    AddPanel {
+        name: String,
+    },
+    RenamePanel {
+        name: String,
+    },
+    RemovePanel,
+    UnwrapLayout,
+    AfterLayout,
+    MoveIntoPanel {
+        panel: Uuid,
+    },
     Database {
         #[serde(default)]
         linked: bool,
@@ -2041,6 +2055,14 @@ pub async fn edit_block(
         BlockCommand::Split { offset } => BlockOperation::Split { offset },
         BlockCommand::Delete => BlockOperation::Delete,
         BlockCommand::Move { position } => BlockOperation::Move { position },
+        BlockCommand::WrapColumns => BlockOperation::WrapColumns,
+        BlockCommand::WrapTabs => BlockOperation::WrapTabs,
+        BlockCommand::AddPanel { name } => BlockOperation::AddPanel { name },
+        BlockCommand::RenamePanel { name } => BlockOperation::RenamePanel { name },
+        BlockCommand::RemovePanel => BlockOperation::RemovePanel,
+        BlockCommand::UnwrapLayout => BlockOperation::UnwrapLayout,
+        BlockCommand::AfterLayout => BlockOperation::AfterLayout,
+        BlockCommand::MoveIntoPanel { panel } => BlockOperation::MoveIntoPanel { panel },
         BlockCommand::Convert { kind } => BlockOperation::Convert { kind },
     };
     let approval = repository(state, &session.request_id)?

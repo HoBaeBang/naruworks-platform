@@ -1,4 +1,6 @@
 use super::*;
+#[path = "docs_layout.rs"]
+mod layout;
 use std::collections::{HashMap, HashSet};
 
 type RowId = (Uuid, Option<Uuid>);
@@ -163,16 +165,38 @@ pub(super) async fn apply(
     operation: BlockOperation,
 ) -> Result<Option<Uuid>, DomainError> {
     let document = access.document_id;
-    let rows = sqlx::query_as::<_, RowId>(
-        "SELECT id,parent_id FROM docs_blocks WHERE document_id=$1 AND page_id IS NOT DISTINCT FROM $2 ORDER BY position",
+    let records = sqlx::query_as::<_, (Uuid,Option<Uuid>,String)>(
+        "SELECT id,parent_id,kind FROM docs_blocks WHERE document_id=$1 AND page_id IS NOT DISTINCT FROM $2 ORDER BY position",
     )
     .bind(document).bind(access.page_id)
     .fetch_all(&mut **tx)
     .await
     .map_err(db_error)?;
+    let mut layouts = HashMap::new();
+    let rows: Vec<RowId> = records
+        .into_iter()
+        .map(|(id, parent, kind)| {
+            if matches!(kind.as_str(), "tabs" | "columns" | "tab" | "column") {
+                layouts.insert(id, kind);
+            }
+            (id, parent)
+        })
+        .collect();
     let mut children = group(&rows);
+    let mut created = None;
     let single = matches!(operation, BlockOperation::Duplicate);
     let batch = match operation {
+        op @ (BlockOperation::WrapColumns
+        | BlockOperation::WrapTabs
+        | BlockOperation::AddPanel { .. }
+        | BlockOperation::RenamePanel { .. }
+        | BlockOperation::RemovePanel
+        | BlockOperation::UnwrapLayout
+        | BlockOperation::AfterLayout
+        | BlockOperation::MoveIntoPanel { .. }) => {
+            created = layout::edit(tx, access, seq, first, op, &mut layouts, &mut children).await?;
+            None
+        }
         BlockOperation::Batch { ids, command } => Some((ids, command)),
         BlockOperation::Duplicate => Some((vec![first], BatchAction::Duplicate)),
         BlockOperation::Delete => Some((vec![first], BatchAction::Delete)),
@@ -193,7 +217,6 @@ pub(super) async fn apply(
             None
         }
     };
-    let mut created = None;
     if let Some((ids, command)) = batch {
         let selected: HashSet<_> = ids.iter().copied().collect();
         if ids.first() != Some(&first)
@@ -211,6 +234,9 @@ pub(super) async fn apply(
                 nudge(&mut children, &roots, matches!(command, BatchAction::Down))?
             }
             BatchAction::Delete => {
+                if ids.iter().any(|id| layouts.contains_key(id)) {
+                    return Err(invalid());
+                }
                 children = remove(&rows, &selected)?;
                 sqlx::query("DELETE FROM docs_blocks WHERE document_id=$1 AND id=ANY($2)")
                     .bind(document)
@@ -221,6 +247,11 @@ pub(super) async fn apply(
             }
             BatchAction::Duplicate => {
                 let copies = duplicate(&rows, &mut children, &roots)?;
+                for (source, target) in &copies {
+                    if let Some(kind) = layouts.get(source) {
+                        layouts.insert(*target, kind.clone());
+                    }
+                }
                 if single {
                     created = copies.get(&first).copied();
                 }
@@ -234,6 +265,9 @@ pub(super) async fn apply(
                  .execute(&mut **tx).await.map_err(db_error)?;
             }
         }
+    }
+    if !layouts.is_empty() {
+        layout::validate(&layouts, &children)?;
     }
     let (order, parents): (Vec<_>, Vec<_>) = flatten(children)?.into_iter().unzip();
     sqlx::query(

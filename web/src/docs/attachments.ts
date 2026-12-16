@@ -1,6 +1,6 @@
 import { change } from '../api';
 import { button, label } from './selection';
-import type { Paragraph } from './paragraph';
+import { isLayout, type Paragraph } from './paragraph';
 
 export type Attachment = {
   pdf?: boolean;
@@ -158,7 +158,7 @@ export function bindAttachments(
         reset();
         const list = ordered().filter((p) => !p.row.hidden);
         const p = list.find((p) => p.row.contains(e.target as Node)) ?? list.at(-1);
-        if (!p || locked() || !p.view.editable) {
+        if (!p || isLayout(p.row.dataset.kind) || locked() || !p.view.editable) {
           data.dropEffect = 'none';
           return;
         }

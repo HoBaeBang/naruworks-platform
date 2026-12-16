@@ -2,7 +2,7 @@ import { slashSearch } from './slash';
 import type { Paste } from './paste';
 import type { Markdown } from './markdown';
 import type { OpenSource } from './source';
-import { isEmptyBlock, isSource, type SourceKind, type Paragraph } from './paragraph';
+import { isLayout, isEmptyBlock, isSource, type SourceKind, type Paragraph } from './paragraph';
 import { blockSelection, button, label, type Batch } from './selection';
 export type Replace = {
   action: 'replace';
@@ -110,6 +110,7 @@ export type PageOperation =
   | { action: 'renamePage'; title: string }
   | { action: 'movePage'; parentId: string | null; position: number };
 export type Operation =
+  | import('./layout').LayoutOperation
   | PageOperation
   | { action: 'setBookmark'; title: string; url: string }
   | Replace
@@ -164,7 +165,7 @@ export function controls(
   pick: (p: Paragraph, accept?: string) => void,
   bookmark: (p: Paragraph) => void,
 ) {
-  const visible = () => ordered().filter((p) => !p.row.hidden);
+  const visible = () => ordered().filter((p) => !p.row.hidden && !isLayout(p.row.dataset.kind));
   const selection = blockSelection(editor, visible, issue, locked, format);
   let menu: HTMLDivElement | undefined;
   let dragging: Paragraph | undefined;
@@ -335,6 +336,10 @@ export function controls(
       { action: 'convert', kind: 'divider' },
       Boolean(p.text) || list[index + 1]?.parentId === p.id,
     );
+    option('◫', command('다단 배치', 'Columns', '2단'), { action: 'wrapColumns' }, !!p.parentId);
+    option('▤', command('탭 묶음', 'Tabs', '탭'), { action: 'wrapTabs' }, !!p.parentId);
+    const panel = list.find((row) => row.id === p.parentId && isLayout(row.row.dataset.kind));
+    const onlyBody = !!panel && list.filter((row) => row.parentId === panel.id).length === 1;
     const actions = document.createElement('strong');
     actions.textContent = label('블록 편집', 'Edit block');
     box.append(actions);
@@ -349,9 +354,21 @@ export function controls(
     option('↑', command('위로 이동', 'Move up'), { action: 'move', position: up }, up < 0);
     option('↓', command('아래로 이동', 'Move down'), { action: 'move', position: down }, down < 0);
     option('→', command('들여쓰기', 'Indent'), { action: 'indent' }, up < 0 || list[up].leaf);
-    option('←', command('내어쓰기', 'Outdent'), { action: 'outdent' }, !p.parentId);
-    option('−', command('삭제', 'Delete'), { action: 'delete' }, list.length === 1);
+    option('←', command('내어쓰기', 'Outdent'), { action: 'outdent' }, !p.parentId || !!panel);
+    option('−', command('삭제', 'Delete'), { action: 'delete' }, list.length === 1 || onlyBody);
     option('☑', command('여러 블록 선택', 'Select blocks'), 'select');
+    for (const dest of list) {
+      const type = dest.row.dataset.kind;
+      if ((type === 'tab' || type === 'column') && dest.id !== p.parentId) {
+        const noun = type === 'tab' ? label('탭', 'tab') : label('단', 'column');
+        option(
+          '↳',
+          label(dest.text + ' ' + noun + '으로 이동', 'Move to ' + noun + ' ' + dest.text),
+          { action: 'moveIntoPanel', panel: dest.id },
+          onlyBody,
+        );
+      }
+    }
     function cancel() {
       close();
       if (p.leaf) p.focus(0);
@@ -507,6 +524,8 @@ export function controls(
           e.preventDefault();
           e.stopPropagation();
         }
+        const inPanel = p.depth === 2 && p.row.closest('.layout-panel');
+        if (e.key === 'Tab' && e.shiftKey && inPanel) return;
         if (e.key === 'Tab' && p.row.dataset.kind === 'toc') return;
         if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey && !locked()) {
           const list = ordered(),
@@ -553,7 +572,8 @@ export function controls(
           !locked()
         ) {
           consume();
-          issue(p, { action: 'delete' });
+          if (!inPanel || ordered().some((row) => row !== p && row.parentId === p.parentId))
+            issue(p, { action: 'delete' });
         } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
           consume();
           const position = neighbor(ordered(), index, e.key === 'ArrowUp' ? -1 : 1);

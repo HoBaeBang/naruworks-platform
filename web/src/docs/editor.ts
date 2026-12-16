@@ -1,3 +1,4 @@
+import { layoutAction } from './layout';
 import { contentBlocks } from './content';
 import {
   bindHistory,
@@ -543,6 +544,7 @@ export function mountEditor(
         paragraphs.delete(p.id);
       }
     }
+    content.resetLayout();
     const previous = new Map(paragraphs);
     let cursor = 0;
     paragraphs.clear();
@@ -572,7 +574,14 @@ export function mountEditor(
           : `블록 ${i + 1}, ${p.depth + 1}단계`,
       );
     }
-    content.render(canEdit);
+    const active =
+      applied?.operation.action === 'moveIntoPanel'
+        ? applied.operation.panel
+        : applied?.receipt?.createdBlockId;
+    content.render(canEdit, active ?? undefined);
+    if (applied?.operation.action === 'afterLayout' && active) paragraphs.get(active)?.focus(0);
+    if (applied?.operation.action === 'wrapColumns' || applied?.operation.action === 'wrapTabs')
+      applied.source.focus(applied.source.text.length);
     if (applied?.operation.action === 'indent' && applied.source.row.hidden)
       content.reveal(applied.source);
     if (
@@ -730,6 +739,7 @@ export function mountEditor(
   function movingOrDeleting() {
     const op = task?.operation;
     return (
+      layoutAction(op) ||
       op?.action === 'move' ||
       op?.action === 'delete' ||
       (op?.action === 'batch' && op.command !== 'duplicate')

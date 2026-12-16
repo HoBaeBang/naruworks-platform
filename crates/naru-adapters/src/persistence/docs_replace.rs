@@ -33,8 +33,10 @@ pub(super) async fn apply(
     let mut updates = Vec::new();
     for row in rows {
         let kind: &str = row.get("kind");
-        if matches!(kind, "attachment" | "bookmark" | "toc" | "divider")
-            || (is_source(kind) && !request.sources)
+        if matches!(
+            kind,
+            "attachment" | "bookmark" | "columns" | "tabs" | "column" | "tab" | "toc" | "divider"
+        ) || (is_source(kind) && !request.sources)
         {
             continue;
         }

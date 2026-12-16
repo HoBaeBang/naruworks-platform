@@ -287,6 +287,13 @@ export PATH="$PWD/target/ff-tools/bin:$PATH"
 2. [목차 마이그레이션](../crates/naru-adapters/migrations/20261213000018_docs_toc.sql)은 기존 `docs_blocks.kind`에 `toc`를 허용하고 본문과 서식을 비워 둔다. 목차에 직접 입력하거나 분할하거나 자식을 둘 수 없다. 블록 이동·복제와 실행 취소·다시 실행은 기존 구조 이력을 사용한다. 복원 ZIP의 JSON·CSV는 블록 종류와 ID를, Markdown은 해당 위치에 `[TOC]` 표식을 남긴다.
 3. [편집기](../web/src/docs/content.ts)는 전체 스냅샷과 부분 변경, 로컬 제목 입력을 반영한 문서 순서에서 `heading1`~`heading4`를 읽는다. [목차](../web/src/docs/toc.ts)는 제목 목록을 따로 저장하지 않는다. 항목을 누르면 현재 블록 ID로 대상을 찾고 부모 토글을 펼친 뒤 해당 제목에 초점을 둔다.
 
+**4.3 본문 다단과 탭 묶음**
+
+1. [마이그레이션](../crates/naru-adapters/migrations/20261216000013_docs_layout.sql)은 기존 `docs_blocks`의 종류와 제약을 확장한다. 최상위 `columns` 아래에는 `column` 2~4개, `tabs` 아래에는 `tab` 1~12개를 두고 각 항목에는 일반 블록을 하나 이상 둔다. 묶음의 본문은 비운다. 단과 탭의 이름은 서식 없는 한 줄로 저장하며 공백을 다듬은 뒤 1~80자로 제한한다.
+2. `POST /api/v1/docs/documents/{id}/blocks`의 `wrapColumns`·`wrapTabs`는 선택한 블록과 자식을 첫 항목으로 옮기고 두 번째 항목에 빈 문단을 넣는다. `addPanel`·`renamePanel`은 `name`을 받는다. 순서 이동은 기존 `move`를 사용한다. `moveIntoPanel`은 같은 페이지의 대상 ID를 `panel`로 받는다. `afterLayout`은 묶음 다음에 문단을 추가한다. `removePanel`과 `unwrapLayout`은 본문의 ID와 순서를 보존한다.
+3. [구조 처리기](../crates/naru-adapters/src/persistence/docs_layout.rs)는 문서 잠금 안에서 기존 권한·페이지 상태·변경 ID·기준 순번을 확인한 뒤 부모와 순서를 함께 저장한다. 다른 기기가 먼저 승인받은 구조 변경은 최신 문서를 읽고 사용자가 다시 선택한다. 일반 이동·삭제·다중 복제도 최종 계층을 검사한다. 구조 블록은 직접 입력, 서식, 바꾸기에서 제외한다. 기존 실행 취소·복제와 복원 ZIP의 JSON·CSV에 이름과 트리를 보존한다. Markdown에는 단과 탭을 읽는 순서대로 표시한다.
+4. [편집기](../web/src/docs/layout.ts)는 스냅샷의 블록 순서에 맞춰 기존 문단을 배치한다. 탭 선택은 열린 편집기의 메모리에만 둔다. 접힌 토글과 비활성 탭도 변경을 수신하고 목차·검색으로 이동할 때 펼친다.
+
 **4.3 마크다운 입력**
 
 1. [입력 처리기](../web/src/docs/markdown.ts)는 편집 가능한 문단에서 선택 영역이 비어 있고 조합 중이 아닐 때 직접 입력한 공백 또는 닫는 기호를 확인한다. ProseMirror에 변환 결과를 먼저 표시하고 변환 시점의 원문을 보관한다. 붙여넣기·원격 갱신·재열기에는 규칙을 다시 적용하지 않는다.

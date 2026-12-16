@@ -767,6 +767,20 @@ pub struct FormatRange {
 #[derive(serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
+    WrapColumns,
+    WrapTabs,
+    AddPanel {
+        name: String,
+    },
+    RenamePanel {
+        name: String,
+    },
+    RemovePanel,
+    UnwrapLayout,
+    AfterLayout,
+    MoveIntoPanel {
+        panel: Uuid,
+    },
     Database {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         linked: bool,

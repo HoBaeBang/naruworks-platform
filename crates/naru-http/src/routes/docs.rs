@@ -277,6 +277,10 @@ pub struct RowTemplateFieldInfo {
 #[serde(rename_all = "camelCase")]
 pub struct AutomationRunInfo {
     pub row_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_row_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_on: Option<String>,
     pub at: String,
     pub event_seq: i64,
     pub attempt_seq: i64,
@@ -291,7 +295,13 @@ pub struct AutomationInfo {
     pub id: Uuid,
     pub name: String,
     pub watch_id: Option<Uuid>,
-    pub field_id: Uuid,
+    pub field_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_minute: Option<i32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub template_changed: bool,
     pub argument: String,
     pub paused: bool,
     pub mine: bool,
@@ -1082,7 +1092,12 @@ pub enum DatabaseCommand {
         #[serde(rename = "watchId")]
         watch_id: Option<Uuid>,
         #[serde(rename = "fieldId")]
-        field_id: Uuid,
+        field_id: Option<Uuid>,
+        #[serde(rename = "templateId")]
+        template_id: Option<Uuid>,
+        #[serde(rename = "dueMinute")]
+        due_minute: Option<i32>,
+        #[serde(default)]
         argument: String,
     },
     ChangeAutomation {
@@ -1329,12 +1344,16 @@ impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
                 name,
                 watch_id,
                 field_id,
+                template_id,
+                due_minute,
                 argument,
             } => Self::SaveAutomation {
                 rule_id,
                 name,
                 watch_id,
                 field_id,
+                template_id,
+                due_minute,
                 argument,
             },
             DatabaseCommand::ChangeAutomation {

@@ -241,7 +241,11 @@ pub enum DatabaseChange {
         rule_id: Option<Uuid>,
         name: String,
         watch_id: Option<Uuid>,
-        field_id: Uuid,
+        field_id: Option<Uuid>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        template_id: Option<Uuid>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        due_minute: Option<i32>,
         argument: String,
     },
     ChangeAutomation {
@@ -427,6 +431,10 @@ pub enum DatabaseChange {
 #[serde(rename_all = "camelCase")]
 pub struct AutomationRun {
     pub row_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_row_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_on: Option<String>,
     pub at: String,
     pub event_seq: i64,
     pub attempt_seq: i64,
@@ -441,7 +449,13 @@ pub struct Automation {
     pub id: Uuid,
     pub name: String,
     pub watch_id: Option<Uuid>,
-    pub field_id: Uuid,
+    pub field_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_minute: Option<i32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub template_changed: bool,
     pub argument: String,
     pub paused: bool,
     pub mine: bool,

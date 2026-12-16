@@ -175,7 +175,18 @@ pub(super) async fn edit(
         .bind(template_id)
         .execute(&mut **tx)
         .await
-        .map_err(db_error)?;
+        .map_err(|e| {
+            if e.as_database_error().and_then(|d| d.constraint())
+                == Some("docs_automation_template")
+            {
+                DomainError::Conflict {
+                    code: "AUTOMATION_IN_USE",
+                    message: "자동화에서 이 템플릿을 먼저 해제해 주세요.".into(),
+                }
+            } else {
+                db_error(e)
+            }
+        })?;
         return if result.rows_affected() == 1 {
             Ok(())
         } else {
@@ -226,6 +237,8 @@ pub(super) async fn edit(
     if template_id.is_some() {
         // 다른 편집자가 등록자의 권한으로 수정한 내용을 실행할 수 없도록 재승인을 받는다.
         sqlx::query("UPDATE docs_row_repeats SET state='paused',next_at=NULL,failure=NULL WHERE document_id=$1 AND source_id=$2 AND template_id=$3")
+            .bind(doc).bind(source).bind(id).execute(&mut **tx).await.map_err(db_error)?;
+        sqlx::query("UPDATE docs_automations SET paused=true WHERE document_id=$1 AND source_id=$2 AND template_id=$3")
             .bind(doc).bind(source).bind(id).execute(&mut **tx).await.map_err(db_error)?;
         sqlx::query("DELETE FROM docs_row_template_fields WHERE document_id=$1 AND source_id=$2 AND template_id=$3")
             .bind(doc).bind(source).bind(id).execute(&mut **tx).await.map_err(db_error)?;

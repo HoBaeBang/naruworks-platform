@@ -1,5 +1,5 @@
 use super::*;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use naru_core::application::docs::{Automation, AutomationRun, PageState};
 use sqlx::{Acquire, postgres::PgRow};
 
@@ -46,14 +46,15 @@ pub(super) async fn load(
     if allowed.is_empty() {
         return Ok(());
     }
-    let rules=sqlx::query("SELECT a.*,d.page_id,COALESCE(a.option_id::text,a.argument) AS value FROM docs_automations a
+    let rules=sqlx::query("SELECT a.*,d.page_id,t.defined_seq IS DISTINCT FROM a.template_seq AS template_changed,COALESCE(a.option_id::text,a.argument) AS value FROM docs_automations a
         JOIN docs_databases d ON d.document_id=a.document_id AND d.id=a.source_id
+        LEFT JOIN docs_row_templates t ON t.document_id=a.document_id AND t.source_id=a.source_id AND t.id=a.template_id
         WHERE a.document_id=$1 AND a.source_id=ANY($2) ORDER BY a.defined_seq")
         .bind(doc).bind(&allowed).fetch_all(&mut **tx).await.map_err(db_error)?;
     if rules.is_empty() {
         return Ok(());
     }
-    let history=sqlx::query("SELECT a.id,c.created_at,h.*,r.edited_seq,a.defined_seq<>h.defined_seq AS previous,
+    let history=sqlx::query("SELECT a.id,c.created_at,h.*,COALESCE(r.edited_seq,0)=COALESCE(h.row_seq,h.event_seq) AS unchanged,a.defined_seq<>h.defined_seq AS previous,
         NOT h.superseded AND NOT EXISTS(SELECT 1 FROM docs_automation_runs n WHERE n.document_id=a.document_id AND n.source_id=a.source_id
         AND n.rule_id=a.id AND n.event_seq=h.event_seq AND n.attempt_seq>h.attempt_seq) AS latest
         FROM docs_automations a CROSS JOIN LATERAL (
@@ -70,13 +71,17 @@ pub(super) async fn load(
         let previous_definition: bool = h.get("previous");
         logs.entry(h.get("id")).or_default().push(AutomationRun {
             row_id: h.get("row_id"),
+            created_row_id: h.get("created_row_id"),
+            due_on: h
+                .get::<Option<NaiveDate>, _>("due_on")
+                .map(|d| d.to_string()),
             at: h.get::<DateTime<Utc>, _>("created_at").to_rfc3339(),
             event_seq,
             attempt_seq: h.get("attempt_seq"),
             retryable: failure.is_some()
                 && !previous_definition
                 && h.get::<bool, _>("latest")
-                && h.get::<Option<i64>, _>("edited_seq") == Some(event_seq),
+                && h.get::<bool, _>("unchanged"),
             failure,
             previous_definition,
         });
@@ -91,6 +96,9 @@ pub(super) async fn load(
             name: a.get("name"),
             watch_id: a.get("watch_id"),
             field_id: a.get("field_id"),
+            template_id: a.get("template_id"),
+            template_changed: a.get("template_changed"),
+            due_minute: a.get("due_minute"),
             argument: a.get("value"),
             paused: a.get("paused"),
             mine: a.get::<Uuid, _>("member_id") == actor,
@@ -143,6 +151,8 @@ pub(super) async fn edit(
         name: raw,
         watch_id,
         field_id,
+        template_id,
+        due_minute,
         argument,
         ..
     } = change
@@ -151,39 +161,57 @@ pub(super) async fn edit(
         if name.is_empty()
             || name.chars().count() > 80
             || raw.contains(char::is_control)
-            || *watch_id == Some(*field_id)
+            || (field_id.is_some() && watch_id == field_id)
+            || field_id.is_some() == template_id.is_some()
         {
             return Err(invalid());
         }
         if id.is_none() && sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM docs_automations WHERE document_id=$1 AND source_id=$2 OFFSET 31)")
             .bind(doc).bind(source).fetch_one(&mut **tx).await.map_err(db_error)?{return Err(invalid())}
-        let kind: String = sqlx::query_scalar(
-            "SELECT kind FROM docs_properties WHERE document_id=$1 AND source_id=$2 AND id=$3",
-        )
-        .bind(doc)
-        .bind(source)
-        .bind(field_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(db_error)?
-        .ok_or_else(invalid)?;
-        let option = match actions::argument(&kind, argument)? {
-            PropertyValue::Options(ids) => Some(ids[0]),
-            _ => None,
+        let (kind, option, template_seq) = if let Some(template) = template_id {
+            if !argument.is_empty() || due_minute.is_some() {
+                return Err(invalid());
+            }
+            let version:i64=sqlx::query_scalar("SELECT defined_seq FROM docs_row_templates WHERE document_id=$1 AND source_id=$2 AND id=$3")
+                .bind(doc).bind(source).bind(template).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(invalid)?;
+            (None, None, Some(version))
+        } else {
+            let kind: String = sqlx::query_scalar(
+                "SELECT kind FROM docs_properties WHERE document_id=$1 AND source_id=$2 AND id=$3",
+            )
+            .bind(doc)
+            .bind(source)
+            .bind(field_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(invalid)?;
+            let option = match actions::argument(&kind, argument)? {
+                PropertyValue::Options(ids) => Some(ids[0]),
+                _ => None,
+            };
+            (Some(kind), option, None)
         };
         let watch_kind:Option<String>=sqlx::query_scalar("SELECT kind FROM docs_properties WHERE document_id=$1 AND source_id=$2 AND id=$3
           AND kind IN ('text','number','checkbox','select','status','date','dateRange','multiSelect','url','phone','email','assignee','location','place')")
             .bind(doc).bind(source).bind(watch_id).fetch_optional(&mut **tx).await.map_err(db_error)?;
-        if watch_kind.is_some() != watch_id.is_some() {
+        if watch_kind.is_some() != watch_id.is_some()
+            || due_minute
+                .is_some_and(|m| !(0..1440).contains(&m) || watch_kind.as_deref() != Some("date"))
+        {
             return Err(invalid());
         }
-        sqlx::query("INSERT INTO docs_automations(document_id,source_id,id,member_id,defined_seq,name,watch_id,watch_kind,field_id,field_kind,argument,option_id)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+        sqlx::query("INSERT INTO docs_automations(document_id,source_id,id,member_id,defined_seq,name,watch_id,watch_kind,field_id,field_kind,argument,option_id,
+             template_id,template_seq,due_minute,eligible_from)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,
+                 CASE WHEN $15::int IS NOT NULL THEN (now() AT TIME ZONE 'Asia/Seoul')::date END)
              ON CONFLICT(document_id,source_id,id) DO UPDATE SET member_id=excluded.member_id,defined_seq=excluded.defined_seq,
              name=excluded.name,watch_id=excluded.watch_id,watch_kind=excluded.watch_kind,field_id=excluded.field_id,
-             field_kind=excluded.field_kind,argument=excluded.argument,option_id=excluded.option_id")
+             field_kind=excluded.field_kind,argument=excluded.argument,option_id=excluded.option_id,
+             template_id=excluded.template_id,template_seq=excluded.template_seq,
+             due_minute=excluded.due_minute,eligible_from=excluded.eligible_from,last_deferred_at=NULL")
              .bind(doc).bind(source).bind(id.unwrap_or_else(Uuid::new_v4)).bind(access.member_id).bind(seq).bind(name)
-             .bind(watch_id).bind(watch_kind).bind(field_id).bind(kind).bind(if option.is_some(){""}else{argument}).bind(option)
+             .bind(watch_id).bind(watch_kind).bind(field_id).bind(kind).bind(if option.is_some(){""}else{argument}).bind(option).bind(template_id).bind(template_seq).bind(due_minute)
              .execute(&mut **tx).await.map_err(|e|if e.as_database_error().is_some_and(|d|d.is_foreign_key_violation()){invalid()}else{db_error(e)})?;
         return Ok(());
     }
@@ -199,11 +227,15 @@ pub(super) async fn edit(
     let paused = rule.get("paused");
     let sql = match (transition.as_str(), paused, attempt_seq) {
         ("pause", false, None) => "UPDATE docs_automations SET paused=true",
-        ("resume", true, None) => "UPDATE docs_automations SET paused=false",
+        ("resume", true, None) => {
+            ensure_template(tx, &rule).await?;
+            "UPDATE docs_automations SET paused=false,last_deferred_at=NULL,
+                eligible_from=CASE WHEN due_minute IS NOT NULL THEN (now() AT TIME ZONE 'Asia/Seoul')::date END"
+        }
         ("remove", _, None) => "DELETE FROM docs_automations",
         ("retry", false, Some(previous)) => {
-            let event=sqlx::query("SELECT h.row_id,h.event_seq,h.event_actor FROM docs_automation_runs h
-                JOIN docs_rows r ON r.document_id=h.document_id AND r.id=h.row_id AND r.edited_seq=h.event_seq
+            let event=sqlx::query("SELECT h.row_id,h.event_seq,h.event_actor,h.due_on FROM docs_automation_runs h
+                JOIN docs_rows r ON r.document_id=h.document_id AND r.id=h.row_id AND COALESCE(r.edited_seq,0)=COALESCE(h.row_seq,h.event_seq)
                 WHERE h.document_id=$1 AND h.source_id=$2 AND h.rule_id=$3 AND h.attempt_seq=$4 AND h.defined_seq=$5
                 AND h.failure IS NOT NULL AND NOT h.superseded AND NOT EXISTS(SELECT 1 FROM docs_automation_runs n
                 WHERE n.document_id=$1 AND n.source_id=$2 AND n.rule_id=$3 AND n.event_seq=h.event_seq AND n.attempt_seq>$4)")
@@ -216,6 +248,7 @@ pub(super) async fn edit(
                 event.get("event_actor"),
                 event.get("event_seq"),
                 seq,
+                event.get("due_on"),
             )
             .await;
         }
@@ -246,14 +279,30 @@ pub(in crate::persistence::docs_repo) async fn fire(
     if !available(tx).await? {
         return Ok(());
     }
+    // 최초 입력자와 생성 경로만 남긴다. 연동으로 이동한 후행 작업은 직접 편집될 때까지 제외한다.
+    sqlx::query(
+        "UPDATE docs_property_values v SET date_actor=$4,
+            automatic_date=r.created_seq IS DISTINCT FROM $3 AND r.id IS DISTINCT FROM $5
+        FROM docs_rows r WHERE r.document_id=$1 AND r.source_id=$2 AND r.edited_seq=$3
+            AND v.document_id=r.document_id AND v.row_id=r.id AND v.kind='date'
+            AND (r.created_seq=$3 OR r.edited_property_id=v.property_id)",
+    )
+    .bind(doc)
+    .bind(source)
+    .bind(seq)
+    .bind(actor)
+    .bind(edited_row)
+    .execute(&mut **tx)
+    .await
+    .map_err(db_error)?;
     let rules=sqlx::query("SELECT a.*,r.source_page_id AS page_id,r.id AS row_id FROM docs_automations a
         JOIN docs_rows r ON r.document_id=a.document_id AND r.source_id=a.source_id AND r.edited_seq=$3
-        WHERE a.document_id=$1 AND a.source_id=$2 AND NOT a.paused AND
+        WHERE a.document_id=$1 AND a.source_id=$2 AND NOT a.paused AND a.due_minute IS NULL AND
         ((r.created_seq=$3 AND a.watch_id IS NULL) OR (r.id=$4 AND r.created_seq IS DISTINCT FROM $3 AND r.edited_property_id=a.watch_id))
         ORDER BY a.defined_seq")
         .bind(doc).bind(source).bind(seq).bind(edited_row).fetch_all(&mut **tx).await.map_err(db_error)?;
     for a in rules {
-        attempt(tx, &a, a.get("row_id"), actor, seq, seq).await?
+        attempt(tx, &a, a.get("row_id"), actor, seq, seq, None).await?
     }
     Ok(())
 }
@@ -265,35 +314,52 @@ async fn attempt(
     actor: Option<Uuid>,
     event: i64,
     seq: i64,
+    due_on: Option<NaiveDate>,
 ) -> Result<(), DomainError> {
     let mut savepoint = tx.begin().await.map_err(db_error)?;
-    let failure = match execute(&mut savepoint, rule, row, actor, seq).await {
-        Ok(()) => {
+    let (failure, created) = match execute(&mut savepoint, rule, row, actor, seq).await {
+        Ok(created) => {
             savepoint.commit().await.map_err(db_error)?;
-            None
+            (None, created)
         }
         Err(e) => {
             savepoint.rollback().await.map_err(db_error)?;
-            Some(if matches!(e, DomainError::Internal(_)) {
-                "save"
-            } else {
-                "access"
-            })
+            (
+                Some(if matches!(e, DomainError::Internal(_)) {
+                    "save"
+                } else {
+                    "access"
+                }),
+                None,
+            )
         }
     };
     // 같은 사건에서 더 늦게 성공한 규칙의 값을 과거 실패 재시도로 덮어쓰지 않는다.
-    if failure.is_none() && event == seq {
+    if failure.is_none() && created.is_none() && event == seq {
         sqlx::query("UPDATE docs_automation_runs h SET superseded=true FROM docs_automations a
             WHERE h.document_id=$1 AND h.source_id=$2 AND h.event_seq=$3 AND h.failure IS NOT NULL
               AND a.document_id=h.document_id AND a.source_id=h.source_id AND a.id=h.rule_id AND a.field_id=$4")
             .bind(rule.get::<Uuid,_>("document_id")).bind(rule.get::<Uuid,_>("source_id"))
             .bind(event).bind(rule.get::<Uuid,_>("field_id")).execute(&mut **tx).await.map_err(db_error)?;
     }
-    sqlx::query("INSERT INTO docs_automation_runs(document_id,source_id,rule_id,row_id,event_seq,attempt_seq,event_actor,defined_seq,failure)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+    sqlx::query("INSERT INTO docs_automation_runs(document_id,source_id,rule_id,row_id,event_seq,attempt_seq,event_actor,defined_seq,failure,created_row_id,due_on,row_seq)
+        SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,COALESCE(edited_seq,0)
+        FROM docs_rows WHERE document_id=$1 AND source_id=$2 AND id=$4")
         .bind(rule.get::<Uuid,_>("document_id")).bind(rule.get::<Uuid,_>("source_id")).bind(rule.get::<Uuid,_>("id"))
-        .bind(row).bind(event).bind(seq).bind(actor).bind(rule.get::<i64,_>("defined_seq")).bind(failure)
+        .bind(row).bind(event).bind(seq).bind(actor).bind(rule.get::<i64,_>("defined_seq")).bind(failure).bind(created).bind(due_on)
         .execute(&mut **tx).await.map_err(db_error)?;
+    Ok(())
+}
+
+async fn ensure_template(
+    tx: &mut Transaction<'_, Postgres>,
+    rule: &PgRow,
+) -> Result<(), DomainError> {
+    if let Some(template) = rule.get::<Option<Uuid>, _>("template_id") {
+        sqlx::query("SELECT 1 FROM docs_row_templates WHERE document_id=$1 AND source_id=$2 AND id=$3 AND defined_seq=$4")
+            .bind(rule.get::<Uuid,_>("document_id")).bind(rule.get::<Uuid,_>("source_id")).bind(template)
+            .bind(rule.get::<i64,_>("template_seq")).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(invalid)?;
+    }
     Ok(())
 }
 
@@ -303,7 +369,7 @@ async fn execute(
     row: Uuid,
     actor: Option<Uuid>,
     seq: i64,
-) -> Result<(), DomainError> {
+) -> Result<Option<Uuid>, DomainError> {
     let doc = rule.get("document_id");
     let source = rule.get("source_id");
     let page = rule.get("page_id");
@@ -313,6 +379,66 @@ async fn execute(
         return Err(resync());
     }
     row_templates::authorize(tx, access, &head, page, source, true).await?;
+    if let Some(template_id) = rule.get::<Option<Uuid>, _>("template_id") {
+        ensure_template(tx, rule).await?;
+        // 재시도 시에도 원인 행과 원래 편집자가 접근 가능한 원본만 사용한다.
+        let origin: Uuid = sqlx::query_scalar(
+            "SELECT page_id FROM docs_rows WHERE document_id=$1 AND source_id=$2 AND id=$3",
+        )
+        .bind(doc)
+        .bind(source)
+        .bind(row)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(invalid)?;
+        pages::ensure_active(tx, doc, Some(origin)).await?;
+        if let Some(actor) = actor.filter(|id| *id != member) {
+            let (_, editor, _) = docs_repeat::execution_access(tx, doc, page, actor).await?;
+            if editor.limited_sources.contains(&source) || editor.rows.sources.contains(&source) {
+                return Err(rows::forbidden());
+            }
+        }
+        let now = sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(db_error)?;
+        let page_id = row_templates::scheduled(tx, access, &head, source, template_id, now).await?;
+        calculations::refresh(
+            tx,
+            doc,
+            &BlockOperation::Database {
+                source_id: source,
+                inline: false,
+                linked: false,
+                change: DatabaseChange::ApplyRowTemplate {
+                    template_id,
+                    page_id,
+                },
+            },
+        )
+        .await?;
+        let created = sqlx::query_scalar(
+            "SELECT id FROM docs_rows WHERE document_id=$1 AND source_id=$2 AND page_id=$3",
+        )
+        .bind(doc)
+        .bind(source)
+        .bind(page_id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db_error)?;
+        sqlx::query(
+            "UPDATE docs_property_values SET automatic_date=true
+            WHERE document_id=$1 AND source_id=$2 AND row_id=$3 AND kind='date'",
+        )
+        .bind(doc)
+        .bind(source)
+        .bind(created)
+        .execute(&mut **tx)
+        .await
+        .map_err(db_error)?;
+        return Ok(Some(created));
+    }
     let arg = rule
         .get::<Option<Uuid>, _>("option_id")
         .map(|id| id.to_string())
@@ -354,6 +480,94 @@ async fn execute(
             },
         )
         .await?;
+    }
+    Ok(None)
+}
+
+// 반복 예약과 같은 워커 주기에서 처리한다. 한 회차를 확정할 때마다 문서 잠금을 반환한다.
+pub(in crate::persistence::docs_repo) async fn tick(pool: &PgPool) -> Result<(), DomainError> {
+    let mut deferred = Vec::<Uuid>::new();
+    for _ in 0..32 {
+        let mut tx = pool.begin().await.map_err(db_error)?;
+        let Some(candidate) = sqlx::query(
+            "SELECT a.document_id,a.source_id,a.id,a.row_id,a.defined_seq
+            FROM docs_automation_due a
+            JOIN docs_documents d ON d.id=a.document_id
+            JOIN services s ON s.slug='naru-docs' AND s.visible AND s.kind='native'
+            WHERE NOT (a.id=ANY($1))
+            ORDER BY a.last_deferred_at NULLS FIRST,a.due_date,a.due_minute,a.defined_seq,a.row_id
+            LIMIT 1 FOR UPDATE OF d SKIP LOCKED",
+        )
+        .bind(&deferred)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_error)?
+        else {
+            break;
+        };
+        let doc = candidate.get("document_id");
+        let source: Uuid = candidate.get("source_id");
+        let id = candidate.get("id");
+        let row = candidate.get("row_id");
+        // 선행 편집이 먼저 확정된 경우 날짜·규칙·일시 정지·기존 이력을 다시 판정한다.
+        let Some(job) = sqlx::query(
+            "SELECT * FROM docs_automation_due
+            WHERE document_id=$1 AND source_id=$2 AND id=$3 AND row_id=$4 AND defined_seq=$5",
+        )
+        .bind(doc)
+        .bind(source)
+        .bind(id)
+        .bind(row)
+        .bind(candidate.get::<i64, _>("defined_seq"))
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_error)?
+        else {
+            continue;
+        };
+        let actor = job.get("member_id");
+        let page = job.get("page_id");
+        let (access, head, file) =
+            match docs_repeat::execution_access(&mut tx, doc, page, actor).await {
+                Ok(context) => context,
+                Err(e @ DomainError::Internal(_)) => return Err(e),
+                Err(_) => {
+                    // 문서 접근권이 없으면 승인 기록도 작성하지 않는다. 다음 주기에는 미확인 규칙을 먼저 검사한다.
+                    sqlx::query(
+                        "UPDATE docs_automations SET last_deferred_at=clock_timestamp()
+                    WHERE document_id=$1 AND source_id=$2 AND id=$3",
+                    )
+                    .bind(doc)
+                    .bind(source)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_error)?;
+                    deferred.push(id);
+                    tx.commit().await.map_err(db_error)?;
+                    continue;
+                }
+            };
+        let seq = head.head_seq + 1;
+        attempt(
+            &mut tx,
+            &job,
+            row,
+            job.get("date_actor"),
+            seq,
+            seq,
+            Some(job.get("due_date")),
+        )
+        .await?;
+        docs_repeat::approve(
+            &mut tx,
+            access,
+            file,
+            head.head_seq,
+            r#"{"action":"database","scheduled":true}"#,
+        )
+        .await?;
+        tx.commit().await.map_err(db_error)?;
     }
     Ok(())
 }

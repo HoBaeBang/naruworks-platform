@@ -377,6 +377,20 @@ async fn verify_database_dashboard(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_database_scheduled() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_database_scheduled).await;
+}
+
+async fn verify_database_scheduled(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::DatabaseScheduled).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_database_automations() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
@@ -561,6 +575,7 @@ enum Suite {
     DatabaseGroups,
     DatabaseCards,
     DatabaseCalendar,
+    DatabaseScheduled,
     DatabaseAutomations,
     DatabaseRowRepeat,
     DatabaseRowTemplates,
@@ -719,10 +734,16 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         app
     };
     let worker_pool = pool.clone();
+    let testing_scheduled = matches!(suite, Suite::DatabaseScheduled);
     let testing_repeats = matches!(suite, Suite::DatabaseRowRepeat);
     let worker = tokio::spawn(async move {
         let mut failed_once = false;
         loop {
+            if testing_scheduled {
+                naru_adapters::persistence::docs_repeat::tick(&worker_pool)
+                    .await
+                    .unwrap();
+            }
             if testing_repeats {
                 // 처음 저장한 매일 예약의 시각만 앞당겨 첫 시도에 셀 삽입 실패를 주입한다.
                 if !failed_once && sqlx::query("UPDATE docs_row_repeats SET next_at=now() WHERE frequency='daily' AND state='active'")
@@ -824,6 +845,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         None
     };
     config["wikiSuite"] = json!(matches!(suite, Suite::Wiki));
+    config["databaseScheduledSuite"] = json!(matches!(suite, Suite::DatabaseScheduled));
     config["databaseAutomationsSuite"] = json!(matches!(suite, Suite::DatabaseAutomations));
     config["databaseRowRepeatSuite"] = json!(matches!(suite, Suite::DatabaseRowRepeat));
     config["databaseRowTemplatesSuite"] = json!(matches!(suite, Suite::DatabaseRowTemplates));
@@ -963,6 +985,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 | Suite::DatabaseForms
                 | Suite::ChartCreator
                 | Suite::Wiki
+                | Suite::DatabaseScheduled
                 | Suite::DatabaseAutomations
                 | Suite::DatabaseRowRepeat
                 | Suite::DatabaseRowTemplates

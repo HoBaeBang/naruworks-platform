@@ -282,7 +282,7 @@ pub async fn tick(pool: &PgPool) -> Result<(), DomainError> {
         }
         tx.commit().await.map_err(db_error)?;
     }
-    Ok(())
+    properties::automations::tick(pool).await
 }
 
 async fn execute(
@@ -324,10 +324,31 @@ async fn execute(
         },
     )
     .await?;
+    approve(
+        tx,
+        access,
+        file,
+        seq,
+        r#"{"action":"database","repeat":true}"#,
+    )
+    .await?;
+    Ok((now, next))
+}
+
+pub(super) async fn approve(
+    tx: &mut Transaction<'_, Postgres>,
+    access: DocumentAccess,
+    file: Uuid,
+    seq: i64,
+    operation: &str,
+) -> Result<(), DomainError> {
+    let doc = access.document_id;
+    let actor = access.member_id;
+    let page = access.page_id.ok_or_else(invalid)?;
     let recorded=sqlx::query(
         "INSERT INTO docs_changes(document_id,seq,actor_id,change_id,block_id,base_seq,body,body_sha256,block_operation,page_id)
          SELECT $1,$2+1,$3,gen_random_uuid(),id,$2,'',$4,$5,$6 FROM docs_blocks WHERE document_id=$1 AND page_id=$6 AND position=0 AND parent_id IS NULL"
-    ).bind(doc).bind(seq).bind(actor).bind(Sha256::digest([]).to_vec()).bind(r#"{"action":"database","repeat":true}"#)
+    ).bind(doc).bind(seq).bind(actor).bind(Sha256::digest([]).to_vec()).bind(operation)
         .bind(page).execute(&mut **tx).await.map_err(db_error)?;
     if recorded.rows_affected() != 1 {
         return Err(invalid());
@@ -343,7 +364,7 @@ async fn execute(
         .execute(&mut **tx)
         .await
         .map_err(db_error)?;
-    Ok((now, next))
+    Ok(())
 }
 
 // 문서 잠금을 획득한 호출자만 사용한다. 자동화와 반복 예약 모두 현재 권한으로 실행한다.

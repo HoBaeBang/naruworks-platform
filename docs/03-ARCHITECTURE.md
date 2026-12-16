@@ -634,7 +634,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 3. `GET /api/v1/docs/documents/{id}`의 보이는 템플릿에만 `repeat`를 제공한다. 회원 ID를 보내지 않고 `mine`으로 등록자 여부를 알린다. 행·열 제한 회원과 열람자는 예약을 받지 않는다. [예약 화면](../web/src/docs/RowRepeat.tsx)은 서버가 계산한 한국 시간과 실패 유형을 표시한다. 실패는 문서 순번을 올리지 않으므로 예정 시각 이후 `refreshMs`에 맞춰 재조회한다.
 4. [워커](../crates/naru-worker/src/main.rs)가 탭과 로그인 세션 없이 [예약 처리기](../crates/naru-adapters/src/persistence/docs_repeat.rs)를 10초마다 호출한다. 별도 실행 환경에서는 이행을 마친 전용 PostgreSQL 풀로 `naru_adapters::persistence::docs_repeat::tick(&pool).await`을 호출한다. 회당 최대 32건을 처리한다. `FOR UPDATE OF d SKIP LOCKED`로 문서를 먼저 잠그고 실행할 예약을 다시 조회해 잠근다. 현재 처리 중인 문서는 다음 주기에 확인한다.
 5. 서비스 노출, 등록자와 소유자의 정지·탈퇴, 파일과 상위 폴더의 휴지통, 공유 편집 권한, 원본·상위 페이지·행·열·구조 제한과 정의 순번을 확인한다. [수동 생성 경로](../crates/naru-adapters/src/persistence/docs_row_templates.rs)에 같은 실행 시각을 전달한다. 행·문단·기본값·수식·승인 순번과 다음 시각을 한 트랜잭션으로 확정한다. 중단되면 미완료 거래 전체가 취소되고 이미 확정된 회차는 재실행되지 않는다.
-6. 지연된 회차는 현재 시각으로 한 번만 실행한다. 매월 말일 보정은 원래 일자를 바꾸지 않는다. 실패하면 저장점까지 되돌려 문서와 행을 유지하고 예약에만 `failed`와 `access` 또는 `save`를 남긴다. 재시도는 기한이 지난 기존 회차와 등록자를 유지한다. 수정·재개는 새 승인자와 정의 순번으로 미래 회차를 다시 계산한다. 일반 자동화 규칙은 이 처리기를 사용하지 않는다.
+6. 지연된 회차는 현재 시각으로 한 번만 실행한다. 매월 말일 보정은 원래 일자를 바꾸지 않는다. 실패하면 저장점까지 되돌려 문서와 행을 유지하고 예약에만 `failed`와 `access` 또는 `save`를 남긴다. 재시도는 기한이 지난 기존 회차와 등록자를 유지한다. 수정·재개는 새 승인자와 정의 순번으로 미래 회차를 다시 계산한다. 날짜 도래 규칙은 같은 워커 주기에서 별도 조회한다.
 
 **4.5 행 추가·속성 변경 자동화**
 
@@ -644,6 +644,15 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 4. 조건을 먼저 확정하고 정의 승인 순서대로 실행한다. 같은 칸에는 마지막 성공값이 남는다. [반복 실행의 권한 검사](../crates/naru-adapters/src/persistence/docs_repeat.rs)를 공유해 서비스 노출, 등록자와 소유자의 현재 계정, 파일과 상위 폴더, 공유 편집권, 원본과 상위 페이지, 구조 잠금, 행·열 제한을 확인한다. 최초 편집자의 현재 행·열 권한도 확인한다. 제출 전용 폼은 승인된 새 행에 등록자의 고정값만 쓴다. [버튼 값 검증](../crates/naru-adapters/src/persistence/docs_actions.rs)과 셀 변경·계산 갱신을 재사용한다. 규칙별 저장점에서 실패한 변경만 되돌리고 `access` 또는 `save`를 남긴다. 원래 입력, 성공 결과와 이력을 한 승인으로 확정한다.
 5. 기존 `changeId` 지문으로 재전송을 판정하고 원본·규칙·원래 승인 순번마다 한 번만 성공하도록 제한한다. 재시도는 마지막 실패의 등록자와 최초 편집자 권한을 재검사한다. 정의 순번 또는 행 수정 순번이 바뀌었거나 같은 사건에서 나중 규칙이 같은 칸에 성공하면 이전 실패를 재시도할 수 없다.
 6. `GET /api/v1/docs/documents/{id}`의 `pages[].automations`는 활성 원본의 행·열 제한 없는 구조 편집자에게 제공한다. 등록자 여부는 `mine`으로, 최근 시도 20건은 `runs`로 보낸다. [편집 창](../web/src/docs/Automations.tsx)은 권한 재확인 중 내용을 내리고 기준 순번이 바뀌면 재열기를 안내한다. 두 복제 방식과 복원 ZIP에서 규칙·이력을 제외한다.
+
+**4.5 자동화의 새 행 생성과 날짜 도래**
+
+1. [이행](../crates/naru-adapters/migrations/20261216000011_docs_automation_schedule.sql)에서 `docs_automations`에 템플릿 참조·승인 순번, 실행 분·적용 시작일·최근 보류 시각을 추가한다. `docs_automation_runs`는 생성 행·예정일·행 순번을 보존한다. 기존 셀 규칙, 실행 내역과 재전송 지문을 유지한다.
+2. [기존 명령](../crates/naru-http/src/routes/docs.rs)의 `saveAutomation`은 행 추가·속성 변경에 `fieldId`와 `argument`를 보내거나 같은 원본의 `templateId`만 보낸다. 날짜 조건은 `watchId`에 단일 날짜 열, `dueMinute`에 한국 시간 자정부터 0~1439분을 지정하고 셀 수정만 허용한다. `GET /api/v1/docs/documents/{id}`의 `automations`에 `templateId`, `templateChanged`, `dueMinute`를, 실행 기록에 `createdRowId`, `dueOn`을 해당하는 경우에만 보낸다.
+3. [실행 처리기](../crates/naru-adapters/src/persistence/docs_automations.rs)는 원인 행과 등록자·편집자의 현재 권한, 원본 및 템플릿의 승인 순번을 확인한다. [템플릿 생성 처리](../crates/naru-adapters/src/persistence/docs_row_templates.rs)를 통해 제목·본문·기본값과 계산을 같은 저장점에서 확정한다. 새 행은 추가 조건으로 되돌리지 않는다. 수정한 템플릿은 연결된 규칙을 정지시키고 규칙을 다시 저장하기 전까지 재개를 막는다. 외래 키로 사용 중인 템플릿 삭제를 거부한다.
+4. `docs_property_values`의 `date_actor`로 날짜 입력자의 현재 권한도 확인한다. 이전 자료와 제출 전용 폼처럼 입력 주체가 없으면 등록자의 권한으로만 판단한다. 자동 생성 행의 기본 날짜와 날짜 편집으로 함께 이동한 후행 작업의 날짜는 `automatic_date`로 제외한다. 날짜를 직접 바꾸면 새 입력 주체와 함께 다시 적용한다.
+5. [반복 예약 처리기](../crates/naru-adapters/src/persistence/docs_repeat.rs)의 `naru_adapters::persistence::docs_repeat::tick(&pool).await`이 10초마다 날짜 조건도 최대 32건 처리한다. `docs_automation_due` 뷰에서 저장·재개한 한국 날짜부터 현재 시각까지 도래한 셀을 찾는다. `FOR UPDATE OF d SKIP LOCKED`로 문서를 잠그고 규칙·날짜·정지 여부·회차를 재조회한다. 서비스가 숨겨지거나 등록자의 문서 접근이 거부되면 문서 변경 없이 보류한다. 구조·행·열 제한이나 저장 오류는 실패 이력에 남기고 명시적 재시도를 기다린다.
+6. 규칙·행·예정일별 최초 시도에 유일 인덱스를 두며 워커 재기동·동시 실행 또는 날짜 재입력으로 같은 회차를 중복 처리하지 않는다. 실패 시도 이후 행 수정 순번 또는 규칙 정의가 바뀌면 재시도를 거부한다. 셀과 계산 결과·이력·문서 승인 순번을 함께 확정한다. 두 복제 방식과 복원 ZIP에는 실행 규칙·이력·입력자 정보를 넣지 않는다.
 
 **4.5 차트 보기**
 

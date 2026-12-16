@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type MouseEvent } from 'react';
+import { useLayoutEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -31,7 +31,7 @@ async function read<T>(path: string, signal: AbortSignal): Promise<T> {
   return res.json();
 }
 
-export function PublicViewer({ linkKey, onLogin }: { linkKey: string; onLogin: () => void }) {
+export function PublicViewer({ linkKey, onLogin, children }: { linkKey: string; onLogin: () => void; children?:ReactNode }) {
   const { state } = useLocation();
   const login = (event: MouseEvent) => {
     if (sameTab(event) && isPublicKey(linkKey)) onLogin();
@@ -59,7 +59,7 @@ export function PublicViewer({ linkKey, onLogin }: { linkKey: string; onLogin: (
   const path = '/api/v1/public/links/' + encodeURIComponent(linkKey);
   const query = useQuery({
     queryKey: ['public', id, page],
-    enabled: valid,
+    enabled: valid && !children,
     retry: false,
     gcTime: 0,
     refetchInterval: 30000,
@@ -103,7 +103,7 @@ export function PublicViewer({ linkKey, onLogin }: { linkKey: string; onLogin: (
         </Link>
       </header>
       <main id="main">
-        {unavailable ? (
+        {children ?? (unavailable ? (
           <div className="link-unavailable" role="alert">
             <Link2Off size={38} strokeWidth={1.5} />
             <h1>{t('public.gone')}</h1>
@@ -162,7 +162,7 @@ export function PublicViewer({ linkKey, onLogin }: { linkKey: string; onLogin: (
               )}
             </section>
           </article>
-        )}
+        ))}
       </main>
       <Footer />
     </div>

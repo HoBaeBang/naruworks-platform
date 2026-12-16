@@ -108,6 +108,16 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::docs::form_settings).put(routes::docs::configure_form),
         )
         .route(
+            "/api/v1/docs/documents/{id}/forms/{source}/link",
+            post(routes::docs::change_form_link),
+        )
+        .route(
+            "/api/v1/public/forms",
+            get(routes::docs::read_public_form)
+                .post(routes::docs::submit_public_form)
+                .layer(DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
             "/api/v1/docs/forms/{publication}",
             get(routes::docs::read_form).post(routes::docs::submit_form),
         )

@@ -810,6 +810,18 @@ pub struct AssigneeChoice {
 
 #[async_trait]
 pub trait DocsRepository: Send + Sync {
+    async fn change_form_link(
+        &self,
+        access: DocumentAccess,
+        source: Uuid,
+        change: forms::LinkChange,
+    ) -> Result<forms::LinkState, DomainError>;
+    async fn public_form(&self, digest: [u8; 32]) -> Result<forms::Form, DomainError>;
+    async fn submit_public_form(
+        &self,
+        digest: [u8; 32],
+        submission: forms::Submission,
+    ) -> Result<forms::SubmissionResult, DomainError>;
     async fn manage_form(
         &self,
         access: DocumentAccess,

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { Moon, Sun } from 'lucide-react';
@@ -6,10 +6,17 @@ import { ApiError, googleStart, type Language, type Theme } from './api';
 import { deviceLanguage } from './i18n';
 import { Brand, DocumentContent, Feedback, Footer, LanguageSwitch } from './Common';
 import { PublicViewer } from './PublicViewer';
-import { clearPublicLogin, readPublicLogin, startPublicLogin } from './publicLogin';
+import {
+  startGuestFormLogin,
+  clearPublicLogin,
+  readPublicLogin,
+  startPublicLogin,
+} from './publicLogin';
 import { Home } from './Home';
 import { useSession } from './useSession';
 
+const PublicForm = lazy(() => import('./docs/PublicForm'));
+type ReturnLink = { key: string; guest: boolean };
 function useTheme(theme: Theme) {
   const [dark, setDark] = useState(false);
   useLayoutEffect(() => {
@@ -26,7 +33,7 @@ function useTheme(theme: Theme) {
   return dark;
 }
 
-function Login({ expired, shareKey }: { expired: boolean; shareKey?: string }) {
+function Login({ expired, shareKey }: { expired: boolean; shareKey?: ReturnLink }) {
   const { t } = useTranslation();
   const { pathname, search, hash } = useLocation();
   const [withdrawn] = useState(() => sessionStorage.getItem('naru.withdrawn') === 'yes');
@@ -48,8 +55,15 @@ function Login({ expired, shareKey }: { expired: boolean; shareKey?: string }) {
         <a
           className="google"
           href={googleStart(path)}
-          onClick={pathname === '/docs/forms' ? event => startPublicLogin(event, hash.slice(1), true)
-            : shareKey ? event => startPublicLogin(event, shareKey) : undefined}
+          onClick={
+            pathname === '/docs/forms'
+              ? (event) => startPublicLogin(event, hash.slice(1), true)
+              : shareKey?.guest
+                ? (event) => void startGuestFormLogin(event, shareKey.key)
+                : shareKey
+                  ? (event) => startPublicLogin(event, shareKey.key)
+                  : undefined
+          }
         >
           <img width="18" height="18" src="/brand/google.svg" alt="" />
           {t('login')}
@@ -61,14 +75,26 @@ function Login({ expired, shareKey }: { expired: boolean; shareKey?: string }) {
 
 export function App() {
   const { pathname, hash, search } = useLocation();
-  const [shareKey, setShareKey] = useState<string>();
+  const [shareKey, setShareKey] = useState<ReturnLink>();
   useLayoutEffect(clearPublicLogin, []);
   useLayoutEffect(() => {
     if (pathname !== '/login') setShareKey(undefined);
   }, [pathname]);
+  if (pathname === '/forms') {
+    const key = hash.slice(1);
+    return (
+      <PublicViewer key={hash} linkKey={key} onLogin={() => setShareKey({ key, guest: true })}>
+        <Suspense fallback={null}>
+          <PublicForm linkKey={key} />
+        </Suspense>
+      </PublicViewer>
+    );
+  }
   if (pathname === '/share') {
     const key = hash.slice(1);
-    return <PublicViewer key={hash} linkKey={key} onLogin={() => setShareKey(key)} />;
+    return (
+      <PublicViewer key={hash} linkKey={key} onLogin={() => setShareKey({ key, guest: false })} />
+    );
   }
   const returning = pathname === '/' && new URLSearchParams(search).has('shareLogin');
   return (
@@ -80,10 +106,13 @@ export function App() {
   );
 }
 
-function AccountApp({ returning, shareKey }: { returning: boolean; shareKey?: string }) {
+function AccountApp({ returning, shareKey }: { returning: boolean; shareKey?: ReturnLink }) {
   const { i18n, t } = useTranslation();
   const { pathname, search } = useLocation();
-  const [resume, setResume] = useState(() => (returning ? readPublicLogin(search) : null));
+  const [pendingResume] = useState(() => (returning ? readPublicLogin(search) : null));
+  const [resume, setResume] = useState<Awaited<typeof pendingResume> | undefined>(
+    pendingResume instanceof Promise ? undefined : pendingResume,
+  );
   const { query, session, notice, dismiss, change, isPending, expire } = useSession();
   const doc =
     pathname === '/legal/terms' ? 'terms' : pathname === '/legal/privacy' ? 'privacy' : null;
@@ -116,7 +145,16 @@ function AccountApp({ returning, shareKey }: { returning: boolean; shareKey?: st
   const failed = query.error;
   useLayoutEffect(() => {
     if (failed) setResume(null);
-  }, [failed]);
+    else if (pendingResume instanceof Promise) {
+      let active = true;
+      void pendingResume.then((result) => {
+        if (active) setResume(result);
+      });
+      return () => {
+        active = false;
+      };
+    }
+  }, [failed, pendingResume]);
   const unauthorized = failed instanceof ApiError && failed.status === 401;
   const blockedLogin = pathname === '/login/blocked';
   const blocked =
@@ -156,7 +194,7 @@ function AccountApp({ returning, shareKey }: { returning: boolean; shareKey?: st
           </main>
         </>
       );
-    if (query.isPending)
+    if (query.isPending || (returning && resume === undefined))
       return (
         <main id="main">
           <Feedback text={t('loading')} />
@@ -198,7 +236,13 @@ function AccountApp({ returning, shareKey }: { returning: boolean; shareKey?: st
       );
     if (returning) {
       if (session && resume && resume.expires > Date.now())
-        return <Navigate replace to={(resume.form ? '/docs/forms#' : '/share#') + resume.key} state={{ language }} />;
+        return (
+          <Navigate
+            replace
+            to={(resume.guest ? '/forms#' : resume.form ? '/docs/forms#' : '/share#') + resume.key}
+            state={{ language }}
+          />
+        );
       return <Navigate replace to="/" />;
     }
     if (!session || unauthorized)

@@ -139,6 +139,8 @@ J안과 종이배를 유지한다. 아래는 [기능 범위](01-SPEC.md#23-나�
    - 원본·인라인·연결한 표의 ‘회원 폼’은 소유자만 연다. [폼 구성](assets/docs-forms/builder.png)에서 제목과 안내를 넣고 질문에 쓸 속성을 고른다. 행 제목은 필수이며 다른 질문의 필수 여부, 문구와 순서는 개별로 바꾼다. 선택지 이름도 함께 공개되므로 [미리보기](assets/docs-forms/preview.png)에서 확인한다. 미리보기 입력은 저장하지 않는다.
    - ‘초안 저장’은 접수를 열지 않는다. ‘회원에게 게시’ 후 ‘주소 복사’로 전달한다. 수정한 질문을 게시하면 이전 버전의 응답을 받지 않는다. ‘접수 중지’는 주소를 폐기하며 다시 게시하면 새 주소를 복사해야 한다.
    - S-04F [회원 응답](assets/docs-forms/response.png)은 회원 헤더와 푸터 사이에 게시된 질문과 필수 표시만 보여 준다. [제출 완료](assets/docs-forms/submitted.png) 후 다른 응답과 원본은 표시하지 않는다. 소유자는 [원본 표](assets/docs-forms/source.png)에서 응답을 행으로 열어 본다.
+   - 게시 후에도 비회원 접수는 기본으로 차단한다. 소유자가 [비회원 응답 허용](assets/docs-public-forms/allow.png)에서 게시된 질문과 선택지 공개를 확인하고 ‘비회원 주소 발급’을 누른다. [주소 관리](assets/docs-public-forms/manage.png)에서 비회원 주소를 복사·회수·재발급한다. 다시 게시하거나 접수를 중지하면 이전 비회원 주소는 폐기한다.
+   - S-04F [비회원 화면](assets/docs-public-forms/mobile.png)은 로고·서비스 전환·카테고리와 로그인 버튼으로 로그인 화면을 연다. 같은 탭에서 로그인하면 원래 폼으로 돌아온다. [영어 모바일](assets/docs-public-forms/english.png)과 한국어에서 공통 푸터와 언어 전환을 제공한다. [회수된 폼](assets/docs-public-forms/revoked.png)은 질문을 숨기고 제출할 수 없다고 안내한다. [원본 행](assets/docs-public-forms/rows.png)의 작성자는 ‘비회원’으로 표시한다.
    - [원본 표](assets/docs-properties/values.png)의 ‘속성 추가’에서 텍스트·숫자·체크박스를 고르고 이름을 입력한다. 제목 열은 항상 첫 칸에 둔다. 다른 열은 머리글을 눌러 이름을 고치거나 삭제한다. [삭제 확인](assets/docs-properties/delete.png)에서 모든 행의 해당 값이 함께 사라진다고 안내한다.
    - 제목 외 속성이 두 개 이상이면 구조 편집자는 [원본 표](assets/docs-database-order/table.png)와 [행 상세](assets/docs-database-order/mobile.png)에서 ‘속성 순서’를 연다. ‘이동할 속성’과 ‘제목 다음 순서’를 고르고 미리 보기에서 굵게 표시한 항목을 확인한다. ‘순서 저장’을 누르면 같은 원본의 표와 모든 행에 적용한다. Tab으로 두 선택 상자와 버튼을 이동하고 키보드로 선택·저장할 수 있다.
    - 다른 변경이 먼저 저장되면 ‘최신 순서 확인’을 누르고 새 목록에서 다시 고른다. 구조가 잠기거나 행·열 제한으로 구조 편집 권한을 잃으면 순서 창을 닫는다. 제목은 항상 첫 칸이며 순서 목록에서 제외한다.

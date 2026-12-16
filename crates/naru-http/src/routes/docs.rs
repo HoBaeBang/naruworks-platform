@@ -2050,3 +2050,137 @@ pub async fn submit_form(
     )
         .into_response())
 }
+
+use axum::http::StatusCode;
+use naru_core::application::docs::forms::{LinkAction, LinkChange, SubmissionResult};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FormLinkCommand {
+    action: FormLinkAction,
+    version: Uuid,
+    link_version: Uuid,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum FormLinkAction {
+    Issue,
+    Revoke,
+    Copy,
+}
+
+#[utoipa::path(post,path="/api/v1/docs/documents/{id}/forms/{source}/link",tag="docs",
+    params(("id"=Uuid,Path),("source"=Uuid,Path)),request_body=Object,
+    responses((status=200,description="소유자가 비회원 폼 주소 발급·재발급·복사·회수"),(status=409,description="설정 변경")))]
+pub async fn change_form_link(
+    State(state): State<AppState>,
+    Path((id, source)): Path<(Uuid, Uuid)>,
+    session: CsrfVerifiedSession,
+    Json(req): Json<FormLinkCommand>,
+) -> Result<Response, ApiError> {
+    let invalid = || {
+        ApiError::from_domain(
+            DomainError::Internal("폼 주소 처리 실패".into()),
+            &session.request_id,
+        )
+    };
+    let service = state.sharing_service.clone().ok_or_else(invalid)?;
+    let action = match req.action {
+        FormLinkAction::Issue => service.issue_form_key(),
+        FormLinkAction::Revoke => LinkAction::Revoke,
+        FormLinkAction::Copy => LinkAction::Copy,
+    };
+    let result = repository(state, &session.request_id)?
+        .change_form_link(
+            access(id, &session.context),
+            source,
+            LinkChange {
+                version: req.version,
+                link_version: req.link_version,
+                action,
+            },
+        )
+        .await
+        .map_err(|e| ApiError::from_domain(e, &session.request_id))?;
+    let key = result
+        .sealed
+        .and_then(|sealed| service.open_form_key(&sealed));
+    if key.is_none() && !matches!(req.action, FormLinkAction::Revoke) {
+        return Err(invalid());
+    }
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(serde_json::json!({"linkVersion":result.link_version,"key":key})),
+    )
+        .into_response())
+}
+
+fn public_digest(headers: &HeaderMap) -> Option<[u8; 32]> {
+    let value = headers.get("x-form-link")?.to_str().ok()?;
+    (value.len() == 43
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+    .then(|| naru_core::domain::auth::sha256_bytes(value))
+}
+
+// 링크 원문·서버 내부 오류·입력한 값을 응답에 싣지 않는다.
+fn public_result(status: StatusCode, body: serde_json::Value) -> Response {
+    (
+        status,
+        [
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::REFERRER_POLICY, "no-referrer"),
+        ],
+        Json(body),
+    )
+        .into_response()
+}
+fn public_error(status: StatusCode) -> Response {
+    public_result(status, serde_json::json!({"submitted":false}))
+}
+
+#[utoipa::path(get,path="/api/v1/public/forms",tag="docs",params(("X-Form-Link"=String,Header)),
+    responses((status=200,description="비회원에게 허용된 질문만 조회"),(status=404,description="접근 불가")))]
+pub async fn read_public_form(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let (Some(repo), Some(digest)) = (state.docs_repo, public_digest(&headers))
+        && let Ok(form) = repo.public_form(digest).await
+    {
+        return public_result(StatusCode::OK, serde_json::json!(form));
+    }
+    public_error(StatusCode::NOT_FOUND)
+}
+
+#[utoipa::path(post,path="/api/v1/public/forms",tag="docs",params(("X-Form-Link"=String,Header)),request_body=Object,
+    responses((status=200,description="비회원 제출 완료"),(status=404,description="접근 불가"),(status=413,description="본문 크기 초과"),(status=429,description="접수 한도 도달")))]
+pub async fn submit_public_form(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<Submission>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let (Some(repo), Some(digest)) = (state.docs_repo, public_digest(&headers)) else {
+        return public_error(StatusCode::NOT_FOUND);
+    };
+    let scheme = if state.cookie_secure { "https" } else { "http" };
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+    if host.is_empty() || origin != Some(format!("{scheme}://{host}").as_str()) {
+        return public_error(StatusCode::FORBIDDEN);
+    }
+    let Json(request) = match body {
+        Ok(body) => body,
+        Err(error) => return public_error(error.status()),
+    };
+    match repo.submit_public_form(digest, request).await {
+        Ok(SubmissionResult::Accepted) => {
+            public_result(StatusCode::OK, serde_json::json!({"submitted":true}))
+        }
+        Ok(SubmissionResult::Limited) => public_error(StatusCode::TOO_MANY_REQUESTS),
+        Err(DomainError::Unprocessable { .. }) => public_error(StatusCode::UNPROCESSABLE_ENTITY),
+        Err(DomainError::Conflict { .. }) => public_error(StatusCode::CONFLICT),
+        Err(_) => public_error(StatusCode::NOT_FOUND),
+    }
+}

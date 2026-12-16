@@ -1214,3 +1214,10 @@ mod database_forms;
 async fn docs_database_forms() {
     isolated(database_forms::verify).await;
 }
+
+#[path = "docs/public_forms.rs"]
+mod public_forms;
+#[tokio::test]
+async fn docs_public_forms() {
+    isolated(public_forms::verify).await;
+}

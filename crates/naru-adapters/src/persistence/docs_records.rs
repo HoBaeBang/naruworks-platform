@@ -52,7 +52,7 @@ pub(super) async fn load(
         return Ok(());
     }
     let records = sqlx::query(
-        "SELECT r.page_id,r.row_number,p.id,p.kind,c.created_at,
+        "SELECT r.page_id,r.row_number,p.id,p.kind,c.created_at,c.seq IS NOT NULL AND c.actor_id IS NULL AS anonymous,
                 COALESCE(ms.display_name,m.google_name) AS name,m.withdrawn_at IS NOT NULL AS withdrawn
          FROM docs_rows r JOIN docs_properties p USING(document_id,source_id)
          LEFT JOIN docs_changes c ON c.document_id=r.document_id AND c.seq=CASE
@@ -67,6 +67,7 @@ pub(super) async fn load(
     for r in records {
         let value = match r.get::<&str, _>("kind") {
             "autoNumber" => r.get::<i64, _>("row_number").to_string(),
+            "createdBy" | "editedBy" if r.get("anonymous") => "비회원".into(),
             "createdBy" | "editedBy" => member(r.get("name"), r.get("withdrawn")),
             "createdAt" | "editedAt" => r
                 .get::<Option<DateTime<Utc>>, _>("created_at")

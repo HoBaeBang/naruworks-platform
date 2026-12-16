@@ -40,6 +40,18 @@ impl SharingService {
         }
     }
 
+    pub fn issue_form_key(&self) -> crate::application::docs::forms::LinkAction {
+        let key = generate_random_token();
+        crate::application::docs::forms::LinkAction::Issue {
+            digest: sha256_bytes(&key),
+            sealed: seal_link_key(&self.link_seal_secret, &key),
+        }
+    }
+
+    pub fn open_form_key(&self, sealed: &[u8]) -> Option<String> {
+        open_link_key(&self.link_seal_secret, sealed)
+    }
+
     pub async fn lookup_recipient(
         &self,
         owner_id: Uuid,

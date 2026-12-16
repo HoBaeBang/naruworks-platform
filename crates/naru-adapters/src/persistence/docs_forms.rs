@@ -17,27 +17,48 @@ fn stale() -> DomainError {
     }
 }
 
+async fn active_source(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    source: Uuid,
+) -> Result<Uuid, DomainError> {
+    let page:Uuid=sqlx::query_scalar(
+        "SELECT page_id FROM docs_databases WHERE document_id=$1 AND id=$2 AND NOT structure_locked"
+    )
+    .bind(doc)
+    .bind(source)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_error)?
+    .ok_or_else(unavailable)?;
+    pages::ensure_active(tx, doc, Some(page)).await?;
+    Ok(page)
+}
+
 async fn load(
     tx: &mut Transaction<'_, Postgres>,
     doc: Uuid,
     source: Uuid,
 ) -> Result<Option<Settings>, DomainError> {
-    let record=sqlx::query_as::<_,(Uuid,Option<Uuid>,Json<Definition>)>(
-        "SELECT version,publication,definition FROM docs_forms WHERE document_id=$1 AND source_id=$2"
+    let record=sqlx::query_as::<_,(Uuid,Option<Uuid>,Json<Definition>,Uuid,bool)>(
+        "SELECT version,publication,definition,link_version,link_digest IS NOT NULL FROM docs_forms WHERE document_id=$1 AND source_id=$2"
     ).bind(doc).bind(source).fetch_optional(&mut **tx).await.map_err(db_error)?;
-    Ok(
-        record.map(|(version, publication, Json(definition))| Settings {
+    Ok(record.map(
+        |(version, publication, Json(definition), link_version, link_enabled)| Settings {
+            link_version,
+            link_enabled,
             version,
             publication,
             definition,
-        }),
-    )
+        },
+    ))
 }
 
 // 선택지 이름·순서도 게시 당시와 같아야 한다. 편집자가 바꾼 값은 자동 공개하지 않는다.
 async fn validate(
     tx: &mut Transaction<'_, Postgres>,
-    access: DocumentAccess,
+    doc: Uuid,
+    member: Option<Uuid>,
     source: Uuid,
     definition: &Definition,
 ) -> Result<(), DomainError> {
@@ -76,7 +97,7 @@ async fn validate(
          WHERE p.document_id=$1 AND p.source_id=$2 AND p.id=ANY($3)
            AND NOT EXISTS(SELECT 1 FROM docs_column_limits c
              WHERE c.document_id=p.document_id AND c.property_id=p.id AND c.member_id=$4)"
-    ).bind(access.document_id).bind(source).bind(seen.into_iter().collect::<Vec<_>>()).bind(access.member_id)
+    ).bind(doc).bind(source).bind(seen.into_iter().collect::<Vec<_>>()).bind(member)
         .fetch_all(&mut **tx).await.map_err(db_error)?;
     if questions.iter().any(|q| {
         !fields
@@ -101,23 +122,22 @@ impl PgDocsRepository {
             return Err(unavailable());
         }
         let doc = access.document_id;
-        let page:Uuid=sqlx::query_scalar("SELECT page_id FROM docs_databases WHERE document_id=$1 AND id=$2 AND NOT structure_locked")
-            .bind(doc).bind(source).fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or_else(unavailable)?;
-        pages::ensure_active(&mut tx, doc, Some(page)).await?;
+        active_source(&mut tx, doc, source).await?;
         let mut current = load(&mut tx, doc, source).await?;
         if let Some(req) = update {
             if current.as_ref().map(|s| s.version) != req.version {
                 return Err(stale());
             }
             if let Some(definition) = req.definition {
-                validate(&mut tx, access, source, &definition).await?;
+                validate(&mut tx, doc, Some(access.member_id), source, &definition).await?;
                 sqlx::query("INSERT INTO docs_forms(document_id,source_id,definition,publication)
                     VALUES($1,$2,$3,CASE WHEN $4 THEN gen_random_uuid() END)
                     ON CONFLICT(document_id,source_id) DO UPDATE SET definition=excluded.definition,version=excluded.version,
+                    link_version=excluded.link_version,link_digest=NULL,link_sealed=NULL,
                     publication=CASE WHEN $4 THEN COALESCE(docs_forms.publication,excluded.publication) END")
                     .bind(doc).bind(source).bind(Json(definition)).bind(req.publish).execute(&mut *tx).await.map_err(db_error)?;
             } else if !req.publish && current.is_some() {
-                sqlx::query("UPDATE docs_forms SET publication=NULL,version=gen_random_uuid() WHERE document_id=$1 AND source_id=$2")
+                sqlx::query("UPDATE docs_forms SET publication=NULL,version=gen_random_uuid(),link_version=gen_random_uuid(),link_digest=NULL,link_sealed=NULL WHERE document_id=$1 AND source_id=$2")
                     .bind(doc).bind(source).execute(&mut *tx).await.map_err(db_error)?;
             } else {
                 return Err(invalid());
@@ -126,6 +146,108 @@ impl PgDocsRepository {
         }
         tx.commit().await.map_err(db_error)?;
         Ok(current)
+    }
+
+    pub(super) async fn edit_link(
+        &self,
+        access: DocumentAccess,
+        source: Uuid,
+        change: form::LinkChange,
+    ) -> Result<form::LinkState, DomainError> {
+        use form::LinkAction;
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let (_, head) = self.authorize(&mut tx, access, true).await?;
+        if !head.is_owner {
+            return Err(unavailable());
+        }
+        let doc = access.document_id;
+        let settings = load(&mut tx, doc, source)
+            .await?
+            .filter(|s| s.publication.is_some())
+            .ok_or_else(unavailable)?;
+        if settings.version != change.version || settings.link_version != change.link_version {
+            return Err(stale());
+        }
+        // 질문이 깨졌거나 잠금이 걸린 뒤에도 기존 공개 권한 회수는 허용한다.
+        if !matches!(change.action, LinkAction::Revoke) {
+            active_source(&mut tx, doc, source).await?;
+            validate(
+                &mut tx,
+                doc,
+                Some(access.member_id),
+                source,
+                &settings.definition,
+            )
+            .await?;
+        }
+        let (link_version, sealed) = match change.action {
+            LinkAction::Copy if settings.link_enabled => sqlx::query_as(
+                "SELECT link_version,link_sealed FROM docs_forms WHERE document_id=$1 AND source_id=$2")
+                .bind(doc).bind(source).fetch_one(&mut *tx).await.map_err(db_error)?,
+            LinkAction::Copy => return Err(unavailable()),
+            action => {
+                let (digest, sealed) = if let LinkAction::Issue { digest, sealed } = action {
+                    (Some(digest.to_vec()), Some(sealed))
+                } else {
+                    (None, None)
+                };
+                sqlx::query_as("UPDATE docs_forms SET link_version=gen_random_uuid(),link_digest=$3,link_sealed=$4
+                    WHERE document_id=$1 AND source_id=$2 RETURNING link_version,link_sealed")
+                    .bind(doc).bind(source).bind(digest).bind(sealed).fetch_one(&mut *tx).await.map_err(db_error)?
+            }
+        };
+        tx.commit().await.map_err(db_error)?;
+        Ok(form::LinkState {
+            link_version,
+            sealed,
+        })
+    }
+
+    pub(super) async fn published_link(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        digest: [u8; 32],
+        write: bool,
+    ) -> Result<Published, DomainError> {
+        let lock = if write {
+            "FOR UPDATE OF d,i"
+        } else {
+            "FOR SHARE OF d,i"
+        };
+        let (doc,file,source,head_seq,link_version):(Uuid,Uuid,Uuid,i64,Uuid)=sqlx::query_as(&format!(
+            "SELECT d.id,d.file_id,f.source_id,d.head_seq,f.link_version
+             FROM docs_forms f JOIN docs_documents d ON d.id=f.document_id
+             JOIN drive_items i ON i.id=d.file_id
+             JOIN members m ON m.id=i.owner_id
+             JOIN services svc ON svc.slug='naru-docs' AND svc.kind='native' AND svc.visible
+             WHERE f.link_digest=$1 AND f.publication IS NOT NULL AND d.schema_version=1
+               AND i.trashed_at IS NULL AND i.kind='file' AND m.withdrawn_at IS NULL AND NOT m.suspended
+             {lock} FOR SHARE OF svc,m"))
+            .bind(digest.as_slice()).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(unavailable)?;
+        if !PgSharingRepository::is_item_active_chain_tx(tx, file).await? {
+            return Err(unavailable());
+        }
+        // 잠금 대기 중 링크나 게시본이 바뀌면 이전 주소로 새 질문을 읽을 수 없다.
+        let mut settings = load(tx, doc, source)
+            .await?
+            .filter(|s| s.link_enabled && s.link_version == link_version)
+            .ok_or_else(unavailable)?;
+        settings.version = link_version;
+        let page = active_source(tx, doc, source)
+            .await
+            .map_err(|_| unavailable())?;
+        validate(tx, doc, None, source, &settings.definition)
+            .await
+            .map_err(|_| unavailable())?;
+        Ok(Published {
+            settings,
+            doc,
+            actor: None,
+            file,
+            source,
+            page,
+            head_seq,
+        })
     }
 
     pub(super) async fn published(
@@ -176,12 +298,19 @@ impl PgDocsRepository {
         if limits.hidden.contains(&page) || limits.read_only.contains(&page) {
             return Err(unavailable());
         }
-        validate(tx, access, source, &settings.definition)
-            .await
-            .map_err(|_| unavailable())?;
+        validate(
+            tx,
+            document_id,
+            Some(access.member_id),
+            source,
+            &settings.definition,
+        )
+        .await
+        .map_err(|_| unavailable())?;
         Ok(Published {
             settings,
-            access,
+            doc: document_id,
+            actor: Some(access.member_id),
             file,
             source,
             page,
@@ -192,7 +321,8 @@ impl PgDocsRepository {
 
 pub(super) struct Published {
     settings: Settings,
-    access: DocumentAccess,
+    doc: Uuid,
+    actor: Option<Uuid>,
     file: Uuid,
     source: Uuid,
     page: Uuid,
@@ -226,16 +356,17 @@ impl Published {
         self,
         tx: &mut Transaction<'_, Postgres>,
         request: Submission,
-    ) -> Result<(), DomainError> {
+    ) -> Result<form::SubmissionResult, DomainError> {
         let Self {
             settings,
-            access,
+            doc,
+            actor,
             file,
             source,
             page,
             head_seq,
         } = self;
-        let doc = access.document_id;
+
         if request.version != settings.version {
             return Err(stale());
         }
@@ -244,12 +375,33 @@ impl Published {
             return Err(invalid());
         }
         let hash = Sha256::digest(serde_json::to_vec(&request).map_err(|_| invalid())?);
-        let operation =
-            serde_json::json!({"action":"database","form":hex::encode(hash)}).to_string();
-        if let Some(previous)=sqlx::query_scalar::<_,Option<String>>(
-            "SELECT block_operation FROM docs_changes WHERE document_id=$1 AND actor_id=$2 AND change_id=$3")
-            .bind(doc).bind(access.member_id).bind(request.request_id).fetch_optional(&mut **tx).await.map_err(db_error)?{
-            return if previous.as_ref()==Some(&operation){Ok(())}else{Err(stale())};
+        let mut entry = serde_json::json!({"action":"database","form":hex::encode(hash)});
+        if actor.is_none() {
+            entry["anonymous"] = true.into();
+        }
+        let operation = entry.to_string();
+        let previous = if let Some(member) = actor {
+            sqlx::query_scalar::<_,Option<String>>(
+                "SELECT block_operation FROM docs_changes WHERE document_id=$1 AND actor_id=$2 AND change_id=$3")
+                .bind(doc).bind(member).bind(request.request_id).fetch_optional(&mut **tx).await.map_err(db_error)?
+        } else {
+            sqlx::query_scalar::<_,Option<String>>(
+                "SELECT block_operation FROM docs_changes WHERE document_id=$1 AND actor_id IS NULL AND page_id=$2 AND change_id=$3")
+                .bind(doc).bind(page).bind(request.request_id).fetch_optional(&mut **tx).await.map_err(db_error)?
+        };
+        if let Some(previous) = previous {
+            return if previous.as_ref() == Some(&operation) {
+                Ok(form::SubmissionResult::Accepted)
+            } else {
+                Err(stale())
+            };
+        }
+        // 문서 잠금 안에서 재전송을 먼저 판정한다. 주소를 교체해도 같은 원본의 한도를 유지한다.
+        if actor.is_none() && sqlx::query_scalar::<_,bool>(
+            "SELECT EXISTS(SELECT 1 FROM docs_changes WHERE document_id=$1 AND actor_id IS NULL AND page_id=$2
+                AND created_at>statement_timestamp()-interval '1 minute' OFFSET 29)")
+            .bind(doc).bind(page).fetch_one(&mut **tx).await.map_err(db_error)?{
+            return Ok(form::SubmissionResult::Limited);
         }
         let mut title = None;
         let mut values = Vec::new();
@@ -301,7 +453,7 @@ impl Published {
                     row_id,
                     value,
                 },
-                access.member_id,
+                actor.unwrap_or_else(Uuid::nil),
                 &head,
             )
             .await?;
@@ -320,7 +472,7 @@ impl Published {
         .await?;
         sqlx::query("INSERT INTO docs_changes(document_id,seq,actor_id,change_id,block_id,base_seq,body,body_sha256,block_operation,page_id)
             SELECT $1,$2,$3,$4,id,$5,'',$6,$7,$8 FROM docs_blocks WHERE document_id=$1 AND page_id=$8 AND position=0 AND parent_id IS NULL")
-            .bind(doc).bind(seq).bind(access.member_id).bind(request.request_id).bind(head_seq).bind(Sha256::digest([]).to_vec()).bind(operation).bind(page)
+            .bind(doc).bind(seq).bind(actor).bind(request.request_id).bind(head_seq).bind(Sha256::digest([]).to_vec()).bind(operation).bind(page)
             .execute(&mut **tx).await.map_err(db_error)?;
         sqlx::query("UPDATE docs_documents SET head_seq=$2,structure_seq=$2 WHERE id=$1")
             .bind(doc)
@@ -333,6 +485,6 @@ impl Published {
             .execute(&mut **tx)
             .await
             .map_err(db_error)?;
-        Ok(())
+        Ok(form::SubmissionResult::Accepted)
     }
 }

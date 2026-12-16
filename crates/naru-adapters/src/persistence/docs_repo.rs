@@ -353,6 +353,31 @@ impl PgDocsRepository {
 
 #[async_trait]
 impl DocsRepository for PgDocsRepository {
+    async fn change_form_link(
+        &self,
+        access: DocumentAccess,
+        source: Uuid,
+        change: form::LinkChange,
+    ) -> Result<form::LinkState, DomainError> {
+        self.edit_link(access, source, change).await
+    }
+    async fn public_form(&self, digest: [u8; 32]) -> Result<form::Form, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let current = self.published_link(&mut tx, digest, false).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(current.prompts())
+    }
+    async fn submit_public_form(
+        &self,
+        digest: [u8; 32],
+        submission: form::Submission,
+    ) -> Result<form::SubmissionResult, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let current = self.published_link(&mut tx, digest, true).await?;
+        let outcome = current.accept(&mut tx, submission).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(outcome)
+    }
     async fn manage_form(
         &self,
         access: DocumentAccess,

@@ -7,6 +7,8 @@ pub(super) mod actions;
 mod arithmetic;
 #[path = "docs_assignees.rs"]
 pub(super) mod assignees;
+#[path = "docs_automations.rs"]
+pub(super) mod automations;
 #[path = "docs_calculations.rs"]
 pub(super) mod calculations;
 #[path = "docs_fields.rs"]
@@ -200,6 +202,7 @@ pub(crate) async fn load(
     }
     row_templates::load(tx, doc, &sources, &visible, &mut index).await?;
     if let Scope::Page(_, actor, head) = &scope {
+        automations::load(tx, doc, &sources, &mut index, *actor, head).await?;
         docs_repeat::load(tx, doc, &sources, &mut index, *actor, head).await?;
     }
     tasks::load(
@@ -669,6 +672,8 @@ pub(super) async fn apply(
     .map_err(|e| {
         if e.as_database_error().and_then(|d| d.constraint()) == Some("docs_row_template_field") {
             row_templates::in_use()
+        } else if matches!(e.as_database_error().and_then(|d| d.constraint()),Some("docs_automation_watch"|"docs_automation_field")) {
+            automations::in_use()
         } else if e.as_database_error().and_then(|d| d.constraint()) == Some("docs_button_field") {
             actions::in_use()
         } else {

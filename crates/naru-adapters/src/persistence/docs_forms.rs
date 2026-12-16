@@ -458,6 +458,7 @@ impl Published {
             )
             .await?;
         }
+        properties::automations::fire(tx, doc, source, seq, None, None).await?;
         properties::calculations::refresh(
             tx,
             doc,

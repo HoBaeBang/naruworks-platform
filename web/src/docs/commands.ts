@@ -51,7 +51,15 @@ export type RowRepeat = {
   mine: boolean; failure: 'save' | 'access' | null; refreshMs: number | null;
 };
 export type RowTemplate = { repeat?: RowRepeat; id: string; name: string; title: string; body: string; fields: { propertyId: string; value: string }[] };
+export type AutomationDraft = { name: string; watchId?: string | null; fieldId: string; argument: string };
+export type Automation = AutomationDraft & {
+  id: string; mine: boolean; paused: boolean;
+  runs: { rowId: string; at: string; eventSeq: number; attemptSeq: number; failure: 'save' | 'access' | null;
+    retryable: boolean; previousDefinition: boolean }[];
+};
 export type DatabaseChange =
+  | ({ action: 'saveAutomation'; ruleId?: string } & AutomationDraft)
+  | { action: 'changeAutomation'; ruleId: string; transition: 'pause' | 'resume' | 'remove' | 'retry'; attemptSeq?: number }
   | { action: 'setRowRepeat'; templateId: string; frequency: RowRepeat['frequency']; day: number; minute: number }
   | { action: 'changeRowRepeat'; templateId: string; transition: 'pause' | 'resume' | 'retry' | 'remove' }
   | ({ action: 'saveRowTemplate'; templateId?: string } & Omit<RowTemplate, 'id' | 'repeat'>)

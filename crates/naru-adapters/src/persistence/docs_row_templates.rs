@@ -264,7 +264,7 @@ pub(super) async fn edit(
     Ok(())
 }
 
-async fn authorize(
+pub(super) async fn authorize(
     tx: &mut Transaction<'_, Postgres>,
     access: DocumentAccess,
     head: &DocumentHead,

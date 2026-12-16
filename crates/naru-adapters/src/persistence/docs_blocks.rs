@@ -44,7 +44,7 @@ impl PgDocsRepository {
                 change: DatabaseChange::SaveView { .. }
                     | DatabaseChange::DeleteView { .. }
                     | DatabaseChange::RunButton { .. }
-                    | DatabaseChange::SetRowRepeat { .. }
+                    | DatabaseChange::SaveAutomation { .. } | DatabaseChange::ChangeAutomation { .. } | DatabaseChange::SetRowRepeat { .. }
                     | DatabaseChange::ChangeRowRepeat { .. }
                     | DatabaseChange::SaveRowTemplate { .. }
                     | DatabaseChange::DeleteRowTemplate { .. }
@@ -141,6 +141,33 @@ impl PgDocsRepository {
         }
         if page_command {
             pages::apply(&mut tx, access, &head, &change).await?;
+            use DatabaseChange::*;
+            let event = match &change.operation {
+                BlockOperation::CreateRow { source_id, .. }
+                | BlockOperation::Database {
+                    source_id,
+                    change: ApplyRowTemplate { .. },
+                    ..
+                } => Some((*source_id, None)),
+                BlockOperation::Database {
+                    source_id,
+                    change:
+                        RunButton { row_id, .. } | SetValue { row_id, .. } | ClearValue { row_id, .. },
+                    ..
+                } => Some((*source_id, Some(*row_id))),
+                _ => None,
+            };
+            if let Some((source, row)) = event {
+                properties::automations::fire(
+                    &mut tx,
+                    id,
+                    source,
+                    seq,
+                    Some(access.member_id),
+                    row,
+                )
+                .await?;
+            }
             if properties::calculations::affects_inputs(&change.operation) {
                 properties::calculations::refresh(&mut tx, id, &change.operation).await?;
             }

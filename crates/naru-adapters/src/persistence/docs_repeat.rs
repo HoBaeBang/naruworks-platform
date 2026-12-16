@@ -297,36 +297,8 @@ async fn execute(
     if job.get::<i64, _>("defined_seq") != job.get::<i64, _>("template_seq") {
         return Err(invalid());
     }
-    let (file,owner,seq):(Uuid,Uuid,i64)=sqlx::query_as(
-        "SELECT i.id,i.owner_id,d.head_seq FROM docs_documents d JOIN drive_items i ON i.id=d.file_id
-         JOIN members m ON m.id=$2 JOIN members o ON o.id=i.owner_id
-         JOIN services s ON s.slug='naru-docs' AND s.kind='native' AND s.visible
-         WHERE d.id=$1 AND d.schema_version=1 AND i.kind='file' AND i.trashed_at IS NULL
-         AND m.withdrawn_at IS NULL AND m.purged_at IS NULL AND NOT m.suspended
-         AND o.withdrawn_at IS NULL AND o.purged_at IS NULL AND NOT o.suspended
-         FOR UPDATE OF i FOR SHARE OF m,o,s"
-    ).bind(doc).bind(actor).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(unavailable)?;
-    // 상위 폴더의 이동·휴지통 처리와 같은 시점에 실행하지 않는다.
-    let mut seen = std::collections::HashSet::new();
-    let mut cursor = Some(file);
-    while let Some(id) = cursor {
-        if !seen.insert(id) {
-            return Err(unavailable());
-        }
-        cursor=sqlx::query_scalar("SELECT parent_id FROM drive_items WHERE id=$1 AND trashed_at IS NULL AND owner_id=$2 FOR SHARE")
-            .bind(id).bind(owner).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(unavailable)?;
-    }
-    let access = DocumentAccess {
-        document_id: doc,
-        member_id: actor,
-        page_id: Some(page),
-        session_id: Uuid::nil(),
-    };
-    let (_, mut head) =
-        PgDocsRepository::authorize_locked(tx, access, true, file, owner, seq).await?;
-    if !head.is_owner {
-        properties::calculations::restrictions(tx, access, &mut head).await?;
-    }
+    let (access, head, file) = execution_access(tx, doc, page, actor).await?;
+    let seq = head.head_seq;
     // DB가 확인한 예약 시각보다 이전으로 돌아가지 않는다. 워커 간 시계 차이로 같은 회차를 다시 선택하지 않는다.
     let now: DateTime<Utc> =
         sqlx::query_scalar("SELECT GREATEST(clock_timestamp(),$1::timestamptz)")
@@ -337,6 +309,7 @@ async fn execute(
     let next = next_after(now, job.get("frequency"), job.get("day"), job.get("minute"))?;
     let page_id =
         properties::row_templates::scheduled(tx, access, &head, source, template, now).await?;
+    properties::automations::fire(tx, doc, source, seq + 1, Some(actor), None).await?;
     properties::calculations::refresh(
         tx,
         doc,
@@ -371,6 +344,46 @@ async fn execute(
         .await
         .map_err(db_error)?;
     Ok((now, next))
+}
+
+// 문서 잠금을 획득한 호출자만 사용한다. 자동화와 반복 예약 모두 현재 권한으로 실행한다.
+pub(super) async fn execution_access(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    page: Uuid,
+    actor: Uuid,
+) -> Result<(DocumentAccess, DocumentHead, Uuid), DomainError> {
+    let (file,owner,seq):(Uuid,Uuid,i64)=sqlx::query_as(
+        "SELECT i.id,i.owner_id,d.head_seq FROM docs_documents d JOIN drive_items i ON i.id=d.file_id
+         JOIN members m ON m.id=$2 JOIN members o ON o.id=i.owner_id
+         JOIN services s ON s.slug='naru-docs' AND s.kind='native' AND s.visible
+         WHERE d.id=$1 AND d.schema_version=1 AND i.kind='file' AND i.trashed_at IS NULL
+         AND m.withdrawn_at IS NULL AND m.purged_at IS NULL AND NOT m.suspended
+         AND o.withdrawn_at IS NULL AND o.purged_at IS NULL AND NOT o.suspended
+         FOR UPDATE OF i FOR SHARE OF m,o,s"
+    ).bind(doc).bind(actor).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(unavailable)?;
+    // 상위 폴더의 이동·휴지통 처리와 같은 시점에 실행하지 않는다.
+    let mut seen = std::collections::HashSet::new();
+    let mut cursor = Some(file);
+    while let Some(id) = cursor {
+        if !seen.insert(id) {
+            return Err(unavailable());
+        }
+        cursor=sqlx::query_scalar("SELECT parent_id FROM drive_items WHERE id=$1 AND trashed_at IS NULL AND owner_id=$2 FOR SHARE")
+            .bind(id).bind(owner).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(unavailable)?;
+    }
+    let access = DocumentAccess {
+        document_id: doc,
+        member_id: actor,
+        page_id: Some(page),
+        session_id: Uuid::nil(),
+    };
+    let (_, mut head) =
+        PgDocsRepository::authorize_locked(tx, access, true, file, owner, seq).await?;
+    if !head.is_owner {
+        properties::calculations::restrictions(tx, access, &mut head).await?;
+    }
+    Ok((access, head, file))
 }
 
 #[cfg(test)]

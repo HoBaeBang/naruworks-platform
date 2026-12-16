@@ -237,6 +237,18 @@ pub struct DatabaseView {
     rename_all_fields = "camelCase"
 )]
 pub enum DatabaseChange {
+    SaveAutomation {
+        rule_id: Option<Uuid>,
+        name: String,
+        watch_id: Option<Uuid>,
+        field_id: Uuid,
+        argument: String,
+    },
+    ChangeAutomation {
+        rule_id: Uuid,
+        transition: String,
+        attempt_seq: Option<i64>,
+    },
     SetRowRepeat {
         template_id: Uuid,
         frequency: String,
@@ -413,6 +425,31 @@ pub enum DatabaseChange {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct AutomationRun {
+    pub row_id: Uuid,
+    pub at: String,
+    pub event_seq: i64,
+    pub attempt_seq: i64,
+    pub failure: Option<String>,
+    pub retryable: bool,
+    pub previous_definition: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Automation {
+    pub id: Uuid,
+    pub name: String,
+    pub watch_id: Option<Uuid>,
+    pub field_id: Uuid,
+    pub argument: String,
+    pub paused: bool,
+    pub mine: bool,
+    pub runs: Vec<AutomationRun>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct RowRepeat {
     pub frequency: String,
     pub day: i32,
@@ -474,6 +511,8 @@ pub struct RowReaction {
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automations: Vec<Automation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub row_templates: Vec<RowTemplate>,
     #[serde(skip)]

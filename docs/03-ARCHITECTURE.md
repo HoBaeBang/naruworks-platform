@@ -636,6 +636,15 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 5. 서비스 노출, 등록자와 소유자의 정지·탈퇴, 파일과 상위 폴더의 휴지통, 공유 편집 권한, 원본·상위 페이지·행·열·구조 제한과 정의 순번을 확인한다. [수동 생성 경로](../crates/naru-adapters/src/persistence/docs_row_templates.rs)에 같은 실행 시각을 전달한다. 행·문단·기본값·수식·승인 순번과 다음 시각을 한 트랜잭션으로 확정한다. 중단되면 미완료 거래 전체가 취소되고 이미 확정된 회차는 재실행되지 않는다.
 6. 지연된 회차는 현재 시각으로 한 번만 실행한다. 매월 말일 보정은 원래 일자를 바꾸지 않는다. 실패하면 저장점까지 되돌려 문서와 행을 유지하고 예약에만 `failed`와 `access` 또는 `save`를 남긴다. 재시도는 기한이 지난 기존 회차와 등록자를 유지한다. 수정·재개는 새 승인자와 정의 순번으로 미래 회차를 다시 계산한다. 일반 자동화 규칙은 이 처리기를 사용하지 않는다.
 
+**4.5 행 추가·속성 변경 자동화**
+
+1. [이행](../crates/naru-adapters/migrations/20261216000010_docs_automations.sql)은 기존 데이터에 규칙을 만들지 않는다. `docs_automations`에 원본별 최대 32개 규칙과 등록자·정의 순번·정지 여부를 담는다. 조건 열, 대상 열과 선택지는 같은 원본의 외래 키로 보호한다. `docs_automation_runs`에 원래 승인 순번, 시도 순번, 행, 정의 순번, 편집 주체와 실패 구분을 기록한다. 셀 값은 이력에 복사하지 않는다.
+2. [명령과 응답](../crates/naru-http/src/routes/docs.rs)은 기존 `POST /api/v1/docs/documents/{id}/blocks`의 `database`를 쓴다. `saveAutomation`은 이름 `name`, 조건 열 `watchId`(생략 시 행 추가), 대상 열 `fieldId`, 고정값 `argument`를 받는다. 수정 시 `ruleId`를 보내면 등록자가 저장한 사람으로 바뀌고 기존 일시 정지 상태를 유지한다. `changeAutomation`은 `ruleId`와 `transition`을 받는다. `pause`·`resume`은 등록자를 유지하고 `remove`는 이력도 삭제한다. `retry`는 실패한 `attemptSeq`를 추가로 받는다. 문서 편집권과 원본의 구조 편집권을 확인한 뒤 등록자 또는 문서 소유자만 기존 규칙을 관리한다.
+3. [승인 처리기](../crates/naru-adapters/src/persistence/docs_blocks.rs), [폼](../crates/naru-adapters/src/persistence/docs_forms.rs), [반복 예약](../crates/naru-adapters/src/persistence/docs_repeat.rs)이 문서 잠금 안에서 원래 변경을 반영한 직후 [자동화 처리기](../crates/naru-adapters/src/persistence/docs_automations.rs)를 한 번 호출한다. 새 행은 직접 추가·버튼·회원 및 비회원 폼·수동 및 반복 템플릿만 포함한다. 속성 변경은 `setValue`·`clearValue`·`runButton`으로 직접 바뀐 행의 `edited_seq`와 `edited_property_id`로 판별한다. 텍스트·숫자·체크박스·단일 및 다중 선택·상태·날짜·기간·URL·전화·이메일·담당자·위치·장소를 지원한다. 같은 값 재입력, 기본값, 연동으로 이동한 다른 행, 계산 결과, 복제와 자동화의 변경은 제외한다.
+4. 조건을 먼저 확정하고 정의 승인 순서대로 실행한다. 같은 칸에는 마지막 성공값이 남는다. [반복 실행의 권한 검사](../crates/naru-adapters/src/persistence/docs_repeat.rs)를 공유해 서비스 노출, 등록자와 소유자의 현재 계정, 파일과 상위 폴더, 공유 편집권, 원본과 상위 페이지, 구조 잠금, 행·열 제한을 확인한다. 최초 편집자의 현재 행·열 권한도 확인한다. 제출 전용 폼은 승인된 새 행에 등록자의 고정값만 쓴다. [버튼 값 검증](../crates/naru-adapters/src/persistence/docs_actions.rs)과 셀 변경·계산 갱신을 재사용한다. 규칙별 저장점에서 실패한 변경만 되돌리고 `access` 또는 `save`를 남긴다. 원래 입력, 성공 결과와 이력을 한 승인으로 확정한다.
+5. 기존 `changeId` 지문으로 재전송을 판정하고 원본·규칙·원래 승인 순번마다 한 번만 성공하도록 제한한다. 재시도는 마지막 실패의 등록자와 최초 편집자 권한을 재검사한다. 정의 순번 또는 행 수정 순번이 바뀌었거나 같은 사건에서 나중 규칙이 같은 칸에 성공하면 이전 실패를 재시도할 수 없다.
+6. `GET /api/v1/docs/documents/{id}`의 `pages[].automations`는 활성 원본의 행·열 제한 없는 구조 편집자에게 제공한다. 등록자 여부는 `mine`으로, 최근 시도 20건은 `runs`로 보낸다. [편집 창](../web/src/docs/Automations.tsx)은 권한 재확인 중 내용을 내리고 기준 순번이 바뀌면 재열기를 안내한다. 두 복제 방식과 복원 ZIP에서 규칙·이력을 제외한다.
+
 **4.5 차트 보기**
 
 1. [차트 이행](../crates/naru-adapters/migrations/20261215000022_docs_view_charts.sql)은 기존 보기와 규칙을 유지하고 `docs_views.kind`에 `bar`·`line`·`donut`·`number`를 허용한다. 기존 `POST /api/v1/docs/documents/{id}/blocks`의 `database` → `saveView`에서 같은 원본의 접근 가능한 속성과 집계 종류를 검사한다. 차트에 집계가 없으면 422로 거부한다.

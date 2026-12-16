@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { BadgeCheck, MousePointerClick, Calculator, Sigma, ArrowLeftRight, Paperclip, ArrowUpRight, LocateFixed, MapPin, UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
+import { Workflow, BadgeCheck, MousePointerClick, Calculator, Sigma, ArrowLeftRight, Paperclip, ArrowUpRight, LocateFixed, MapPin, UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
 import { displayField } from './propertyFields';
 import { stageNames, rowRecords } from './commands';
 import type { Page, PageControls, Property } from './editor';
@@ -24,6 +24,7 @@ import { FormBuilder } from './FormBuilder';
 import { TableViews } from './TableViews';
 import './database.css';
 
+const Automations = lazy(() => import('./Automations'));
 const RowTemplates = lazy(() => import('./RowTemplates'));
 const MapView = lazy(() => import('./MapView'));
 
@@ -56,6 +57,7 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
   const { i18n } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
   const stages = stageNames[i18n.language === 'en' ? 'en' : 'ko'];
+  const [automation, showAutomation] = useState<number>();
   const [templates, showTemplates] = useState<number>();
   const [target, open] = useState<Target>();
   const accessSeq = Math.max(view.rowSeq, view.columnSeq);
@@ -70,6 +72,7 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
   if (!view.checkingColumns && checkedSeq !== accessSeq) {
     checked(accessSeq);
     showTemplates(undefined);
+    showAutomation(undefined);
     if (target) {
       const visible =
         target.mode === 'create' ||
@@ -255,6 +258,14 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
                 <LockKeyhole size={15} aria-label={label('잠김', 'Locked')} />
               )}
             </span>
+            {view.canEdit && !restricted && !structureLocked && <>
+              <button className="drive-btn" disabled={!ready} onClick={() => showAutomation(view.headSeq)}>
+                <Workflow size={16} aria-hidden />{label('자동화', 'Automations')}
+              </button>
+              {automation !== undefined && <Suspense>
+                <Automations source={current} view={view} ready={ready} seq={automation} close={() => showAutomation(undefined)} />
+              </Suspense>}
+            </>}
             {(view.canEdit && !restricted && !structureLocked || !!current.rowTemplates?.length) && <>
               <button className="drive-btn" disabled={!ready} onClick={() => showTemplates(view.headSeq)}>
                 <FileText size={16} aria-hidden />{label('행 템플릿', 'Row templates')}

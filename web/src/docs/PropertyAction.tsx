@@ -16,17 +16,34 @@ export function ButtonEditor({ properties, titleId, draft, disabled, update }: {
   update: (draft: ButtonDefinition) => void;
 }) {
   const label = useLabel();
+  return <>
+    <ActionEditor properties={properties} titleId={titleId} draft={draft} disabled={disabled} update={update} />
+    <label><span>
+      <input type="checkbox" checked={draft.paused} disabled={disabled}
+        onChange={e => update({ ...draft, paused: e.target.checked })} />
+      {label('실행 일시중지', 'Pause execution')}
+    </span></label>
+    <small>{label('이 표 안에서만 동작합니다. 실행할 때마다 변경 내용을 확인합니다.',
+      'Runs only in this table. Each run requires confirmation.')}</small>
+  </>;
+}
+
+export function ActionEditor({ properties, titleId, draft, disabled, update }: {
+  properties: Property[]; titleId?: string; draft: ButtonDefinition; disabled: boolean;
+  update: (draft: ButtonDefinition) => void;
+}) {
+  const label = useLabel();
   const fields = properties.filter(p => ['text', 'number', 'checkbox', 'status', 'select'].includes(p.kind));
   const field = fields.find(p => p.id === draft.fieldId);
   const create = draft.fieldId === titleId;
   return <>
-    <label>{label('버튼 동작', 'Button action')}
+    <label>{titleId ? label('버튼 동작', 'Button action') : label('변경할 속성', 'Property to update')}
       <select required value={draft.fieldId} disabled={disabled} onChange={e => {
         const id = e.target.value;
         update({ ...draft, fieldId: id, argument: '' });
       }}>
         <option value="">{label('동작 선택', 'Choose an action')}</option>
-        <option value={titleId}>{label('새 행 만들기', 'Create row')}</option>
+        {titleId && <option value={titleId}>{label('새 행 만들기', 'Create row')}</option>}
         <optgroup label={label('현재 행의 값 변경', 'Update this row')}>
           {fields.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
         </optgroup>
@@ -47,13 +64,6 @@ export function ButtonEditor({ properties, titleId, draft, disabled, update }: {
           onChange={e => update({ ...draft, argument: e.target.value })} />
       )}
     </label>}
-    <label><span>
-      <input type="checkbox" checked={draft.paused} disabled={disabled}
-        onChange={e => update({ ...draft, paused: e.target.checked })} />
-      {label('실행 일시중지', 'Pause execution')}
-    </span></label>
-    <small>{label('이 표 안에서만 동작합니다. 실행할 때마다 변경 내용을 확인합니다.',
-      'Runs only in this table. Each run requires confirmation.')}</small>
   </>;
 }
 

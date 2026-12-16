@@ -275,6 +275,31 @@ pub struct RowTemplateFieldInfo {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct AutomationRunInfo {
+    pub row_id: Uuid,
+    pub at: String,
+    pub event_seq: i64,
+    pub attempt_seq: i64,
+    pub failure: Option<String>,
+    pub retryable: bool,
+    pub previous_definition: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationInfo {
+    pub id: Uuid,
+    pub name: String,
+    pub watch_id: Option<Uuid>,
+    pub field_id: Uuid,
+    pub argument: String,
+    pub paused: bool,
+    pub mine: bool,
+    pub runs: Vec<AutomationRunInfo>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct RowRepeatInfo {
     pub frequency: String,
     pub day: i32,
@@ -319,6 +344,9 @@ pub struct TaskLinkInfo {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PageInfo {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schema(value_type=Vec<AutomationInfo>)]
+    automations: Vec<naru_core::application::docs::Automation>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[schema(value_type=Vec<RowTemplateInfo>)]
     row_templates: Vec<naru_core::application::docs::RowTemplate>,
@@ -614,6 +642,7 @@ pub async fn get_document(
         .map_err(|e| ApiError::from_domain(e, request_id))?;
     let page_info = |p: naru_core::application::docs::Page| PageInfo {
         my_task: p.my_task,
+        automations: p.automations,
         row_templates: p.row_templates,
         sprints: p.sprints,
         sprint_id: p.sprint_id,
@@ -1046,6 +1075,23 @@ pub struct DatabaseView {
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum DatabaseCommand {
+    SaveAutomation {
+        #[serde(rename = "ruleId")]
+        rule_id: Option<Uuid>,
+        name: String,
+        #[serde(rename = "watchId")]
+        watch_id: Option<Uuid>,
+        #[serde(rename = "fieldId")]
+        field_id: Uuid,
+        argument: String,
+    },
+    ChangeAutomation {
+        #[serde(rename = "ruleId")]
+        rule_id: Uuid,
+        transition: String,
+        #[serde(rename = "attemptSeq")]
+        attempt_seq: Option<i64>,
+    },
     SetRowRepeat {
         #[serde(rename = "templateId")]
         template_id: Uuid,
@@ -1278,6 +1324,28 @@ pub enum DatabaseCommand {
 impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
     fn from(command: DatabaseCommand) -> Self {
         match command {
+            DatabaseCommand::SaveAutomation {
+                rule_id,
+                name,
+                watch_id,
+                field_id,
+                argument,
+            } => Self::SaveAutomation {
+                rule_id,
+                name,
+                watch_id,
+                field_id,
+                argument,
+            },
+            DatabaseCommand::ChangeAutomation {
+                rule_id,
+                transition,
+                attempt_seq,
+            } => Self::ChangeAutomation {
+                rule_id,
+                transition,
+                attempt_seq,
+            },
             DatabaseCommand::SetRowRepeat {
                 template_id,
                 frequency,

@@ -37,8 +37,8 @@ export type ViewRule = { color?: RuleColor; propertyId: string; operator: string
 export type ChartKind = 'bar' | 'line' | 'donut' | 'number';
 export type ViewWidget = { kind: ChartKind; aggregate?: number };
 export type ViewSettings = {
-  kind: 'table' | 'list' | 'gallery' | 'board' | 'calendar' | 'timeline' | 'dashboard' | ChartKind; name: string; search: string; matchAny: boolean;
-  filters: ViewRule[]; sorts: ViewRule[]; groupBy?: string; dateBy?: string;
+  kind: 'table' | 'list' | 'gallery' | 'board' | 'calendar' | 'timeline' | 'map' | 'dashboard' | ChartKind; name: string; search: string; matchAny: boolean;
+  filters: ViewRule[]; sorts: ViewRule[]; groupBy?: string; dateBy?: string; locationBy?: string;
   aggregates?: ViewRule[]; colors?: ViewRule[]; widgets?: ViewWidget[];
 };
 export type DatabaseView = { id: string; shared: boolean; missingMetric?: boolean; settings: ViewSettings };

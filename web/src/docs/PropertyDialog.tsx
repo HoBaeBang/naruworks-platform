@@ -16,7 +16,7 @@ import type { Page, PageControls, Property } from './editor';
 export type Target =
   | { mode: 'create' }
   | { mode: 'manage'; propertyId: string }
-  | { mode: 'cell'; propertyId: string; rowId: string; file?: boolean };
+  | { mode: 'cell'; propertyId: string; rowId: string; file?: boolean; coordinates?: { latitude: string; longitude: string } };
 type Props = {
   target: Target;
   sourceId?: string;
@@ -72,7 +72,10 @@ export function PropertyDialog({
   const [original, remember] = useState(definition);
   const [options, update] = useState<OptionDraft[]>(current);
   const locating = cell && (kind === 'location' || kind === 'place');
-  const [point, setPoint] = useState(() => readLocation(kind, locating ? String(value ?? '') : ''));
+  const [point, setPoint] = useState(() => ({
+    ...readLocation(kind, locating ? String(value ?? '') : ''),
+    ...(target.mode === 'cell' && target.coordinates),
+  }));
   const [input, edit] = useState<PropertyValue>(
     assigning ? '' : cell ? (value ?? (selectable ? [] : kind === 'checkbox' ? false : '')) : prop ? prop.name : '',
   );

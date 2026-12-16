@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { BadgeCheck, MousePointerClick, Calculator, Sigma, ArrowLeftRight, Paperclip, ArrowUpRight, LocateFixed, MapPin, UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
 import { displayField } from './propertyFields';
@@ -21,6 +21,8 @@ import { CardViews } from './CardViews';
 import { FormBuilder } from './FormBuilder';
 import { TableViews } from './TableViews';
 import './database.css';
+
+const MapView = lazy(() => import('./MapView'));
 
 type Props = { linked?: boolean; embedded?: boolean; documentId: string; current?: Page; view: PageControls; ready: boolean };
 const timeFormat = (locale: string) => ({
@@ -311,6 +313,13 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
             rows={rows} view={view} ready={ready} canShare={canShare}>
             {(visibleRows, result, settings) => {
               const { groups, overall, highlights } = result;
+              if (settings.kind === 'map') {
+                const basis = properties.find(p => p.id === settings.locationBy && (p.kind === 'location' || p.kind === 'place'));
+                return basis && <Suspense fallback={<p role="status">{label('지도를 여는 중…', 'Opening map…')}</p>}>
+                  <MapView key={basis.id} {...result} documentId={documentId} source={current} basis={basis} view={view}
+                    ready={ready} edit={(rowId, coordinates) => open({ mode: 'cell', propertyId: basis.id, rowId, coordinates })} />
+                </Suspense>;
+              }
               const date = properties.find(p => p.id === settings.dateBy && (p.kind === 'date' || p.kind === 'dateRange'));
               const schedule = settings.kind === 'calendar' || settings.kind === 'timeline';
               if (schedule && date) return <ScheduleViews key={date.id} {...result} documentId={documentId}

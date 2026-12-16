@@ -89,6 +89,7 @@ pub(super) async fn load(
             match_any: row.get("match_any"),
             group_by: None,
             date_by: None,
+            location_by: None,
             aggregates: Vec::new(),
             widgets,
             colors: Vec::new(),
@@ -97,6 +98,7 @@ pub(super) async fn load(
         };
         for rule in rules {
             match rule.operator.as_str() {
+                "pin" => settings.location_by = Some(rule.property_id),
                 "schedule" => settings.date_by = Some(rule.property_id),
                 "group" => settings.group_by = Some(rule.property_id),
                 "count" | "sum" | "average" | "min" | "max" => settings.aggregates.push(rule),
@@ -229,9 +231,10 @@ pub(in crate::persistence::docs_repo) async fn edit(
         && !dashboard
         && !matches!(
             settings.kind.as_str(),
-            "table" | "list" | "gallery" | "board" | "calendar" | "timeline"
+            "table" | "list" | "gallery" | "board" | "calendar" | "timeline" | "map"
         ))
         || (chart && settings.aggregates.is_empty())
+        || (settings.kind == "map") != settings.location_by.is_some()
         || (settings.kind == "board" && settings.group_by.is_none())
         || matches!(settings.kind.as_str(), "calendar" | "timeline") != settings.date_by.is_some()
         || !(1..=80).contains(&name.chars().count())
@@ -255,7 +258,9 @@ pub(in crate::persistence::docs_repo) async fn edit(
     };
     let group = settings.group_by.map(|id| reference(id, "group"));
     let date = settings.date_by.map(|id| reference(id, "schedule"));
+    let pin = settings.location_by.map(|id| reference(id, "pin"));
     enum Purpose {
+        Pin,
         Schedule,
         Filter,
         Sort,
@@ -270,6 +275,7 @@ pub(in crate::persistence::docs_repo) async fn edit(
         .map(|r| (Purpose::Aggregate, r))
         .chain(settings.filters.iter().map(|r| (Purpose::Filter, r)))
         .chain(settings.sorts.iter().map(|r| (Purpose::Sort, r)))
+        .chain(pin.iter().map(|r| (Purpose::Pin, r)))
         .chain(date.iter().map(|r| (Purpose::Schedule, r)))
         .chain(group.iter().map(|r| (Purpose::Group, r)))
         .chain(settings.colors.iter().map(|r| (Purpose::Color, r)))
@@ -307,6 +313,7 @@ pub(in crate::persistence::docs_repo) async fn edit(
                     && matches!(rule.operator.as_str(), "asc" | "desc")
                     && sorted.insert(rule.property_id)
             }
+            Purpose::Pin => matches!(kind.as_str(), "location" | "place"),
             Purpose::Schedule => matches!(kind.as_str(), "date" | "dateRange"),
             Purpose::Group => {
                 settings.kind != "board" || matches!(kind.as_str(), "select" | "status")

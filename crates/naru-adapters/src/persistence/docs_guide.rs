@@ -95,6 +95,7 @@ pub(super) async fn populate(
             aggregates: vec![],
             group_by: None,
             date_by: None,
+            location_by: None,
         };
         if matches!(kind, "calendar" | "timeline") {
             settings.date_by = Some(date);

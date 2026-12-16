@@ -271,6 +271,7 @@ pub(super) async fn apply(
         .bind(doc).bind(change.block_id).bind(current).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(resync)?;
     let current = database_target(tx, access, &change.operation, head, false).await?;
     match &change.operation {
+        op if wiki::handles(op) => return wiki::apply(tx, access, head, op).await,
         BlockOperation::Database {
             source_id, change, ..
         } => {

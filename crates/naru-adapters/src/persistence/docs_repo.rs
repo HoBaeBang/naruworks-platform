@@ -47,6 +47,8 @@ use super::sharing_repo::PgSharingRepository;
 mod guide;
 #[path = "docs_home.rs"]
 mod home;
+#[path = "docs_wiki.rs"]
+mod wiki;
 use naru_core::application::docs::{DocsHome, HomeDocument, StorageFolder, templates};
 use naru_core::domain::auth::Language;
 use naru_core::domain::auth::SessionRecord;
@@ -182,7 +184,7 @@ impl PgDocsRepository {
         let rows = sqlx::query(
             "SELECT seq, previous_block_seq, applied_start, input_end - input_start AS removed, inserted_units
              FROM docs_changes WHERE document_id=$1 AND block_id=$2 AND seq>$3
-               AND (block_operation IS NULL OR block_operation::jsonb->>'action' NOT IN ('database','createPage','createDatabase','createRow','duplicatePage','renamePage','movePage','setPageState'))
+               AND (block_operation IS NULL OR block_operation::jsonb->>'action' NOT IN ('wiki','database','createPage','createDatabase','createRow','duplicatePage','renamePage','movePage','setPageState'))
              ORDER BY seq LIMIT $4"
         )
         .bind(id)
@@ -746,6 +748,11 @@ impl DocsRepository for PgDocsRepository {
             )
             .await?;
         }
+        let wiki = if page_state.inactive() {
+            None
+        } else {
+            wiki::load(&mut tx, access, &head, &pages, page_state).await?
+        };
         let full_snapshot = after.is_none_or(|seq| seq < structure_seq);
         let blocks = sqlx::query(
             "SELECT b.id, parent_id, kind, language, checked, marks, cells, body, last_seq, b.image, b.media,
@@ -794,6 +801,7 @@ impl DocsRepository for PgDocsRepository {
         }
         tx.commit().await.map_err(db_error)?;
         Ok(DocumentSnapshot {
+            wiki,
             page_state,
             inactive_pages,
             pages,

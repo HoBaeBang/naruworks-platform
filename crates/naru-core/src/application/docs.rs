@@ -423,7 +423,19 @@ pub struct Page {
     pub title: String,
 }
 
+pub struct WikiPage {
+    pub id: Uuid,
+    pub assignee: String,
+    pub mine: bool,
+    pub expires_on: Option<String>,
+    pub remaining_ms: Option<i64>,
+}
+pub struct Wiki {
+    pub assignments: Vec<WikiPage>,
+    pub choices: Vec<AssigneeChoice>,
+}
 pub struct DocumentSnapshot {
+    pub wiki: Option<Wiki>,
     pub page_state: PageState,
     pub inactive_pages: Vec<Page>,
     pub pages: Vec<Page>,
@@ -603,6 +615,17 @@ pub enum BlockOperation {
         id: Uuid,
         title: String,
     },
+    SetWiki {
+        enabled: bool,
+    },
+    AssignWiki {
+        choice: Option<String>,
+    },
+    VerifyWiki {
+        #[serde(rename = "expiresOn")]
+        expires_on: String,
+    },
+    CancelWikiVerification,
     SetPageState {
         id: Uuid,
         state: PageState,

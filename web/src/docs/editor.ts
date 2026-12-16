@@ -81,7 +81,16 @@ export type Page = {
   position: number;
 };
 export type AssigneeChoice = { label: string; choice: string };
+export type WikiAssignment = {
+  id: string;
+  assignee: string;
+  mine: boolean;
+  expiresOn: string | null;
+  remainingMs: number | null;
+};
+type Wiki = { assignments: WikiAssignment[]; choices: AssigneeChoice[] };
 export type PageControls = {
+  wiki?: Wiki;
   sessionId: string;
   assignees: (rowId: string, propertyId: string, name: string | null, signal: AbortSignal, sourcePage?: string) => Promise<AssigneeChoice[]>;
   rowSeq: number;
@@ -97,6 +106,7 @@ export type PageControls = {
   run: (op: PageOperation, done?: (error?: string) => void) => boolean;
 };
 export type Snapshot = {
+  wiki?: Wiki;
   rowSeq?: number;
   columnSeq?: number;
   pageState?: PageState;
@@ -188,6 +198,13 @@ export function mountEditor(
   let refresh = false;
   let expiryTimer: number | undefined;
   let checkExpiry = false;
+  let watchingWiki = false;
+  document.addEventListener('visibilitychange', () => {
+    if (watchingWiki && !document.hidden) {
+      checkExpiry = true;
+      schedule(0);
+    }
+  }, { signal: abort.signal });
   let superseded: HistoryControls['superseded'];
   const drafts = () => [task, ...queued].flatMap((op) => (op?.draft ? [op.draft] : []));
   const ordered = () => [...paragraphs.values()];
@@ -1014,6 +1031,10 @@ export function mountEditor(
           'renamePage',
           'movePage',
           'setPageState',
+          'setWiki',
+          'assignWiki',
+          'verifyWiki',
+          'cancelWikiVerification',
         ].includes(task.operation.action) &&
         task.payload &&
         !task.receipt &&
@@ -1201,7 +1222,11 @@ export function mountEditor(
     // 서버가 계산한 남은 시간으로 재조회한다. 기기의 날짜나 표준시로 검증을 판정하지 않는다.
     window.clearTimeout(expiryTimer);
     checkExpiry = false;
-    let next = Infinity;
+    // 회원 정지·공유 회수는 문서 순번을 바꾸지 않는다.
+    watchingWiki = Boolean(snapshot.wiki);
+    let next = watchingWiki ? 15_000 : Infinity;
+    for (const item of snapshot.wiki?.assignments ?? [])
+      if (item.remainingMs) next = Math.min(next, item.remainingMs);
     for (const page of snapshot.pages ?? [])
       for (const item of Object.values(page.verifications ?? {}))
         if (item.remainingMs) next = Math.min(next, item.remainingMs);
@@ -1212,6 +1237,7 @@ export function mountEditor(
       }, Math.min(next, 2_147_483_647));
     }
     pages?.update({
+      wiki: snapshot.wiki,
       sessionId,
       rowSeq,
       columnSeq,

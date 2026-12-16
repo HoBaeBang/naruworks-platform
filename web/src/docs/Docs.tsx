@@ -21,6 +21,7 @@ import { Find } from './Find';
 import { Presentation } from './Presentation';
 import { SourceLinks } from './SourceLinks';
 import { DatabaseTable } from './DatabaseTable';
+import { Wiki } from './Wiki';
 import { PageTree } from './PageTree';
 import type { PageControls, PresentationView } from './editor';
 import { DocsHome, type Home, type HomeDocument } from './DocsHome';
@@ -504,6 +505,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
             columnSeq,
             rowSeq,
             checkingColumns: !verified,
+            wiki: verified?.wiki,
             inactivePages: verified?.inactivePages ?? [],
             pages: verified?.pages ?? (rowSeq > old.headSeq
               ? []
@@ -671,6 +673,16 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
             </button>
           )}
         </form>
+      )}
+      {doc && pages && !inactive && !pages.checkingColumns && (!pageId || (current && !current.sourceId)) && (
+        <Wiki
+          key={'wiki-' + (pageId ?? id)}
+          view={pages}
+          documentId={id}
+          title={doc.title}
+          current={current}
+          ready={synced && (state === '저장됨' || state === '보기 전용') && draft.trim() === doc.title}
+        />
       )}
       {doc && rename.isError && (
         <p role="alert">

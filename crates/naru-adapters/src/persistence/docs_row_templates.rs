@@ -50,6 +50,7 @@ pub(super) async fn load(
             .ok_or_else(invalid_template)?
             .row_templates
             .push(RowTemplate {
+                repeat: None,
                 id: item.get("id"),
                 name: item.get("name"),
                 title: item.get("title"),
@@ -143,19 +144,10 @@ pub(super) async fn edit(
 ) -> Result<(), DomainError> {
     use DatabaseChange::*;
     let doc = access.document_id;
-    pages::ensure_active(tx, doc, Some(page)).await?;
-    let (locked, shared): (bool, bool) = sqlx::query_as(
-        "SELECT structure_locked,shared_structure_editable FROM docs_databases WHERE document_id=$1 AND id=$2 AND page_id=$3",
-    )
-        .bind(doc).bind(source).bind(page).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(rows::forbidden)?;
-    if head.rows.hidden.contains(&page) || head.rows.read_only.contains(&page) {
-        return Err(rows::forbidden());
-    }
-    if locked {
-        return Err(DomainError::Conflict {
-            code: "DATABASE_STRUCTURE_LOCKED",
-            message: "구조 잠금을 해제한 뒤 다시 시도해 주세요.".into(),
-        });
+    let manage = !matches!(change, ApplyRowTemplate { .. });
+    authorize(tx, access, head, page, source, manage).await?;
+    if matches!(change, SetRowRepeat { .. } | ChangeRowRepeat { .. }) {
+        return docs_repeat::edit(tx, access, head, source, change, replay.is_some()).await;
     }
     if let ApplyRowTemplate {
         template_id,
@@ -170,13 +162,6 @@ pub(super) async fn edit(
         }
         .run(tx, access, head, page, source)
         .await;
-    }
-    if !head.is_owner
-        && (!shared
-            || head.limited_sources.contains(&source)
-            || head.rows.sources.contains(&source))
-    {
-        return Err(pages::structure_forbidden());
     }
     if replay.is_some() {
         return Ok(());
@@ -239,6 +224,9 @@ pub(super) async fn edit(
     .map_err(entry_error)?
     .ok_or_else(invalid_template)?;
     if template_id.is_some() {
+        // 다른 편집자가 등록자의 권한으로 수정한 내용을 실행할 수 없도록 재승인을 받는다.
+        sqlx::query("UPDATE docs_row_repeats SET state='paused',next_at=NULL,failure=NULL WHERE document_id=$1 AND source_id=$2 AND template_id=$3")
+            .bind(doc).bind(source).bind(id).execute(&mut **tx).await.map_err(db_error)?;
         sqlx::query("DELETE FROM docs_row_template_fields WHERE document_id=$1 AND source_id=$2 AND template_id=$3")
             .bind(doc).bind(source).bind(id).execute(&mut **tx).await.map_err(db_error)?;
     }
@@ -274,6 +262,62 @@ pub(super) async fn edit(
             })?;
     }
     Ok(())
+}
+
+async fn authorize(
+    tx: &mut Transaction<'_, Postgres>,
+    access: DocumentAccess,
+    head: &DocumentHead,
+    page: Uuid,
+    source: Uuid,
+    manage: bool,
+) -> Result<(), DomainError> {
+    let doc = access.document_id;
+    pages::ensure_active(tx, doc, Some(page)).await?;
+    let (locked, shared): (bool, bool) = sqlx::query_as(
+        "SELECT structure_locked,shared_structure_editable FROM docs_databases WHERE document_id=$1 AND id=$2 AND page_id=$3",
+    )
+        .bind(doc).bind(source).bind(page).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(rows::forbidden)?;
+    if head.rows.hidden.contains(&page) || head.rows.read_only.contains(&page) {
+        return Err(rows::forbidden());
+    }
+    if locked {
+        return Err(DomainError::Conflict {
+            code: "DATABASE_STRUCTURE_LOCKED",
+            message: "구조 잠금을 해제한 뒤 다시 시도해 주세요.".into(),
+        });
+    }
+    if manage
+        && !head.is_owner
+        && (!shared
+            || head.limited_sources.contains(&source)
+            || head.rows.sources.contains(&source))
+    {
+        return Err(pages::structure_forbidden());
+    }
+    Ok(())
+}
+
+pub(in crate::persistence::docs_repo) async fn scheduled(
+    tx: &mut Transaction<'_, Postgres>,
+    access: DocumentAccess,
+    head: &DocumentHead,
+    source: Uuid,
+    template_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<Uuid, DomainError> {
+    let page = access.page_id.ok_or_else(invalid_template)?;
+    authorize(tx, access, head, page, source, true).await?;
+    let page_id = Uuid::new_v4();
+    Application {
+        template_id,
+        page_id,
+        now,
+        replay: None,
+    }
+    .run(tx, access, head, page, source)
+    .await?;
+    Ok(page_id)
 }
 
 // 실행 시각과 대상 ID를 명령에서 분리해 한 번의 생성에 같은 기준을 사용한다.

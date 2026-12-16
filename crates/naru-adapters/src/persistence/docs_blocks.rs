@@ -44,6 +44,8 @@ impl PgDocsRepository {
                 change: DatabaseChange::SaveView { .. }
                     | DatabaseChange::DeleteView { .. }
                     | DatabaseChange::RunButton { .. }
+                    | DatabaseChange::SetRowRepeat { .. }
+                    | DatabaseChange::ChangeRowRepeat { .. }
                     | DatabaseChange::SaveRowTemplate { .. }
                     | DatabaseChange::DeleteRowTemplate { .. }
                     | DatabaseChange::ApplyRowTemplate { .. }

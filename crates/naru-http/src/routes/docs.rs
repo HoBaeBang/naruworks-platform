@@ -275,7 +275,22 @@ pub struct RowTemplateFieldInfo {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct RowRepeatInfo {
+    pub frequency: String,
+    pub day: i32,
+    pub minute: i32,
+    pub state: String,
+    pub next_at: Option<String>,
+    pub last_at: Option<String>,
+    pub failure: Option<String>,
+    pub mine: bool,
+    pub refresh_ms: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct RowTemplateInfo {
+    pub repeat: Option<RowRepeatInfo>,
     pub id: Uuid,
     pub name: String,
     pub title: String,
@@ -1031,6 +1046,18 @@ pub struct DatabaseView {
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum DatabaseCommand {
+    SetRowRepeat {
+        #[serde(rename = "templateId")]
+        template_id: Uuid,
+        frequency: String,
+        day: i32,
+        minute: i32,
+    },
+    ChangeRowRepeat {
+        #[serde(rename = "templateId")]
+        template_id: Uuid,
+        transition: String,
+    },
     SaveRowTemplate {
         #[serde(rename = "templateId")]
         template_id: Option<Uuid>,
@@ -1251,6 +1278,24 @@ pub enum DatabaseCommand {
 impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
     fn from(command: DatabaseCommand) -> Self {
         match command {
+            DatabaseCommand::SetRowRepeat {
+                template_id,
+                frequency,
+                day,
+                minute,
+            } => Self::SetRowRepeat {
+                template_id,
+                frequency,
+                day,
+                minute,
+            },
+            DatabaseCommand::ChangeRowRepeat {
+                template_id,
+                transition,
+            } => Self::ChangeRowRepeat {
+                template_id,
+                transition,
+            },
             DatabaseCommand::SaveRowTemplate {
                 template_id,
                 name,

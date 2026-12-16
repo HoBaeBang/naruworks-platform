@@ -627,6 +627,15 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 4. `applyRowTemplate`은 `templateId`와 새 행의 `pageId`를 받는다. [저장소](../crates/naru-adapters/src/persistence/docs_row_templates.rs)는 문서 잠금 안에서 원본, 상위 페이지와 편집 권한을 재검사한다. 구조 변경은 행·열 제한이 없는 구조 편집자만 허용한다. 실행 시 숨김·읽기 전용·존재하지 않는 정의는 같은 403을 반환한다. 시각 하나를 받아 한국 시간으로 날짜와 분을 치환한다. 제목 200자, 본문 64문단·8,192자, 기본값 32개까지 허용한다.
 5. 행과 문단, 기본값, 수식 갱신을 같은 트랜잭션에 기록한다. 승인 이력은 명령의 해시만 담는다. 같은 변경 ID를 재전송하면 현재 권한과 정의 순번을 검사해 기존 승인을 반환한다. 기준 순번이 다른 신규 요청은 409로 거부한다. 두 복제 방식 모두 템플릿·속성·선택지를 새 ID로 연결한다. 복원 ZIP에는 원래 ID와 치환 전 변수를 보존한다. 예약 실행은 포함하지 않는다.
 
+**4.5 행 템플릿 반복 예약**
+
+1. [예약 이행](../crates/naru-adapters/migrations/20261216000009_docs_row_repeats.sql)은 `docs_row_repeats`에 원본·템플릿당 한 건의 등록자, 승인한 정의 순번, 주기, 실행일과 분, 상태, 다음 회차·최근 생성 시각과 실패 구분을 둔다. 기존 템플릿은 예약 없이 유지한다. 정의 수정 시 정지하고 삭제 시 함께 지운다. 두 복제 방식과 복원 ZIP 모두 예약 정보를 제외한다.
+2. 기존 `POST /api/v1/docs/documents/{id}/blocks`의 `database` 명령을 쓴다. `setRowRepeat`에 `templateId`, `frequency`, `day`, `minute`을 보낸다. 매일은 `daily`와 0, 매주는 `weekly`와 월요일 1부터 일요일 7, 매월은 `monthly`와 1~31을 사용한다. `minute`은 한국 시간 자정부터 0~1439분이다. `changeRowRepeat`은 `templateId`와 `transition` 값 `pause`, `resume`, `retry`, `remove`를 받는다. 구조 편집자만 등록하며 기존 예약은 권한이 있는 등록자와 소유자만 바꾼다.
+3. `GET /api/v1/docs/documents/{id}`의 보이는 템플릿에만 `repeat`를 제공한다. 회원 ID를 보내지 않고 `mine`으로 등록자 여부를 알린다. 행·열 제한 회원과 열람자는 예약을 받지 않는다. [예약 화면](../web/src/docs/RowRepeat.tsx)은 서버가 계산한 한국 시간과 실패 유형을 표시한다. 실패는 문서 순번을 올리지 않으므로 예정 시각 이후 `refreshMs`에 맞춰 재조회한다.
+4. [워커](../crates/naru-worker/src/main.rs)가 탭과 로그인 세션 없이 [예약 처리기](../crates/naru-adapters/src/persistence/docs_repeat.rs)를 10초마다 호출한다. 별도 실행 환경에서는 이행을 마친 전용 PostgreSQL 풀로 `naru_adapters::persistence::docs_repeat::tick(&pool).await`을 호출한다. 회당 최대 32건을 처리한다. `FOR UPDATE OF d SKIP LOCKED`로 문서를 먼저 잠그고 실행할 예약을 다시 조회해 잠근다. 현재 처리 중인 문서는 다음 주기에 확인한다.
+5. 서비스 노출, 등록자와 소유자의 정지·탈퇴, 파일과 상위 폴더의 휴지통, 공유 편집 권한, 원본·상위 페이지·행·열·구조 제한과 정의 순번을 확인한다. [수동 생성 경로](../crates/naru-adapters/src/persistence/docs_row_templates.rs)에 같은 실행 시각을 전달한다. 행·문단·기본값·수식·승인 순번과 다음 시각을 한 트랜잭션으로 확정한다. 중단되면 미완료 거래 전체가 취소되고 이미 확정된 회차는 재실행되지 않는다.
+6. 지연된 회차는 현재 시각으로 한 번만 실행한다. 매월 말일 보정은 원래 일자를 바꾸지 않는다. 실패하면 저장점까지 되돌려 문서와 행을 유지하고 예약에만 `failed`와 `access` 또는 `save`를 남긴다. 재시도는 기한이 지난 기존 회차와 등록자를 유지한다. 수정·재개는 새 승인자와 정의 순번으로 미래 회차를 다시 계산한다. 일반 자동화 규칙은 이 처리기를 사용하지 않는다.
+
 **4.5 차트 보기**
 
 1. [차트 이행](../crates/naru-adapters/migrations/20261215000022_docs_view_charts.sql)은 기존 보기와 규칙을 유지하고 `docs_views.kind`에 `bar`·`line`·`donut`·`number`를 허용한다. 기존 `POST /api/v1/docs/documents/{id}/blocks`의 `database` → `saveView`에서 같은 원본의 접근 가능한 속성과 집계 종류를 검사한다. 차트에 집계가 없으면 422로 거부한다.

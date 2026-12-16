@@ -4,6 +4,7 @@ pub mod auth_repo;
 pub mod catalog_repo;
 pub mod docs_packages;
 pub mod docs_repo;
+pub use docs_repo::docs_repeat;
 pub mod drive_repo;
 pub mod drive_revisions;
 pub mod expiry;

@@ -16,6 +16,8 @@ use naru_core::application::ports::{Clock, ObjectStore};
 mod attachments;
 #[path = "docs_columns.rs"]
 mod columns;
+#[path = "docs_repeat.rs"]
+pub mod docs_repeat;
 #[path = "docs_forms.rs"]
 mod forms;
 #[path = "docs_rows.rs"]
@@ -229,7 +231,20 @@ impl PgDocsRepository {
         access: DocumentAccess,
         write: bool,
     ) -> Result<(Uuid, DocumentHead), DomainError> {
-        let (file, mut head) = self.authorize_document(tx, access, write).await?;
+        let (file, owner, seq) = self.lock_document(tx, access, write).await?;
+        Self::authorize_locked(tx, access, write, file, owner, seq).await
+    }
+
+    // API는 세션을, 예약 워커는 등록자의 현재 계정을 검증하고 문서와 파일을 잠근 뒤 사용한다.
+    async fn authorize_locked(
+        tx: &mut Transaction<'_, Postgres>,
+        access: DocumentAccess,
+        write: bool,
+        file: Uuid,
+        owner: Uuid,
+        seq: i64,
+    ) -> Result<(Uuid, DocumentHead), DomainError> {
+        let (_, mut head) = Self::grant(tx, access, write, file, owner, seq).await?;
         head.rows = rows::load(tx, access, head.rows.seq).await?;
         // 상대편 열 또는 원본이 감춰진 경우 이쪽 열 순서·이름 충돌로도 추측하지 못하게 한다.
         // 이전 스키마에서는 관계 속성이 없으므로 새 필드는 JSON에서만 참조한다.
@@ -309,6 +324,17 @@ impl PgDocsRepository {
         write: bool,
     ) -> Result<(Uuid, DocumentHead), DomainError> {
         let (file_id, owner, head_seq) = self.lock_document(tx, access, write).await?;
+        Self::grant(tx, access, write, file_id, owner, head_seq).await
+    }
+
+    async fn grant(
+        tx: &mut Transaction<'_, Postgres>,
+        access: DocumentAccess,
+        write: bool,
+        file_id: Uuid,
+        owner: Uuid,
+        head_seq: i64,
+    ) -> Result<(Uuid, DocumentHead), DomainError> {
         let is_owner = owner == access.member_id;
         let (can_edit, limited_sources, column_seq, row_seq) = if is_owner {
             (true, Vec::new(), 0, 0)

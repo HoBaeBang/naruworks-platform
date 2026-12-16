@@ -86,7 +86,9 @@ pub(crate) fn handles(change: &DatabaseChange) -> bool {
     use DatabaseChange::*;
     matches!(
         change,
-        SaveRowTemplate { .. }
+        SetRowRepeat { .. }
+            | ChangeRowRepeat { .. }
+            | SaveRowTemplate { .. }
             | DeleteRowTemplate { .. }
             | ApplyRowTemplate { .. }
             | SaveSprint { .. }
@@ -160,7 +162,11 @@ pub(crate) async fn edit(
     let actor = access.member_id;
     if matches!(
         change,
-        SaveRowTemplate { .. } | DeleteRowTemplate { .. } | ApplyRowTemplate { .. }
+        SetRowRepeat { .. }
+            | ChangeRowRepeat { .. }
+            | SaveRowTemplate { .. }
+            | DeleteRowTemplate { .. }
+            | ApplyRowTemplate { .. }
     ) {
         return row_templates::edit(tx, access, head, page, source, change, replay).await;
     }

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, FilePlus2, Plus } from 'lucide-react';
+import { RepeatEditor, RepeatSummary } from './RowRepeat';
 import { Modal } from '../Common';
 import { sourceActive } from './SourceLinks';
 import { calendarDate } from './propertyFields';
@@ -66,6 +67,7 @@ export default function RowTemplates({ source, view, seq, documentId, ready, clo
   const templates = source.rowTemplates ?? [];
   const [selected, choose] = useState(templates[0]?.id);
   const [draft, edit] = useState<RowTemplate | undefined>(templates.length ? undefined : blank);
+  const [schedule, scheduling] = useState(false);
   const [deleting, confirm] = useState(false);
   const [created, complete] = useState('');
   const [saving, pending] = useState(false);
@@ -94,12 +96,12 @@ export default function RowTemplates({ source, view, seq, documentId, ready, clo
     defaults.some(p => !validValue(p.kind, values.get(p.id)!, expand(values.get(p.id)!)));
   const blocked = !ready || saving || (draft || deleting ? !manage : !writable)
     || !!(draft && (invalid || !draft.name.trim() || !title.trim()));
-  function submit() {
+  function submit(repeat?: DatabaseChange) {
     if (blocked || !source.sourceId) return;
-    const change: DatabaseChange = draft
+    const change: DatabaseChange = repeat ?? (draft
       ? { action: 'saveRowTemplate', templateId: id || undefined, name: draft.name.trim(), title, body, fields }
       : deleting ? { action: 'deleteRowTemplate', templateId: id }
-      : { action: 'applyRowTemplate', templateId: id, pageId: crypto.randomUUID() };
+      : { action: 'applyRowTemplate', templateId: id, pageId: crypto.randomUUID() });
     pending(true);
     fail('');
     if (!view.run({ action: 'database', sourceId: source.sourceId, change }, code => {
@@ -112,6 +114,11 @@ export default function RowTemplates({ source, view, seq, documentId, ready, clo
       fail('NOT_READY');
     }
   }
+  if (schedule && manage) return createPortal(
+    <Modal title={label('반복 예약', 'Schedule repeat')} close={() => { if (!saving) close(); }}>
+      <RepeatEditor template={template} blocked={blocked} submit={submit} error={!!error} owner={view.isOwner}
+        back={() => { if (!saving) { scheduling(false); fail(''); } }} />
+    </Modal>, document.body);
   return createPortal(<Modal title={name} close={() => { if (!saving) close(); }}>
     <form className="page-form db-form row-templates" onSubmit={event => { event.preventDefault(); submit(); }}>
       <strong>{source.title}</strong>
@@ -154,6 +161,10 @@ export default function RowTemplates({ source, view, seq, documentId, ready, clo
             ?? (p.kind === 'checkbox' ? v === 'true' ? label('체크', 'Checked') : label('체크 해제', 'Unchecked') : expand(v))}</div>;
         })}
       </section>
+      {!deleting && !draft && (manage || template.repeat) &&
+        <RepeatSummary repeat={template.repeat} show={manage && !saving ? () => scheduling(true) : undefined} />}
+      {draft?.repeat && <p>{label('저장하면 반복 예약이 일시 정지됩니다.', 'Saving pauses the repeat schedule.')}</p>}
+      {deleting && template.repeat && <p>{label('반복 예약도 함께 해제됩니다.', 'This will also remove the schedule.')}</p>}
       {deleting && <p>{label('템플릿을 삭제할까요? 이미 만든 행은 유지됩니다.', 'Delete this template? Existing rows will stay.')}</p>}
       {draft && invalid && <p role="alert">{invalidToken ? label('변수는 {{date}}와 {{time}}만 지원합니다.', 'Use only {{date}} and {{time}}.')
         : label('제목 200자, 본문 64줄·8,192자, 속성 32개 한도와 기본값 형식을 확인하세요.',

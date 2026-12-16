@@ -37,7 +37,8 @@ impl PgDocsRepository {
         let id = access.document_id;
         let operation = serde_json::to_string(&change.operation).map_err(|_| invalid())?;
         // 셀 원문을 변경 이력에 중복 저장하지 않는다. 기존 이력의 재전송도 허용한다.
-        let fingerprint = matches!(
+        let wiki = wiki::handles(&change.operation);
+        let fingerprint = (wiki || matches!(
             &change.operation,
             BlockOperation::Database {
                 change: DatabaseChange::SaveView { .. }
@@ -59,13 +60,13 @@ impl PgDocsRepository {
                     },
                 ..
             }
-        )
+        ))
         .then(|| {
             let digest = Sha256::new()
                 .chain_update(change.change_id.as_bytes())
                 .chain_update(operation.as_bytes())
                 .finalize();
-            serde_json::json!({"action":"database","sha256":hex::encode(digest)}).to_string()
+            serde_json::json!({"action": if wiki {"wiki"} else {"database"},"sha256":hex::encode(digest)}).to_string()
         });
         let recorded = fingerprint.as_deref().unwrap_or(&operation);
         if let Some(row) = sqlx::query(
@@ -91,6 +92,9 @@ impl PgDocsRepository {
                 });
             }
             // 승인 응답이 유실된 사이 권한이 줄어들었을 수 있다.
+            if wiki {
+                pages::ensure_active(&mut tx, id, access.page_id).await?;
+            }
             check_database_replay(&mut tx, access, &head, &change.operation,row.get("seq")).await?;
             if head.rows.seq>0 {
                 rows::check_replay(&mut tx,access,&head,&change.operation).await?;
@@ -109,17 +113,18 @@ impl PgDocsRepository {
         let created_block_id;
         let mut previous = None;
         let body: String;
-        let page_command = matches!(
-            change.operation,
-            BlockOperation::Database { .. }
-                | BlockOperation::CreateDatabase { .. }
-                | BlockOperation::CreateRow { .. }
-                | BlockOperation::CreatePage { .. }
-                | BlockOperation::SetPageState { .. }
-                | BlockOperation::DuplicatePage { .. }
-                | BlockOperation::RenamePage { .. }
-                | BlockOperation::MovePage { .. }
-        );
+        let page_command = wiki
+            || matches!(
+                change.operation,
+                BlockOperation::Database { .. }
+                    | BlockOperation::CreateDatabase { .. }
+                    | BlockOperation::CreateRow { .. }
+                    | BlockOperation::CreatePage { .. }
+                    | BlockOperation::SetPageState { .. }
+                    | BlockOperation::DuplicatePage { .. }
+                    | BlockOperation::RenamePage { .. }
+                    | BlockOperation::MovePage { .. }
+            );
         if !page_command {
             pages::ensure_body_editable(&mut tx, id, access.page_id).await?;
         } else if !matches!(change.operation, BlockOperation::SetPageState { .. }) {

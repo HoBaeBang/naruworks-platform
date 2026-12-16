@@ -633,6 +633,13 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 4. 선택은 중복 없는 삽입, 해제는 해당 회원의 반응 삭제로 처리한다. [변경 이력](../crates/naru-adapters/src/persistence/docs_blocks.rs)에 요청 지문과 순번을 남긴다. 같은 변경 ID의 재전송은 현재 권한을 확인한 뒤 최초 승인을 반환하며 이후 상태를 덮어쓰지 않는다. 같은 기준 순번에서 다른 요청이 먼저 승인되면 409로 재조회를 요구한다.
 5. 승인 후 전체·증분 조회에서 볼 수 있는 행만 대상으로 `pages[].reactions`에 종류·개수·내 선택(`kind`, `count`, `mine`)을 담는다. 개수가 0인 종류와 빈 배열은 생략한다. 권한 회수 뒤에도 기존 반응은 집계에 남고 추가·해제는 차단된다. 복제와 복원 ZIP은 공용 보기 설정만 보존하고 회원별 반응과 집계를 제외한다.
 
+**4.5 위키 전환과 페이지 검증**
+
+1. [위키 이행](../crates/naru-adapters/migrations/20261216000005_docs_wiki.sql)은 기존 문서를 일반 문서로 유지한다. 전환하면 `docs_wikis`에 문서별 행을 만들고 `docs_wiki_pages`에 페이지별 담당 회원과 선택한 만료일을 저장한다. 첫 페이지는 `page_id IS NULL`이며 문서·페이지 조합은 첫 페이지까지 유일하다. 위키 해제 시 두 표의 해당 기록만 연쇄 삭제한다. 기존 페이지·블록을 바꾸거나 공유를 생성하지 않는다.
+2. [위키 화면](../web/src/docs/Wiki.tsx)은 `POST /api/v1/docs/documents/{id}/blocks`로 기존 기준 순번·변경 ID·페이지와 기준 블록을 보낸다. 소유자만 첫 페이지의 `setWiki(enabled)`와 현재 페이지의 `assignWiki(choice)`를 실행한다. 선택값은 위키와 페이지에 묶이며 `null`이면 배정을 지운다. [저장소](../crates/naru-adapters/src/persistence/docs_wiki.rs)는 문서 잠금 안에서 편집 권한과 상위 페이지 상태를 확인하고 후보 회원과 공유를 잠가 재검사한다. 담당자만 `verifyWiki(expiresOn)`과 `cancelWikiVerification`을 실행한다. 같은 변경 ID는 최초 승인 순번을 반환하고 다른 변경이 앞서면 409를 반환한다. 이력에는 요청 지문만 남긴다.
+3. 전체·증분 문서 조회의 `wiki.assignments`는 보이는 일반 페이지의 ID, 표시 이름과 구분 코드, 본인 여부, 만료일과 남은 시간을 제공한다. `wiki.choices`는 현재 페이지를 배정할 수 있는 소유자에게만 후보를 제공한다. 일반 문서와 비활성 페이지는 `wiki`를 생략한다. 사본과 복원 ZIP은 별도 위키 표를 읽지 않는다.
+4. 만료일 다음 날 한국 시간 0시까지 남은 밀리초를 PostgreSQL에서 계산한다. [편집기](../web/src/docs/editor.ts)는 문서 순번이 바뀌거나 만료 시점이 되면 재조회한다. 문서 순번을 바꾸지 않는 계정·공유 변경은 열린 위키에서 15초마다, 탭을 다시 표시할 때 확인한다. 본문 변경은 검증을 지우고, 계정 정지·탈퇴, 공유 회수·보기 전환, 상위 행 제한이나 이동으로 편집권을 잃으면 배정도 삭제한다.
+
 **4.5 내부 회원 폼**
 
 1. [폼 정의](../crates/naru-adapters/migrations/20261216000001_docs_forms.sql)는 문서와 원본의 복합 키에 하나씩 둔다. 원본·인라인·연결 표에서 소유자만 `GET/PUT /api/v1/docs/documents/{id}/forms/{source}`를 사용한다. 저장은 현재 버전을 대조하고 새 버전을 발급한다. 초안에는 게시 주소가 없다. 중지 시 주소를 폐기하고 재게시하면 새 주소를 만든다. 설정·게시 주소는 문서 조회, 복제와 복원 ZIP에 포함하지 않는다.

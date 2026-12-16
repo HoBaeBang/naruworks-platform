@@ -473,7 +473,15 @@ async fn verify_database_files(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::DatabaseFiles).await;
 }
 
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_wiki() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    super::isolated(async |pool, fixture| run(pool, fixture, Suite::Wiki).await).await;
+}
+
 enum Suite {
+    Wiki,
     DatabaseFiles,
     DatabaseSources,
     DatabaseRelations,
@@ -591,6 +599,17 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         None
     };
 
+    if matches!(suite, Suite::Wiki) {
+        sqlx::query("UPDATE members SET google_name=CASE WHEN id=$1 THEN '김유진' ELSE '이서연' END WHERE id IN ($1,$2)")
+            .bind(owner.member).bind(guest.member).execute(pool).await.unwrap();
+        sqlx::query("UPDATE drive_items SET name='전시 운영 안내' WHERE id=$1")
+            .bind(file)
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE docs_blocks SET body='전시 일정과 현장 운영 기준을 이곳에서 확인하세요.' WHERE document_id=$1 AND position=0")
+            .bind(doc).execute(pool).await.unwrap();
+    }
     if matches!(suite, Suite::KoreanIme) {
         sqlx::query("UPDATE docs_blocks SET body='🌊' WHERE document_id=$1 AND position=1")
             .bind(doc)
@@ -705,6 +724,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     } else {
         None
     };
+    config["wikiSuite"] = json!(matches!(suite, Suite::Wiki));
     config["databaseFeedSuite"] = json!(matches!(suite, Suite::DatabaseFeed));
     config["databaseMapSuite"] = json!(matches!(suite, Suite::DatabaseMap));
     config["publicForms"] = json!(matches!(suite, Suite::PublicForms));
@@ -838,6 +858,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 | Suite::PublicForms
                 | Suite::DatabaseForms
                 | Suite::ChartCreator
+                | Suite::Wiki
                 | Suite::DatabaseFeed
                 | Suite::DatabaseMap
                 | Suite::DatabaseCharts

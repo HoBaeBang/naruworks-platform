@@ -71,6 +71,10 @@ export type DatabaseChange =
   | { action: 'setValue'; propertyId: string; rowId: string; value: PropertyValue }
   | { action: 'clearValue'; propertyId: string; rowId: string };
 export type PageOperation =
+  | { action: 'setWiki'; enabled: boolean }
+  | { action: 'assignWiki'; choice: string | null }
+  | { action: 'verifyWiki'; expiresOn: string }
+  | { action: 'cancelWikiVerification' }
   | { action: 'uploadCell'; file: File; rowId: string; propertyId: string; sourceId: string; inline?: boolean; linked?: boolean }
   | { action: 'database'; linked?: boolean; inline?: boolean; sourceId: string; change: DatabaseChange }
   | { action: 'setPageState'; id: string; state: PageState }

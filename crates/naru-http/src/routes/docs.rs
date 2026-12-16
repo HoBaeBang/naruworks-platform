@@ -126,7 +126,25 @@ pub struct HistoryTarget {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct WikiPage {
+    id: Uuid,
+    assignee: String,
+    mine: bool,
+    expires_on: Option<String>,
+    remaining_ms: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Wiki {
+    assignments: Vec<WikiPage>,
+    choices: Vec<AssigneeItem>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wiki: Option<Wiki>,
     row_seq: i64,
     column_seq: i64,
     can_manage_pages: bool,
@@ -582,6 +600,27 @@ pub async fn get_document(
         state: p.state,
     };
     let snapshot = Snapshot {
+        wiki: doc.wiki.map(|wiki| Wiki {
+            assignments: wiki
+                .assignments
+                .into_iter()
+                .map(|p| WikiPage {
+                    id: p.id,
+                    assignee: p.assignee,
+                    mine: p.mine,
+                    expires_on: p.expires_on,
+                    remaining_ms: p.remaining_ms,
+                })
+                .collect(),
+            choices: wiki
+                .choices
+                .into_iter()
+                .map(|a| AssigneeItem {
+                    label: a.label,
+                    choice: a.choice,
+                })
+                .collect(),
+        }),
         can_manage_pages: doc.head.can_edit,
         page_state: doc.page_state,
         inactive_pages: doc.inactive_pages.into_iter().map(page_info).collect(),
@@ -1361,6 +1400,17 @@ pub enum BlockCommand {
         id: Uuid,
         title: String,
     },
+    SetWiki {
+        enabled: bool,
+    },
+    AssignWiki {
+        choice: Option<String>,
+    },
+    VerifyWiki {
+        #[serde(rename = "expiresOn")]
+        expires_on: String,
+    },
+    CancelWikiVerification,
     SetPageState {
         id: Uuid,
         #[schema(value_type = String)]
@@ -1545,6 +1595,10 @@ pub async fn edit_block(
             source_id,
         },
         BlockCommand::CreatePage { id, title } => BlockOperation::CreatePage { id, title },
+        BlockCommand::SetWiki { enabled } => BlockOperation::SetWiki { enabled },
+        BlockCommand::AssignWiki { choice } => BlockOperation::AssignWiki { choice },
+        BlockCommand::VerifyWiki { expires_on } => BlockOperation::VerifyWiki { expires_on },
+        BlockCommand::CancelWikiVerification => BlockOperation::CancelWikiVerification,
         BlockCommand::SetPageState { id, state } => BlockOperation::SetPageState { id, state },
         BlockCommand::DuplicatePage {
             id,

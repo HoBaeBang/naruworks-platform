@@ -1234,3 +1234,11 @@ mod public_forms;
 async fn docs_public_forms() {
     isolated(public_forms::verify).await;
 }
+
+#[path = "docs/wiki.rs"]
+mod wiki;
+
+#[tokio::test]
+async fn docs_wiki() {
+    isolated_at(Some(20261216000004), wiki::verify).await;
+}

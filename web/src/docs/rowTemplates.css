@@ -1,0 +1,68 @@
+.row-templates {
+  gap: 12px;
+}
+.row-templates :is(fieldset, textarea, .row-template-preview) {
+  min-width: 0;
+  border: 1px solid var(--nw-border-strong);
+  border-radius: 10px;
+  padding: 12px;
+  margin: 0;
+  color: var(--nw-text-primary);
+}
+.row-templates textarea {
+  resize: vertical;
+  background: var(--nw-bg-surface);
+  font: inherit;
+  font-size: 16px;
+}
+.row-templates p, .row-templates legend {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--nw-text-muted);
+  margin: 0;
+}
+.row-template-fields, .row-templates fieldset, .row-template-preview {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.template-field {
+  display: flex;
+  gap: 8px;
+  align-items: end;
+}
+.template-field label {
+  flex: 1;
+  min-width: 0;
+}
+.row-templates .row-template-preview {
+  border-color: var(--nw-border-subtle);
+  background: var(--nw-bg-hover);
+  font-size: 14px;
+  white-space: pre-wrap;
+}
+.row-template-preview strong {
+  font-size: 18px;
+}
+.row-template-preview bdi {
+  color: var(--nw-text-muted);
+}
+@media (min-width: 840px) {
+  dialog:has(.row-template-fields) {
+    width: min(94vw, 880px);
+  }
+  .row-templates:has(.row-template-fields) {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 3fr);
+    column-gap: 24px;
+  }
+  .row-templates:has(.row-template-fields) > :not(.row-template-fields, .row-template-preview) {
+    grid-column: 1 / -1;
+  }
+  .row-template-fields + .row-template-preview {
+    align-self: start;
+    position: sticky;
+    top: 0;
+    max-height: 65dvh;
+    overflow: auto;
+  }
+}

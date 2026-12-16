@@ -24,6 +24,7 @@ import { FormBuilder } from './FormBuilder';
 import { TableViews } from './TableViews';
 import './database.css';
 
+const RowTemplates = lazy(() => import('./RowTemplates'));
 const MapView = lazy(() => import('./MapView'));
 
 type Props = { linked?: boolean; embedded?: boolean; documentId: string; current?: Page; view: PageControls; ready: boolean };
@@ -55,6 +56,7 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
   const { i18n } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
   const stages = stageNames[i18n.language === 'en' ? 'en' : 'ko'];
+  const [templates, showTemplates] = useState<number>();
   const [target, open] = useState<Target>();
   const accessSeq = Math.max(view.rowSeq, view.columnSeq);
   const [checkedSeq, checked] = useState(accessSeq);
@@ -67,6 +69,7 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
   const properties = source?.properties ?? [];
   if (!view.checkingColumns && checkedSeq !== accessSeq) {
     checked(accessSeq);
+    showTemplates(undefined);
     if (target) {
       const visible =
         target.mode === 'create' ||
@@ -252,6 +255,15 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
                 <LockKeyhole size={15} aria-label={label('잠김', 'Locked')} />
               )}
             </span>
+            {(view.canEdit && !restricted && !structureLocked || !!current.rowTemplates?.length) && <>
+              <button className="drive-btn" disabled={!ready} onClick={() => showTemplates(view.headSeq)}>
+                <FileText size={16} aria-hidden />{label('행 템플릿', 'Row templates')}
+              </button>
+              {templates !== undefined && <Suspense>
+                <RowTemplates source={current} view={view} ready={ready} seq={templates} documentId={documentId}
+                  close={() => showTemplates(undefined)} />
+              </Suspense>}
+            </>}
             {embedded && view.canEdit && current.sourceId && (
               <InlineRow sourceId={current.sourceId} view={view} ready={ready} />
             )}

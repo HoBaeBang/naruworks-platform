@@ -45,7 +45,11 @@ export type ViewSettings = {
 };
 export type DatabaseView = { id: string; shared: boolean; missingMetric?: boolean; settings: ViewSettings };
 export type Sprint = { id: string; name: string; startsOn: string; endsOn: string; state: 'planned' | 'active' | 'closed' };
+export type RowTemplate = { id: string; name: string; title: string; body: string; fields: { propertyId: string; value: string }[] };
 export type DatabaseChange =
+  | ({ action: 'saveRowTemplate'; templateId?: string } & Omit<RowTemplate, 'id'>)
+  | { action: 'deleteRowTemplate'; templateId: string }
+  | { action: 'applyRowTemplate'; templateId: string; pageId: string }
   | { action: 'saveSprint'; sprintId?: string; name: string; startsOn: string; endsOn: string }
   | { action: 'changeSprint'; sprintId: string; transition: 'start' | 'finish' | 'delete' }
   | { action: 'assignSprint'; sprintId: string | null; rowId: string }

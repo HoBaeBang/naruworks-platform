@@ -57,6 +57,7 @@ export type Property = {
 };
 export type Page = {
   myTask?: boolean;
+  rowTemplates?: import('./commands').RowTemplate[];
   sprints?: import('./commands').Sprint[];
   sprintId?: string;
   taskLinks?: import('./commands').TaskLink[];

@@ -619,6 +619,14 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 4. 스프린트 관리에는 구조 편집 권한이 필요하다. 행·열 제한을 받은 공유 회원은 관리할 수 없다. 삭제 전에는 화면에서 제외된 배정도 확인한다. 배정은 편집 가능한 행에 한해 허용한다. 원본이나 상위 페이지가 잠기거나 구조 잠금을 켜면 관리와 배정을 모두 차단한다.
 5. 원본 페이지의 `sprints`와 보이는 행의 `sprintId`를 내려준다. 스프린트를 펼칠 때만 [작업 목록과 편집 화면](../web/src/docs/SprintPanel.tsx)을 불러온다. 선택한 상태 열의 `stage=done`인 행 수를 표시한 행 수로 나눠 진행률을 계산한다. 권한 재확인 중에는 개인 목록과 스프린트 창을 내린다. 데이터 포함 복제는 새 원본·스프린트·행 ID로 매핑한다. 구조 사본에는 스프린트와 배정을 복사하지 않는다. 복원 ZIP에는 원래 스프린트 ID와 행 배정을 담는다.
 
+**4.5 행 템플릿과 수동 생성**
+
+1. [행 템플릿 이행](../crates/naru-adapters/migrations/20261216000008_docs_row_templates.sql)은 원본별 고유한 이름, 제목·본문과 정의 순번을 `docs_row_templates`에 저장한다. `docs_row_template_fields`는 같은 원본의 속성 ID·유형과 선택지 ID 또는 문자열 기본값을 가진다. 이름을 바꿔도 참조는 유지한다. 참조 중인 열·선택지 삭제는 409로 거부한다.
+2. 기존 `GET /api/v1/docs/documents/{id}` 응답에서 원본 페이지의 `rowTemplates`에 보이는 정의만 담는다. 기본값 중 하나라도 숨긴 열을 참조하면 이름과 본문까지 제외한다. [편집 창](../web/src/docs/RowTemplates.tsx)은 열 때 불러온다. 본문은 일반 문자열로만 표시한다.
+3. `POST /api/v1/docs/documents/{id}/blocks`의 `database` 명령에 `sourceId`와 `change`를 전달한다. `saveRowTemplate`은 `name`, `title`, `body`, `fields`와 수정 시 `templateId`를 받는다. 각 필드는 `propertyId`와 문자열 `value`로 구성한다. 체크박스는 `true` 또는 `false`, 단일 선택·상태는 선택지 ID, 날짜는 `YYYY-MM-DD` 또는 `{{date}}`, 기간은 두 날짜를 `/`로 이은 값 또는 `{{date}}/{{date}}`다. `deleteRowTemplate`은 `templateId`로 정의를 삭제한다.
+4. `applyRowTemplate`은 `templateId`와 새 행의 `pageId`를 받는다. [저장소](../crates/naru-adapters/src/persistence/docs_row_templates.rs)는 문서 잠금 안에서 원본, 상위 페이지와 편집 권한을 재검사한다. 구조 변경은 행·열 제한이 없는 구조 편집자만 허용한다. 실행 시 숨김·읽기 전용·존재하지 않는 정의는 같은 403을 반환한다. 시각 하나를 받아 한국 시간으로 날짜와 분을 치환한다. 제목 200자, 본문 64문단·8,192자, 기본값 32개까지 허용한다.
+5. 행과 문단, 기본값, 수식 갱신을 같은 트랜잭션에 기록한다. 승인 이력은 명령의 해시만 담는다. 같은 변경 ID를 재전송하면 현재 권한과 정의 순번을 검사해 기존 승인을 반환한다. 기준 순번이 다른 신규 요청은 409로 거부한다. 두 복제 방식 모두 템플릿·속성·선택지를 새 ID로 연결한다. 복원 ZIP에는 원래 ID와 치환 전 변수를 보존한다. 예약 실행은 포함하지 않는다.
+
 **4.5 차트 보기**
 
 1. [차트 이행](../crates/naru-adapters/migrations/20261215000022_docs_view_charts.sql)은 기존 보기와 규칙을 유지하고 `docs_views.kind`에 `bar`·`line`·`donut`·`number`를 허용한다. 기존 `POST /api/v1/docs/documents/{id}/blocks`의 `database` → `saveView`에서 같은 원본의 접근 가능한 속성과 집계 종류를 검사한다. 차트에 집계가 없으면 422로 거부한다.

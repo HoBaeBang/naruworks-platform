@@ -48,6 +48,7 @@ pub(crate) async fn list(
             views: Vec::new(),
             verifications: Default::default(),
             my_task: false,
+            row_templates: Vec::new(),
             sprints: Vec::new(),
             sprint_id: None,
             task_links: Vec::new(),
@@ -183,6 +184,9 @@ pub(super) async fn database_target(
                 DatabaseChange::SaveView { .. }
                 | DatabaseChange::DeleteView { .. }
                 | DatabaseChange::ChangeRelations { .. }
+                | DatabaseChange::SaveRowTemplate { .. }
+                | DatabaseChange::DeleteRowTemplate { .. }
+                | DatabaseChange::ApplyRowTemplate { .. }
                 | DatabaseChange::SaveSprint { .. }
                 | DatabaseChange::ChangeSprint { .. }
                 | DatabaseChange::AssignSprint { .. }
@@ -214,6 +218,9 @@ pub(super) async fn database_target(
             if !matches!(
                 change,
                 DatabaseChange::SetInline { inline: false }
+                    | DatabaseChange::SaveRowTemplate { .. }
+                    | DatabaseChange::DeleteRowTemplate { .. }
+                    | DatabaseChange::ApplyRowTemplate { .. }
                     | DatabaseChange::SaveSprint { .. }
                     | DatabaseChange::ChangeSprint { .. }
                     | DatabaseChange::AssignSprint { .. }

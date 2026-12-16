@@ -21,6 +21,8 @@ mod reactions;
 pub(super) mod records;
 #[path = "docs_relations.rs"]
 pub(super) mod relations;
+#[path = "docs_row_templates.rs"]
+mod row_templates;
 #[path = "docs_sprints.rs"]
 mod sprints;
 #[path = "docs_tasks.rs"]
@@ -196,6 +198,7 @@ pub(crate) async fn load(
     }) {
         actions::load(tx, doc, &scope, &rows, &mut index, &visible).await?;
     }
+    row_templates::load(tx, doc, &sources, &visible, &mut index).await?;
     tasks::load(
         tx,
         doc,
@@ -661,7 +664,9 @@ pub(super) async fn apply(
         _ => return Err(invalid()),
     }
     .map_err(|e| {
-        if e.as_database_error().and_then(|d| d.constraint()) == Some("docs_button_field") {
+        if e.as_database_error().and_then(|d| d.constraint()) == Some("docs_row_template_field") {
+            row_templates::in_use()
+        } else if e.as_database_error().and_then(|d| d.constraint()) == Some("docs_button_field") {
             actions::in_use()
         } else {
             entry_error(e)

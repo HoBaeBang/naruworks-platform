@@ -28,7 +28,7 @@ function useTheme(theme: Theme) {
 
 function Login({ expired, shareKey }: { expired: boolean; shareKey?: string }) {
   const { t } = useTranslation();
-  const { pathname, search } = useLocation();
+  const { pathname, search, hash } = useLocation();
   const [withdrawn] = useState(() => sessionStorage.getItem('naru.withdrawn') === 'yes');
   useEffect(() => {
     sessionStorage.removeItem('naru.withdrawn');
@@ -48,7 +48,8 @@ function Login({ expired, shareKey }: { expired: boolean; shareKey?: string }) {
         <a
           className="google"
           href={googleStart(path)}
-          onClick={shareKey ? (event) => startPublicLogin(event, shareKey) : undefined}
+          onClick={pathname === '/docs/forms' ? event => startPublicLogin(event, hash.slice(1), true)
+            : shareKey ? event => startPublicLogin(event, shareKey) : undefined}
         >
           <img width="18" height="18" src="/brand/google.svg" alt="" />
           {t('login')}
@@ -197,7 +198,7 @@ function AccountApp({ returning, shareKey }: { returning: boolean; shareKey?: st
       );
     if (returning) {
       if (session && resume && resume.expires > Date.now())
-        return <Navigate replace to={'/share#' + resume.key} state={{ language }} />;
+        return <Navigate replace to={(resume.form ? '/docs/forms#' : '/share#') + resume.key} state={{ language }} />;
       return <Navigate replace to="/" />;
     }
     if (!session || unauthorized)

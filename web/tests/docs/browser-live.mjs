@@ -63,7 +63,7 @@ async function open(cookie, readOnly = false, observe) {
   await context.addCookies([{ name, value, url, httpOnly: true, sameSite: 'Lax' }]);
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
-  if (input.guides) return page;
+  if (input.guides || input.respondent) return page;
   if (input.recipient || input.publicLinks) {
     await page.goto(url + '/drive');
     return page;
@@ -361,6 +361,9 @@ try {
   } else if (input.databaseDashboardSuite) {
     const { databaseDashboard } = await import('./database-dashboard.mjs');
     await databaseDashboard(await open(input.owner), await open(input.guest), address, step);
+  } else if (input.respondent) {
+    const { databaseForms } = await import('./database-forms.mjs');
+    await databaseForms(await open(input.owner), await open(input.guest), await open(input.respondent), address, step);
   } else if (input.chartCreatorSuite) {
     const { chartCreator } = await import('./chart-creator.mjs');
     await chartCreator(await open(input.owner), await open(input.guest), address, step);

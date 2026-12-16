@@ -81,6 +81,7 @@ export type Page = {
 };
 export type AssigneeChoice = { label: string; choice: string };
 export type PageControls = {
+  sessionId: string;
   assignees: (rowId: string, propertyId: string, name: string | null, signal: AbortSignal, sourcePage?: string) => Promise<AssigneeChoice[]>;
   rowSeq: number;
   columnSeq: number;
@@ -1210,6 +1211,7 @@ export function mountEditor(
       }, Math.min(next, 2_147_483_647));
     }
     pages?.update({
+      sessionId,
       rowSeq,
       columnSeq,
       isOwner: snapshot.isOwner,

@@ -16,8 +16,11 @@ use naru_core::application::ports::{Clock, ObjectStore};
 mod attachments;
 #[path = "docs_columns.rs"]
 mod columns;
+#[path = "docs_forms.rs"]
+mod forms;
 #[path = "docs_rows.rs"]
 mod rows;
+use naru_core::application::docs::forms as form;
 use naru_core::domain::error::DomainError;
 use naru_core::domain::session::is_session_expired;
 use sha2::{Digest, Sha256};
@@ -250,13 +253,13 @@ impl PgDocsRepository {
         Ok((file, head))
     }
 
-    // 실시간 순번만 확인할 때에는 매초 하위 페이지 전체를 탐색하지 않는다.
-    async fn authorize_document(
+    // 문서 열람권은 별도로 판정한다. 응답 경로는 게시된 질문에만 접근한다.
+    async fn lock_document(
         &self,
         tx: &mut Transaction<'_, Postgres>,
         access: DocumentAccess,
         write: bool,
-    ) -> Result<(Uuid, DocumentHead), DomainError> {
+    ) -> Result<(Uuid, Uuid, i64), DomainError> {
         let lock = if write {
             "FOR UPDATE OF d, i"
         } else {
@@ -293,7 +296,18 @@ impl PgDocsRepository {
         {
             return Err(unavailable());
         }
-        let is_owner = row.get::<Uuid, _>("owner_id") == access.member_id;
+        Ok((file_id, row.get("owner_id"), row.get("head_seq")))
+    }
+
+    // 실시간 순번만 확인할 때에는 매초 하위 페이지 전체를 탐색하지 않는다.
+    async fn authorize_document(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        access: DocumentAccess,
+        write: bool,
+    ) -> Result<(Uuid, DocumentHead), DomainError> {
+        let (file_id, owner, head_seq) = self.lock_document(tx, access, write).await?;
+        let is_owner = owner == access.member_id;
         let (can_edit, limited_sources, column_seq, row_seq) = if is_owner {
             (true, Vec::new(), 0, 0)
         } else {
@@ -330,7 +344,7 @@ impl PgDocsRepository {
                 limited_sources,
                 column_seq,
                 is_owner,
-                head_seq: row.get("head_seq"),
+                head_seq,
                 can_edit,
             },
         ))
@@ -339,6 +353,35 @@ impl PgDocsRepository {
 
 #[async_trait]
 impl DocsRepository for PgDocsRepository {
+    async fn manage_form(
+        &self,
+        access: DocumentAccess,
+        source: Uuid,
+        update: Option<form::Configure>,
+    ) -> Result<Option<form::Settings>, DomainError> {
+        self.configure(access, source, update).await
+    }
+    async fn read_form(
+        &self,
+        session: &SessionRecord,
+        publication: Uuid,
+    ) -> Result<form::Form, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let current = self.published(&mut tx, session, publication, false).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(current.prompts())
+    }
+    async fn submit_form(
+        &self,
+        session: &SessionRecord,
+        publication: Uuid,
+        submission: form::Submission,
+    ) -> Result<(), DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let current = self.published(&mut tx, session, publication, true).await?;
+        current.accept(&mut tx, submission).await?;
+        tx.commit().await.map_err(db_error)
+    }
     async fn upload(
         &self,
         access: DocumentAccess,

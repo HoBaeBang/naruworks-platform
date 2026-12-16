@@ -4,12 +4,14 @@ import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ChevronDown, LogOut, Menu, Shield, UserRound, Boxes } from 'lucide-react';
 import { ApiError, catalog, type Action, type Catalog, type Category, type Service, type Session } from './api';
+import { isFormKey } from './publicLogin';
 import { Brand, Feedback, LanguageSwitch, Modal } from './Common';
 
 import { Profile, Settings } from './Profile';
 import { Drive } from './drive/Drive';
 
 const Admin = lazy(() => import('./Admin'));
+const MemberForm = lazy(() => import('./docs/MemberForm'));
 const Docs = lazy(() => import('./docs/Docs'));
 function Disclosure({
   label,
@@ -319,6 +321,12 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
               <Feedback text={t('empty')} />
             )}
           </section>
+        ) : location.pathname === '/docs/forms' ? (
+          services.some((s) => s.slug === 'naru-docs') && isFormKey(location.hash.slice(1)) ? (
+            <Suspense fallback={<Feedback text={t('loading')} />}>
+              <MemberForm key={location.key} publication={location.hash.slice(1)} sessionId={session.sessionId} expire={expire} />
+            </Suspense>
+          ) : <Feedback text={t('denied')} />
         ) : docs ? (
           <DocumentRoute
             key={location.key}

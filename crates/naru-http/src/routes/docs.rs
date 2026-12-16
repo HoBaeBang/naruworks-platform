@@ -1984,3 +1984,69 @@ pub async fn set_favorite(
         .map_err(|e| ApiError::from_domain(e, session.request_id))?;
     Ok(Json(req))
 }
+
+use naru_core::application::docs::forms::{Configure, Submission};
+
+#[utoipa::path(get,path="/api/v1/docs/documents/{id}/forms/{source}",tag="docs",
+    params(("id"=Uuid,Path),("source"=Uuid,Path)),
+    responses((status=200,description="소유자 전용 폼 구성 또는 null"),(status=404,description="접근 불가")))]
+pub async fn form_settings(
+    State(state): State<AppState>,
+    Path((id, source)): Path<(Uuid, Uuid)>,
+    session: AuthenticatedSession,
+) -> Result<Response, ApiError> {
+    let settings = repository(state, &session.request_id)?
+        .manage_form(access(id, &session.context), source, None)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(settings)).into_response())
+}
+
+#[utoipa::path(put,path="/api/v1/docs/documents/{id}/forms/{source}",tag="docs",
+    params(("id"=Uuid,Path),("source"=Uuid,Path)),request_body=Object,
+    responses((status=200,description="폼 저장·게시·중지"),(status=409,description="구성 변경"),(status=422,description="잘못된 질문")))]
+pub async fn configure_form(
+    State(state): State<AppState>,
+    Path((id, source)): Path<(Uuid, Uuid)>,
+    session: CsrfVerifiedSession,
+    Json(req): Json<Configure>,
+) -> Result<Response, ApiError> {
+    let settings = repository(state, &session.request_id)?
+        .manage_form(access(id, &session.context), source, Some(req))
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(settings)).into_response())
+}
+
+#[utoipa::path(get,path="/api/v1/docs/forms/{publication}",tag="docs",params(("publication"=Uuid,Path)),
+    responses((status=200,description="회원에게 게시한 질문만 조회"),(status=404,description="접근 불가")))]
+pub async fn read_form(
+    State(state): State<AppState>,
+    Path(publication): Path<Uuid>,
+    session: PollingSession,
+) -> Result<Response, ApiError> {
+    let form = repository(state, &session.request_id)?
+        .read_form(&session.context.session, publication)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(form)).into_response())
+}
+
+#[utoipa::path(post,path="/api/v1/docs/forms/{publication}",tag="docs",params(("publication"=Uuid,Path)),request_body=Object,
+    responses((status=200,description="제출 완료"),(status=404,description="접근 불가"),(status=409,description="폼 변경 또는 키 충돌"),(status=422,description="응답 오류")))]
+pub async fn submit_form(
+    State(state): State<AppState>,
+    Path(publication): Path<Uuid>,
+    session: CsrfVerifiedSession,
+    Json(req): Json<Submission>,
+) -> Result<Response, ApiError> {
+    repository(state, &session.request_id)?
+        .submit_form(&session.context.session, publication, req)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(serde_json::json!({"submitted":true})),
+    )
+        .into_response())
+}

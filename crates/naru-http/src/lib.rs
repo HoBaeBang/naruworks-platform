@@ -103,6 +103,14 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/docs/documents/{id}",
             get(routes::docs::get_document).patch(routes::docs::rename_document),
         )
+        .route(
+            "/api/v1/docs/documents/{id}/forms/{source}",
+            get(routes::docs::form_settings).put(routes::docs::configure_form),
+        )
+        .route(
+            "/api/v1/docs/forms/{publication}",
+            get(routes::docs::read_form).post(routes::docs::submit_form),
+        )
         .route("/api/v1/docs/home", get(routes::docs::docs_home))
         .route(
             "/api/v1/docs/getting-started",

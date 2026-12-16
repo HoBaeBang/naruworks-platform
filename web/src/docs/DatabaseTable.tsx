@@ -18,6 +18,7 @@ import { sourceActive } from './SourceLinks';
 import { TableSummary, ColorMark } from './TableSummary';
 import { ScheduleViews } from './ScheduleViews';
 import { CardViews } from './CardViews';
+import { FormBuilder } from './FormBuilder';
 import { TableViews } from './TableViews';
 import './database.css';
 
@@ -247,6 +248,10 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
             </span>
             {embedded && view.canEdit && current.sourceId && (
               <InlineRow sourceId={current.sourceId} view={view} ready={ready} />
+            )}
+            {view.isOwner && view.canEdit && !structureLocked && current.sourceId && current.titlePropertyId && (
+              <FormBuilder key={current.sourceId} source={current} sessionId={view.sessionId} ready={ready}
+                path={'/docs/documents/' + documentId + '/forms/' + current.sourceId} />
             )}
             {canManage && current.sourceId && (
               <DatabaseDisplay source={current} view={view} ready={ready} />

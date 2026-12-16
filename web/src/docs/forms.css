@@ -1,0 +1,114 @@
+dialog:has(.form-builder) {
+  width: min(94vw, 640px);
+  max-height: 92dvh;
+}
+.form-builder,
+.member-form {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  overflow-wrap: anywhere;
+  text-align: left;
+  font-size: 15px;
+}
+.member-form {
+  margin: clamp(14px, 5vw, 60px) auto;
+  width: min(94%, 590px);
+  padding: clamp(20px, 4vw, 40px);
+  background: var(--nw-bg-surface);
+  border: 1px solid var(--nw-border-subtle);
+  border-top: 5px solid var(--nw-accent-primary);
+  border-radius: 18px;
+  gap: 24px;
+}
+.member-form.received {
+  justify-items: center;
+}
+.member-form h2 {
+  margin: 12px 0;
+  font-size: 26px;
+}
+.form-builder .member-form {
+  margin: 0;
+  width: 100%;
+}
+:is(.member-form, .form-builder) :is(p, small) {
+  white-space: pre-wrap;
+  color: var(--nw-text-secondary);
+}
+:is(.member-form, .form-builder) [role='alert'] {
+  color: var(--nw-status-danger);
+}
+:is(.member-form, .form-builder) :is(label, legend) {
+  display: grid;
+  gap: 7px;
+  font-weight: 550;
+}
+:is(.member-form, .form-builder) :is(input:not([type='checkbox']), textarea, select) {
+  min-width: 0;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--nw-border-strong);
+  background: var(--nw-bg-surface);
+  color: var(--nw-text-primary);
+  font-weight: 400;
+  font-size: 16px;
+  min-height: 42px;
+}
+:is(.member-form, .form-builder) .form-check,
+.form-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.form-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--nw-accent-primary);
+}
+.member-form .form-check {
+  min-height: 36px;
+}
+.member-form fieldset {
+  min-width: 0;
+}
+.form-audience {
+  font-size: 14px;
+  color: var(--nw-accent-text);
+}
+.form-line strong {
+  flex: 1;
+}
+.form-line button:not(.drive-btn) {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 36px;
+  border-radius: 6px;
+}
+.form-line button:disabled,
+.member-form button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.form-line button:not(.drive-btn):hover {
+  background: var(--nw-bg-hover);
+}
+.form-builder section {
+  display: grid;
+  gap: 6px;
+  padding: 10px 14px 14px;
+  background: var(--nw-bg-sidebar);
+  border-radius: 12px;
+}
+@media (max-width: 520px) {
+  dialog:has(.form-builder) {
+    padding: 14px;
+  }
+  .form-builder .form-line strong {
+    flex-basis: 100%;
+  }
+}

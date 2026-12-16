@@ -150,3 +150,34 @@ test('직접 입력한 공개 링크 조각은 일반 로그인 요청에 전달
     '/api/v1/auth/google/start?returnTo=%2F',
   );
 });
+
+test('회원 폼은 로그인 후에만 열고 인증 요청에는 게시 주소를 보내지 않는다', async ({ page }) => {
+  const account = await setup(page);
+  account.signedIn = false;
+  const publication = crypto.randomUUID();
+  let reads = 0;
+  let leaked = false;
+  page.on('request', (req) => {
+    const url = new URL(req.url());
+    if (url.pathname.startsWith('/api/v1/auth/') && (req.url() + JSON.stringify(req.headers())).includes(publication))
+      leaked = true;
+  });
+  await page.route('**/api/v1/catalog/services', (route) => route.fulfill({
+    json: { revision: 'true', sessionId: 'session', items: [{ id: '2', categoryId: '1', slug: 'naru-docs', name: '나루닥스' }] },
+  }));
+  await page.route('**/api/v1/docs/forms/*', (route) => {
+    reads++;
+    return route.fulfill({ json: {
+      title: '참가 신청', description: '', version: crypto.randomUUID(),
+      questions: [{ kind: 'title', required: true, label: '신청자', options: [] }],
+    } });
+  });
+  await page.goto('/docs/forms#' + publication);
+  await expect(page.locator('.google')).toBeVisible();
+  expect(reads).toBe(0);
+  await page.locator('.google').click();
+  await expect(page.getByLabel('신청자')).toBeVisible();
+  expect(new URL(page.url()).hash.slice(1) === publication).toBe(true);
+  expect(leaked).toBe(false);
+  expect(await page.evaluate(() => sessionStorage.getItem('naru.publicLogin') === null)).toBe(true);
+});

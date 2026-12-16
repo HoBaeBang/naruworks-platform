@@ -457,6 +457,7 @@ enum Suite {
     DatabaseCalendar,
     DatabaseCharts,
     ChartCreator,
+    DatabaseForms,
     DatabaseDashboard,
     DatabaseInline,
     Concurrency,
@@ -673,6 +674,17 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     } else {
         None
     };
+    if matches!(suite, Suite::DatabaseForms) {
+        let respondent = Client::new(pool, &key, Uuid::new_v4()).await;
+        sqlx::query(
+            "INSERT INTO member_settings(member_id,language,theme) VALUES ($1,'en','dark')",
+        )
+        .bind(respondent.member)
+        .execute(pool)
+        .await
+        .unwrap();
+        config["respondent"] = json!(respondent.cookie);
+    }
     if matches!(suite, Suite::GettingStarted) {
         let ko = Client::new(pool, &key, Uuid::new_v4()).await;
         let en = Client::new(pool, &key, Uuid::new_v4()).await;
@@ -789,6 +801,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 | Suite::DatabaseOptions
                 | Suite::DatabaseFiles
                 | Suite::DatabaseDashboard
+                | Suite::DatabaseForms
                 | Suite::ChartCreator
                 | Suite::DatabaseCharts
                 | Suite::DatabaseCalendar
@@ -843,4 +856,11 @@ async fn browser_live_getting_started() {
 async fn browser_live_chart_creator() {
     assert!(std::env::var("DATABASE_URL").is_ok());
     super::isolated(async |pool, fixture| run(pool, fixture, Suite::ChartCreator).await).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_database_forms() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    super::isolated(async |pool, fixture| run(pool, fixture, Suite::DatabaseForms).await).await;
 }

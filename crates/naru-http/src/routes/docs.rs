@@ -892,7 +892,7 @@ pub struct ViewWidget {
 #[derive(ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ViewSettings {
-    /// table, list, gallery, board, calendar, timeline, bar, line, donut, number 또는 dashboard.
+    /// table, list, gallery, board, calendar, timeline, map, bar, line, donut, number 또는 dashboard.
     /// board에는 상태·단일 선택 속성이 필요하며, 차트 네 종류는 첫 집계를 지표로 사용한다.
     pub kind: String,
     pub name: String,
@@ -903,6 +903,8 @@ pub struct ViewSettings {
     pub group_by: Option<Uuid>,
     /// calendar와 timeline에서만 날짜·기간 속성 ID를 지정한다.
     pub date_by: Option<Uuid>,
+    /// map에서만 위치·장소 속성 ID를 지정한다.
+    pub location_by: Option<Uuid>,
     #[schema(required = false)]
     pub aggregates: Vec<ViewRule>,
     #[schema(required = false)]
@@ -930,7 +932,7 @@ pub enum DatabaseCommand {
         view_id: Option<Uuid>,
         shared: bool,
         #[schema(value_type=ViewSettings)]
-        settings: naru_core::application::docs::ViewSettings,
+        settings: Box<naru_core::application::docs::ViewSettings>,
     },
     DeleteView {
         #[serde(rename = "viewId")]
@@ -1096,7 +1098,7 @@ impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
             } => Self::SaveView {
                 view_id,
                 shared,
-                settings,
+                settings: *settings,
             },
             DatabaseCommand::DeleteView {
                 view_id,

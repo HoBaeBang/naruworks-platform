@@ -65,6 +65,9 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
   const missingMetric = removed || aggregates.length === 0;
   const board = settings.kind === 'board';
   const schedule = settings.kind === 'calendar' || settings.kind === 'timeline';
+  const map = settings.kind === 'map';
+  const locations = fields.filter(p => p.kind === 'location' || p.kind === 'place');
+  const location = locations.find(p => p.id === settings.locationBy);
   const dates = fields.filter(p => p.kind === 'date' || p.kind === 'dateRange');
   const date = dates.find(p => p.id === settings.dateBy);
   const lanes = fields.filter(p => p.kind === 'status' || p.kind === 'select');
@@ -73,7 +76,8 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
     const lane = basis ?? lanes.find(p => p.kind === 'status') ?? lanes[0];
     const dateBy = kind === 'calendar' || kind === 'timeline'
       ? (schedule ? date?.id : dates[0]?.id) : undefined;
-    const next = { ...settings, kind, dateBy, widgets: undefined };
+    const locationBy = kind === 'map' ? locations[0]?.id : undefined;
+    const next = { ...settings, kind, dateBy, locationBy, widgets: undefined };
     const lost = dashboard ? settings.widgets?.[0]?.aggregate === undefined : removed;
     markRemoved(lost);
     if (kind === 'dashboard' || (!chart && isChart(kind))) {
@@ -89,7 +93,7 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
   };
   const incomplete = dashboard && (!settings.widgets?.length || settings.widgets.length > 8 ||
     settings.widgets.some(w => w.aggregate === undefined || !aggregates[w.aggregate]));
-  const missing = incomplete || (chart && missingMetric) || (board && !basis) || (schedule && !date);
+  const missing = incomplete || (chart && missingMetric) || (board && !basis) || (schedule && !date) || (map && !location);
   const invalidRules = [...filters, ...colors].some(rule => !validRule(fields.find(f => f.id === rule.propertyId)!, rule));
   const invalid = missing || invalidRules;
   const { i18n } = useTranslation();
@@ -100,7 +104,7 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
   const count = filters.length + sorts.length + extra;
   const canModify = current && view.canEdit && (!current.shared || canShare);
   const clear = () => set({ ...blank, name: settings.name, kind: settings.kind, dateBy: settings.dateBy,
-    widgets: settings.widgets, aggregates: dashboard ? aggregates : chart && !missingMetric ? aggregates.slice(0, 1) : undefined, groupBy: board ? groupBy : undefined });
+    locationBy: settings.locationBy, widgets: settings.widgets, aggregates: dashboard ? aggregates : chart && !missingMetric ? aggregates.slice(0, 1) : undefined, groupBy: board ? groupBy : undefined });
   const edit = (group: 'filters' | 'sorts' | 'colors' | 'aggregates', index: number, rule?: ViewRule) => {
     if (group === 'aggregates' && index === 0) markRemoved(!rule);
     const rules = [...(settings[group] ?? [])];
@@ -189,6 +193,7 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
           {Object.entries(chartLabels).map(([kind, names]) =>
             <option value={kind} key={kind}>{names[lang === 'en' ? 1 : 0]}</option>)}
           <option value="dashboard">{label('대시보드', 'Dashboard')}</option>
+          <option value="map">{label('지도', 'Map')}</option>
         </select>
         <label className="db-search">
           <Search aria-hidden size={16} />
@@ -220,6 +225,18 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
           ? label('보드 기준을 다시 선택해 주세요.', 'Select a board column again.')
           : label('보드에는 상태나 단일 선택 속성이 필요합니다. 원본에서 속성을 추가해 주세요.',
             'Add a status or single-select property to the source to use the board.')}</p>}
+      </div>}
+      {map && <div className="db-board-basis">
+        {locations.length > 0 && <label>{label('핀 기준', 'Pin property')}
+          <select aria-label={label('핀 기준', 'Pin property')} value={location?.id ?? ''}
+            onChange={e => set({ ...settings, locationBy: e.target.value })}>
+            {!location && <option value="" disabled>{label('선택하세요', 'Select')}</option>}
+            {locations.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>}
+        {!location && <p role="status">{locations.length
+          ? label('핀 기준을 다시 선택해 주세요.', 'Select a pin property again.')
+          : label('원본에서 위치나 장소 속성을 추가해 주세요.', 'Add a location or place property to the source.')}</p>}
       </div>}
       {schedule && <div className="db-board-basis">
         {dates.length > 0 && <label>{label('날짜 기준', 'Date property')}

@@ -1181,8 +1181,13 @@ async fn docs_database_view_cards_upgrade() {
 }
 
 #[tokio::test]
+async fn docs_database_view_map_upgrade() {
+    isolated_at(Some(20261216000002), database_views::upgrade_with_chart).await;
+}
+
+#[tokio::test]
 async fn docs_database_view_dashboard_upgrade() {
-    isolated_at(Some(20261215000022), database_views::dashboard_upgrade).await;
+    isolated_at(Some(20261215000022), database_views::upgrade_with_chart).await;
 }
 
 #[tokio::test]

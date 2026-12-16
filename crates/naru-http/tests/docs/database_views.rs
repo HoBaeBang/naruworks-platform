@@ -531,6 +531,59 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
             .count(),
         2
     );
+    for (kind, name) in [("location", "집결 지점"), ("place", "행사장")] {
+        check(
+            &owner,
+            db,
+            action(json!({"action":"createProperty","kind":kind,"name":name})),
+            200,
+        )
+        .await;
+    }
+    let point = property(db, "집결 지점").await;
+    let place = property(db, "행사장").await;
+    let mut map = settings.clone();
+    map["name"] = json!("행사 지도");
+    map["kind"] = json!("map");
+    check(&owner, db, save(true, &map), 422).await;
+    for id in [&cost, &other_field] {
+        map["locationBy"] = json!(id);
+        check(&owner, db, save(true, &map), 422).await;
+    }
+    map["locationBy"] = json!(place);
+    let mut wrong = map.clone();
+    wrong["kind"] = json!("table");
+    check(&owner, db, save(true, &wrong), 422).await;
+    let mut my_map = map.clone();
+    my_map["locationBy"] = json!(point);
+    my_map["name"] = json!("개인 지도");
+    check(&guest, db, save(false, &my_map), 200).await;
+    let private_map = views(&guest)
+        .await
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(private_map["settings"], my_map);
+    check(&owner, db, save(true, &map), 200).await;
+    let pin_access = |mode: &str| {
+        action(json!({
+            "action":"setColumnAccess", "propertyId":point, "memberId":guest.member, "mode":mode
+        }))
+    };
+    check(&owner, db, pin_access("hidden"), 200).await;
+    assert!(!views(&guest).await.to_string().contains("지도"));
+    check(&guest, db, save(false, &my_map), 422).await;
+    check(&owner, db, pin_access("inherit"), 200).await;
+    let venue = "전시장\n90,-180";
+    check(
+        &owner,
+        db,
+        action(json!({"action":"setValue","propertyId":place,"rowId":first,"value":venue})),
+        200,
+    )
+    .await;
     for data in [false, true] {
         let copy = Uuid::new_v4();
         check(
@@ -542,7 +595,13 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         .await;
         let snapshot = read(&guest, copy).await;
         let copied = &page(&snapshot, copy)["views"];
-        assert_eq!(copied.as_array().unwrap().len(), 5);
+        assert_eq!(copied.as_array().unwrap().len(), 6);
+        assert_eq!(copied[5]["settings"]["kind"], "map");
+        assert_eq!(
+            copied[5]["settings"]["locationBy"],
+            property(copy, "행사장").await
+        );
+        assert_ne!(copied[5]["settings"]["locationBy"], place);
         assert_eq!(copied[4]["settings"]["widgets"], dashboard["widgets"]);
         assert_eq!(
             copied[4]["settings"]["aggregates"][0]["propertyId"],
@@ -579,6 +638,10 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
             .iter()
             .find(|p| p["parentId"] == json!(copy) && p["title"] == "개막");
         if data {
+            assert_eq!(
+                copied_row.unwrap()["values"][property(copy, "행사장").await.as_str()],
+                venue
+            );
             assert_eq!(
                 copied_row.unwrap()["values"][property(copy, "운영 기간").await.as_str()],
                 dates
@@ -649,6 +712,20 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     assert_eq!(saved_views[4]["settings"], dashboard);
     assert!(!saved.to_string().contains("개인 현황판"));
     assert!(!saved.to_string().contains("개인 대시보드 검색어"));
+    assert_eq!(saved_views[5]["settings"], map);
+    assert!(!saved.to_string().contains("개인 지도"));
+    check(&guest, db, delete(&private_map), 200).await;
+    check(
+        &owner,
+        db,
+        action(json!({"action":"deleteProperty","propertyId":place,"confirm":true})),
+        200,
+    )
+    .await;
+    let maps = views(&owner).await;
+    assert!(maps[5]["settings"]["locationBy"].is_null());
+    check(&owner, db, save(true, &maps[5]["settings"]), 422).await;
+    check(&owner, db, delete(&maps[5]), 200).await;
     check(&guest, db, delete(&guest_dashboard), 200).await;
     check(&guest, db, delete(&private_chart), 200).await;
     check(&guest, db, delete(&private_plan), 200).await;
@@ -894,7 +971,7 @@ pub(super) async fn calendar_upgrade(pool: &PgPool, fixture: Fixture) {
     upgrade_from(pool, fixture, true, "gallery").await;
 }
 
-pub(super) async fn dashboard_upgrade(pool: &PgPool, fixture: Fixture) {
+pub(super) async fn upgrade_with_chart(pool: &PgPool, fixture: Fixture) {
     upgrade_from(pool, fixture, true, "bar").await;
 }
 

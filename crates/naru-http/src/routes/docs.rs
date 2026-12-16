@@ -300,6 +300,10 @@ pub struct AutomationInfo {
     pub template_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due_minute: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notify: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignee_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub template_changed: bool,
     pub argument: String,
@@ -1097,6 +1101,9 @@ pub enum DatabaseCommand {
         template_id: Option<Uuid>,
         #[serde(rename = "dueMinute")]
         due_minute: Option<i32>,
+        notify: Option<String>,
+        #[serde(rename = "assigneeId")]
+        assignee_id: Option<Uuid>,
         #[serde(default)]
         argument: String,
     },
@@ -1346,6 +1353,8 @@ impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
                 field_id,
                 template_id,
                 due_minute,
+                notify,
+                assignee_id,
                 argument,
             } => Self::SaveAutomation {
                 rule_id,
@@ -1354,6 +1363,8 @@ impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
                 field_id,
                 template_id,
                 due_minute,
+                notify,
+                assignee_id,
                 argument,
             },
             DatabaseCommand::ChangeAutomation {
@@ -2293,6 +2304,87 @@ pub struct StartGuide {
 #[serde(deny_unknown_fields)]
 pub struct Favorite {
     favorite: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NoticeItem {
+    id: Uuid,
+    page_id: Uuid,
+    kind: String,
+    at: String,
+    read: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Inbox {
+    items: Vec<NoticeItem>,
+    unread: i64,
+    more: bool,
+    session_id: Uuid,
+}
+
+#[derive(Deserialize)]
+pub struct NoticeQuery {
+    #[serde(default)]
+    offset: u32,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NoticePageLink {
+    page_id: Uuid,
+}
+
+#[utoipa::path(get,path="/api/v1/docs/documents/{id}/notifications",tag="docs",params(("id"=Uuid,Path),("offset"=Option<u32>,Query)),responses((status=200,body=Inbox,description="본인이 지금 열 수 있는 알림과 미확인 수")))]
+pub async fn notices(
+    State(state): State<AppState>,
+    session: PollingSession,
+    Path(id): Path<Uuid>,
+    Query(query): Query<NoticeQuery>,
+) -> Result<Response, ApiError> {
+    let page = repository(state, &session.request_id)?
+        .notices(access(id, &session.context), query.offset)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(Inbox {
+            items: page
+                .items
+                .into_iter()
+                .map(|item| NoticeItem {
+                    id: item.id,
+                    page_id: item.page_id,
+                    kind: item.kind,
+                    at: item.at,
+                    read: item.read,
+                })
+                .collect(),
+            unread: page.unread,
+            more: page.more,
+            session_id: session.context.session.id,
+        }),
+    )
+        .into_response())
+}
+
+#[utoipa::path(put,path="/api/v1/docs/documents/{id}/notifications/{notice}/read",tag="docs",params(("id"=Uuid,Path),("notice"=Uuid,Path)),responses((status=200,body=NoticePageLink,description="본인의 알림 읽음과 권한을 확인한 행 페이지")))]
+pub async fn read_notice(
+    State(state): State<AppState>,
+    session: CsrfVerifiedSession,
+    Path((id, notice)): Path<(Uuid, Uuid)>,
+) -> Result<Response, ApiError> {
+    let page_id = repository(state, &session.request_id)?
+        .read_notice(access(id, &session.context), notice)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(NoticePageLink { page_id }),
+    )
+        .into_response())
 }
 
 #[utoipa::path(get,path="/api/v1/docs/home",tag="docs",responses((status=200,body=DocsHome,description="최초 이용 여부와 접근 가능한 최근 문서·즐겨찾기")))]

@@ -61,6 +61,9 @@ export default function Automations({ source, view, ready, seq, close }: Props) 
   const added = label('행 추가', 'Row added');
   const due = label('날짜 도래', 'Date reached');
   const create = label('템플릿으로 새 행 만들기', 'Create row from template');
+  const notify = label('내부 알림', 'Internal notification');
+  const creator = label('규칙 저장자', 'Rule creator');
+  const assignees = properties.filter(p => p.kind === 'assignee');
   const updateRow = label('같은 행 수정', 'Update this row');
   const changed = label('속성 변경', 'Property changed');
   return createPortal(<Modal title={title} close={() => { if (!saving) close(); }}>
@@ -83,6 +86,7 @@ export default function Automations({ source, view, ready, seq, close }: Props) 
               const byDate = e.target.value.startsWith('due-');
               const watchId = e.target.value.replace(/^due-/, '') || undefined;
               edit({ ...draft, watchId, dueMinute: byDate ? 540 : undefined,
+                ...(!watchId && draft.notify ? { notify: 'creator' as const, assigneeId: undefined } : {}),
                 templateId: byDate ? undefined : draft.templateId,
                 ...(watchId === draft.fieldId ? { fieldId: '', argument: '' } : {}) });
             }}>
@@ -107,14 +111,28 @@ export default function Automations({ source, view, ready, seq, close }: Props) 
         <ArrowDown size={18} aria-hidden />
         <fieldset disabled={saving}>
           <legend>{label('실행 동작', 'Action')}</legend>
-          {!scheduled && <label>{label('작업 선택', 'Choose action')}
-            <select value={draft.templateId !== undefined ? 'create' : 'update'} onChange={e =>
-              edit({ ...draft, fieldId: undefined, argument: '', templateId: e.target.value === 'create' ? templates[0]?.id ?? '' : undefined })}>
+          <label>{label('작업 선택', 'Choose action')}
+            <select value={draft.notify ? 'notify' : draft.templateId !== undefined ? 'create' : 'update'} onChange={e =>
+              edit({ ...draft, fieldId: undefined, argument: '', templateId: e.target.value === 'create' ? templates[0]?.id ?? '' : undefined,
+                notify: e.target.value === 'notify' ? 'creator' : undefined, assigneeId: undefined })}>
               <option value="update">{updateRow}</option>
-              <option value="create">{create}</option>
+              {!scheduled && <option value="create">{create}</option>}
+              <option value="notify">{notify}</option>
             </select>
-          </label>}
-          {draft.templateId !== undefined ? <>
+          </label>
+          {draft.notify ? <>
+            <label>{label('받는 사람', 'Recipient')}
+              <select value={draft.assigneeId ?? ''} onChange={e => edit({ ...draft,
+                notify: e.target.value ? 'assignee' : 'creator', assigneeId: e.target.value || undefined })}>
+                <option value="">{creator} · {label('저장하면 나에게', 'Me when I save')}</option>
+                {draft.watchId && assignees.map(p =>
+                  <option key={p.id} value={p.id}>{p.name} · {label('해당 행 담당자', 'Row assignee')}</option>)}
+              </select>
+            </label>
+            <small>{draft.watchId ? label('해당 행과 관련 열을 볼 수 있는 회원의 문서 알림함으로만 보냅니다.',
+              'Only members with access to the row and relevant fields receive a notification in this document.')
+              : label('새 행에는 담당자가 없어 규칙 저장자에게 보냅니다.', 'New rows have no assignee. The rule creator receives the notification.')}</small>
+          </> : draft.templateId !== undefined ? <>
             {templates.length ? <label>{label('행 템플릿 선택', 'Choose row template')}
               <select required value={draft.templateId} onChange={e => edit({ ...draft, templateId: e.target.value })}>
                 {templates.map(t => <option value={t.id} key={t.id}>{t.name}</option>)}
@@ -134,7 +152,7 @@ export default function Automations({ source, view, ready, seq, close }: Props) 
           'Saving uses your permissions. The most recently saved rule runs last. Results never trigger other rules.')}</small>
         <div className="drive-controls">
           <button type="button" className="drive-btn" onClick={close} disabled={saving}>{label('취소', 'Cancel')}</button>
-          <button className="drive-btn primary" disabled={blocked || !draft.name.trim() || (!draft.argument && !draft.templateId) || (scheduled && !time)}>
+          <button className="drive-btn primary" disabled={blocked || !draft.name.trim() || (!draft.argument && !draft.templateId && !draft.notify) || (scheduled && !time)}>
             {label('규칙 저장', 'Save rule')}</button>
         </div>
       </form> : rule && <>
@@ -148,13 +166,14 @@ export default function Automations({ source, view, ready, seq, close }: Props) 
             {rule.paused ? label('일시 정지됨', 'Paused') : label('사용 중', 'Active')}</strong>
           <span>{rule.dueMinute !== undefined ? watch?.name + ' · ' + due + ' · ' + clock(rule.dueMinute) + ' KST'
             : watch ? watch.name + ' · ' + changed : added}</span>
-          {template ? <span>{create} → {template.name}</span> : <span>{field?.name} → {display}</span>}
+          {rule.notify ? <span>{notify} → {rule.assigneeId ? assignees.find(p => p.id === rule.assigneeId)?.name : creator}</span>
+            : template ? <span>{create} → {template.name}</span> : <span>{field?.name} → {display}</span>}
           {rule.templateChanged && <small>{label('템플릿이 변경되었습니다. 규칙을 다시 저장한 뒤 재개하세요.',
             'Template changed. Save the rule again before resuming.')}</small>}
         </section>
         {removing ? <>
-          <p>{label('규칙과 실행 이력을 삭제할까요? 이미 변경한 값은 유지됩니다.',
-            'Delete this rule and its history? Existing values will stay.')}</p>
+          <p>{label('규칙과 실행 이력, 보낸 알림을 삭제할까요? 이미 변경한 값은 유지됩니다.',
+            'Delete this rule, its history and its notifications? Existing values will stay.')}</p>
           <div className="drive-controls">
             <button className="drive-btn" disabled={saving} onClick={() => confirm(false)}>{label('취소', 'Cancel')}</button>
             <button className="drive-btn primary" disabled={blocked} onClick={() => change('remove')}>{label('삭제 확인', 'Confirm deletion')}</button>
@@ -167,7 +186,7 @@ export default function Automations({ source, view, ready, seq, close }: Props) 
               <button className="drive-btn" disabled={saving} onClick={() => {
                 setTime(clock(rule.dueMinute ?? 540));
                 edit({ name: rule.name, watchId: rule.watchId, fieldId: rule.fieldId, argument: rule.argument,
-                  templateId: rule.templateId, dueMinute: rule.dueMinute });
+                  notify: rule.notify, assigneeId: rule.assigneeId, templateId: rule.templateId, dueMinute: rule.dueMinute });
               }}>{label('편집', 'Edit')}</button>
               <button className="drive-btn" disabled={blocked || rule.templateChanged} onClick={() => change(rule.paused ? 'resume' : 'pause')}>
                 {rule.paused ? label('재개', 'Resume') : label('일시 정지', 'Pause')}</button>

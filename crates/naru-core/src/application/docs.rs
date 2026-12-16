@@ -45,6 +45,19 @@ pub struct HomeDocument {
     pub favorite: bool,
 }
 
+pub struct Notice {
+    pub id: Uuid,
+    pub page_id: Uuid,
+    pub kind: String,
+    pub at: String,
+    pub read: bool,
+}
+pub struct NoticePage {
+    pub items: Vec<Notice>,
+    pub unread: i64,
+    pub more: bool,
+}
+
 pub struct DocsHome {
     pub first_visit: bool,
     pub documents: Vec<HomeDocument>,
@@ -246,6 +259,10 @@ pub enum DatabaseChange {
         template_id: Option<Uuid>,
         #[serde(skip_serializing_if = "Option::is_none")]
         due_minute: Option<i32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        notify: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        assignee_id: Option<Uuid>,
         argument: String,
     },
     ChangeAutomation {
@@ -454,6 +471,10 @@ pub struct Automation {
     pub template_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due_minute: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notify: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignee_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub template_changed: bool,
     pub argument: String,
@@ -1067,6 +1088,9 @@ pub trait DocsRepository: Send + Sync {
         query: &str,
     ) -> Result<Vec<MentionTarget>, DomainError>;
     async fn home(&self, session: &SessionRecord) -> Result<DocsHome, DomainError>;
+    async fn notices(&self, access: DocumentAccess, offset: u32)
+    -> Result<NoticePage, DomainError>;
+    async fn read_notice(&self, access: DocumentAccess, notice: Uuid) -> Result<Uuid, DomainError>;
     async fn favorite(&self, access: DocumentAccess, favorite: bool) -> Result<(), DomainError>;
     async fn start(
         &self,

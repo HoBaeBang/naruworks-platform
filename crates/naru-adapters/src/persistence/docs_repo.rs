@@ -20,6 +20,8 @@ mod columns;
 pub mod docs_repeat;
 #[path = "docs_forms.rs"]
 mod forms;
+#[path = "docs_notifications.rs"]
+mod notifications;
 #[path = "docs_rows.rs"]
 mod rows;
 use naru_core::application::docs::forms as form;
@@ -491,6 +493,26 @@ impl DocsRepository for PgDocsRepository {
         let result = home::load(&mut tx, session.member_id).await?;
         tx.commit().await.map_err(db_error)?;
         Ok(result)
+    }
+
+    async fn notices(
+        &self,
+        access: DocumentAccess,
+        offset: u32,
+    ) -> Result<naru_core::application::docs::NoticePage, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        self.authorize_document(&mut tx, access, false).await?;
+        let items = notifications::list(&mut tx, access, offset).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(items)
+    }
+
+    async fn read_notice(&self, access: DocumentAccess, notice: Uuid) -> Result<Uuid, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        self.authorize_document(&mut tx, access, false).await?;
+        let page = notifications::read(&mut tx, access, notice).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(page)
     }
 
     async fn favorite(&self, access: DocumentAccess, favorite: bool) -> Result<(), DomainError> {

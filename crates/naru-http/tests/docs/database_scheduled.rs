@@ -299,48 +299,7 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         .await
         .unwrap()
     };
-    if let Ok(bin) = std::env::var("DOCS_TEST_WORKER_BIN") {
-        let schema: String = sqlx::query_scalar("SELECT current_schema()")
-            .fetch_one(pool)
-            .await
-            .unwrap();
-        assert!(schema.starts_with("docs_test_"));
-        let mut url = std::env::var("DATABASE_URL").unwrap();
-        url.push(if url.contains('?') { '&' } else { '?' });
-        url.push_str(&format!("options=-csearch_path%3D{schema}"));
-        let check = PgPool::connect(&url).await.unwrap();
-        assert_eq!(
-            sqlx::query_scalar::<_, String>("SELECT current_schema()")
-                .fetch_one(&check)
-                .await
-                .unwrap(),
-            schema
-        );
-        check.close().await;
-        let n = count().await;
-        for _ in 0..2 {
-            let mut worker = tokio::process::Command::new(&bin)
-                .env("DATABASE_URL", &url)
-                .env("NARU_STORAGE_ROOT", &root)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap();
-            for _ in 0..50 {
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                if count().await == n + 1 {
-                    break;
-                }
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-            assert!(worker.try_wait().unwrap().is_none());
-            worker.kill().await.unwrap();
-            assert_eq!(count().await, n + 1);
-        }
-    } else {
-        tick(pool).await.unwrap();
-    }
+    run_worker(pool, &root, count).await;
     assert_eq!(count().await, 4);
     // 자동 생성한 행에 들어간 날짜 기본값은 새 예약을 실행하지 않는다.
     assert_eq!(execute(&owner,change(json!({"action":"saveRowTemplate","templateId":tid,"name":"점검표","title":"안내","body":"","fields":[{"propertyId":day,"value":"{{date}}"}]}))).await,200);
@@ -398,4 +357,53 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     tick(pool).await.unwrap();
     assert_eq!(count().await, 0);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+pub(super) async fn run_worker(
+    pool: &PgPool,
+    root: &std::path::Path,
+    count: impl AsyncFn() -> i64,
+) {
+    if let Ok(bin) = std::env::var("DOCS_TEST_WORKER_BIN") {
+        let schema: String = sqlx::query_scalar("SELECT current_schema()")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert!(schema.starts_with("docs_test_"));
+        let mut url = std::env::var("DATABASE_URL").unwrap();
+        url.push(if url.contains('?') { '&' } else { '?' });
+        url.push_str(&format!("options=-csearch_path%3D{schema}"));
+        let check = PgPool::connect(&url).await.unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, String>("SELECT current_schema()")
+                .fetch_one(&check)
+                .await
+                .unwrap(),
+            schema
+        );
+        check.close().await;
+        let n = count().await;
+        for _ in 0..2 {
+            let mut worker = tokio::process::Command::new(&bin)
+                .env("DATABASE_URL", &url)
+                .env("NARU_STORAGE_ROOT", root)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            for _ in 0..50 {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                if count().await == n + 1 {
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            assert!(worker.try_wait().unwrap().is_none());
+            worker.kill().await.unwrap();
+            assert_eq!(count().await, n + 1);
+        }
+    } else {
+        tick(pool).await.unwrap();
+    }
 }

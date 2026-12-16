@@ -99,6 +99,8 @@ pub(super) async fn load(
             template_id: a.get("template_id"),
             template_changed: a.get("template_changed"),
             due_minute: a.get("due_minute"),
+            notify: a.get("notify"),
+            assignee_id: a.get("assignee_id"),
             argument: a.get("value"),
             paused: a.get("paused"),
             mine: a.get::<Uuid, _>("member_id") == actor,
@@ -153,6 +155,8 @@ pub(super) async fn edit(
         field_id,
         template_id,
         due_minute,
+        notify,
+        assignee_id,
         argument,
         ..
     } = change
@@ -162,13 +166,27 @@ pub(super) async fn edit(
             || name.chars().count() > 80
             || raw.contains(char::is_control)
             || (field_id.is_some() && watch_id == field_id)
-            || field_id.is_some() == template_id.is_some()
+            || [field_id.is_some(), template_id.is_some(), notify.is_some()]
+                .into_iter()
+                .filter(|v| *v)
+                .count()
+                != 1
+            || !matches!(
+                (notify.as_deref(), assignee_id),
+                (None | Some("creator"), None) | (Some("assignee"), Some(_))
+            )
+            || (assignee_id.is_some() && watch_id.is_none())
         {
             return Err(invalid());
         }
         if id.is_none() && sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM docs_automations WHERE document_id=$1 AND source_id=$2 OFFSET 31)")
             .bind(doc).bind(source).fetch_one(&mut **tx).await.map_err(db_error)?{return Err(invalid())}
-        let (kind, option, template_seq) = if let Some(template) = template_id {
+        let (kind, option, template_seq) = if notify.is_some() {
+            if !argument.is_empty() {
+                return Err(invalid());
+            }
+            (None, None, None)
+        } else if let Some(template) = template_id {
             if !argument.is_empty() || due_minute.is_some() {
                 return Err(invalid());
             }
@@ -202,16 +220,16 @@ pub(super) async fn edit(
             return Err(invalid());
         }
         sqlx::query("INSERT INTO docs_automations(document_id,source_id,id,member_id,defined_seq,name,watch_id,watch_kind,field_id,field_kind,argument,option_id,
-             template_id,template_seq,due_minute,eligible_from)
+             template_id,template_seq,due_minute,eligible_from,notify,assignee_id)
              VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,
-                 CASE WHEN $15::int IS NOT NULL THEN (now() AT TIME ZONE 'Asia/Seoul')::date END)
+                 CASE WHEN $15::int IS NOT NULL THEN (now() AT TIME ZONE 'Asia/Seoul')::date END,$16,$17)
              ON CONFLICT(document_id,source_id,id) DO UPDATE SET member_id=excluded.member_id,defined_seq=excluded.defined_seq,
              name=excluded.name,watch_id=excluded.watch_id,watch_kind=excluded.watch_kind,field_id=excluded.field_id,
              field_kind=excluded.field_kind,argument=excluded.argument,option_id=excluded.option_id,
              template_id=excluded.template_id,template_seq=excluded.template_seq,
-             due_minute=excluded.due_minute,eligible_from=excluded.eligible_from,last_deferred_at=NULL")
+             due_minute=excluded.due_minute,eligible_from=excluded.eligible_from,last_deferred_at=NULL,notify=excluded.notify,assignee_id=excluded.assignee_id")
              .bind(doc).bind(source).bind(id.unwrap_or_else(Uuid::new_v4)).bind(access.member_id).bind(seq).bind(name)
-             .bind(watch_id).bind(watch_kind).bind(field_id).bind(kind).bind(if option.is_some(){""}else{argument}).bind(option).bind(template_id).bind(template_seq).bind(due_minute)
+             .bind(watch_id).bind(watch_kind).bind(field_id).bind(kind).bind(if option.is_some(){""}else{argument}).bind(option).bind(template_id).bind(template_seq).bind(due_minute).bind(notify).bind(assignee_id)
              .execute(&mut **tx).await.map_err(|e|if e.as_database_error().is_some_and(|d|d.is_foreign_key_violation()){invalid()}else{db_error(e)})?;
         return Ok(());
     }
@@ -317,7 +335,7 @@ async fn attempt(
     due_on: Option<NaiveDate>,
 ) -> Result<(), DomainError> {
     let mut savepoint = tx.begin().await.map_err(db_error)?;
-    let (failure, created) = match execute(&mut savepoint, rule, row, actor, seq).await {
+    let (failure, created) = match execute(&mut savepoint, rule, row, actor, event, seq).await {
         Ok(created) => {
             savepoint.commit().await.map_err(db_error)?;
             (None, created)
@@ -335,7 +353,7 @@ async fn attempt(
         }
     };
     // 같은 사건에서 더 늦게 성공한 규칙의 값을 과거 실패 재시도로 덮어쓰지 않는다.
-    if failure.is_none() && created.is_none() && event == seq {
+    if failure.is_none() && rule.get::<Option<Uuid>, _>("field_id").is_some() && event == seq {
         sqlx::query("UPDATE docs_automation_runs h SET superseded=true FROM docs_automations a
             WHERE h.document_id=$1 AND h.source_id=$2 AND h.event_seq=$3 AND h.failure IS NOT NULL
               AND a.document_id=h.document_id AND a.source_id=h.source_id AND a.id=h.rule_id AND a.field_id=$4")
@@ -368,6 +386,7 @@ async fn execute(
     rule: &PgRow,
     row: Uuid,
     actor: Option<Uuid>,
+    event: i64,
     seq: i64,
 ) -> Result<Option<Uuid>, DomainError> {
     let doc = rule.get("document_id");
@@ -379,6 +398,10 @@ async fn execute(
         return Err(resync());
     }
     row_templates::authorize(tx, access, &head, page, source, true).await?;
+    if rule.get::<Option<&str>, _>("notify").is_some() {
+        notifications::deliver(tx, rule, row, actor, event, seq).await?;
+        return Ok(None);
+    }
     if let Some(template_id) = rule.get::<Option<Uuid>, _>("template_id") {
         ensure_template(tx, rule).await?;
         // 재시도 시에도 원인 행과 원래 편집자가 접근 가능한 원본만 사용한다.
@@ -511,8 +534,9 @@ pub(in crate::persistence::docs_repo) async fn tick(pool: &PgPool) -> Result<(),
         let row = candidate.get("row_id");
         // 선행 편집이 먼저 확정된 경우 날짜·규칙·일시 정지·기존 이력을 다시 판정한다.
         let Some(job) = sqlx::query(
-            "SELECT * FROM docs_automation_due
-            WHERE document_id=$1 AND source_id=$2 AND id=$3 AND row_id=$4 AND defined_seq=$5",
+            "SELECT a.*,d.page_id,d.date_actor,d.due_date FROM docs_automation_due d JOIN docs_automations a
+             ON a.document_id=d.document_id AND a.source_id=d.source_id AND a.id=d.id
+            WHERE d.document_id=$1 AND d.source_id=$2 AND d.id=$3 AND d.row_id=$4 AND d.defined_seq=$5",
         )
         .bind(doc)
         .bind(source)

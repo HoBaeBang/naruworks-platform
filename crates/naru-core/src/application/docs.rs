@@ -237,6 +237,16 @@ pub struct DatabaseView {
     rename_all_fields = "camelCase"
 )]
 pub enum DatabaseChange {
+    SetRowRepeat {
+        template_id: Uuid,
+        frequency: String,
+        day: i32,
+        minute: i32,
+    },
+    ChangeRowRepeat {
+        template_id: Uuid,
+        transition: String,
+    },
     SaveRowTemplate {
         template_id: Option<Uuid>,
         name: String,
@@ -403,7 +413,23 @@ pub enum DatabaseChange {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct RowRepeat {
+    pub frequency: String,
+    pub day: i32,
+    pub minute: i32,
+    pub state: String,
+    pub next_at: Option<String>,
+    pub last_at: Option<String>,
+    pub failure: Option<String>,
+    pub mine: bool,
+    pub refresh_ms: Option<i64>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct RowTemplate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<RowRepeat>,
     pub id: Uuid,
     pub name: String,
     pub title: String,

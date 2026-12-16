@@ -377,6 +377,20 @@ async fn verify_database_dashboard(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_database_row_repeat() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_database_row_repeat).await;
+}
+
+async fn verify_database_row_repeat(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::DatabaseRowRepeat).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_database_row_templates() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
@@ -533,6 +547,7 @@ enum Suite {
     DatabaseGroups,
     DatabaseCards,
     DatabaseCalendar,
+    DatabaseRowRepeat,
     DatabaseRowTemplates,
     DatabaseSprints,
     DatabaseTasks,
@@ -689,8 +704,32 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         app
     };
     let worker_pool = pool.clone();
+    let testing_repeats = matches!(suite, Suite::DatabaseRowRepeat);
     let worker = tokio::spawn(async move {
+        let mut failed_once = false;
         loop {
+            if testing_repeats {
+                // 처음 저장한 매일 예약의 시각만 앞당겨 첫 시도에 셀 삽입 실패를 주입한다.
+                if !failed_once && sqlx::query("UPDATE docs_row_repeats SET next_at=now() WHERE frequency='daily' AND state='active'")
+                    .execute(&worker_pool).await.unwrap().rows_affected()==1 {
+                    sqlx::query("ALTER TABLE docs_property_values ADD CONSTRAINT reject_first_run CHECK (false) NOT VALID")
+                        .execute(&worker_pool).await.unwrap();
+                    // 브라우저의 읽기 잠금으로 건너뛴 회차는 다음 확인 때 실행한다.
+                    loop {
+                        naru_adapters::persistence::docs_repeat::tick(&worker_pool).await.unwrap();
+                        let failed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM docs_row_repeats WHERE state='failed')")
+                            .fetch_one(&worker_pool).await.unwrap();
+                        if failed {break;}
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    sqlx::query("ALTER TABLE docs_property_values DROP CONSTRAINT reject_first_run")
+                        .execute(&worker_pool).await.unwrap();
+                    failed_once=true;
+                }
+                naru_adapters::persistence::docs_repeat::tick(&worker_pool)
+                    .await
+                    .unwrap();
+            }
             naru_adapters::persistence::docs_packages::tick(&worker_pool, &store)
                 .await
                 .unwrap();
@@ -770,6 +809,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         None
     };
     config["wikiSuite"] = json!(matches!(suite, Suite::Wiki));
+    config["databaseRowRepeatSuite"] = json!(matches!(suite, Suite::DatabaseRowRepeat));
     config["databaseRowTemplatesSuite"] = json!(matches!(suite, Suite::DatabaseRowTemplates));
     config["databaseSprintsSuite"] = json!(matches!(suite, Suite::DatabaseSprints));
     config["databaseTasksSuite"] = json!(matches!(suite, Suite::DatabaseTasks));
@@ -907,6 +947,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 | Suite::DatabaseForms
                 | Suite::ChartCreator
                 | Suite::Wiki
+                | Suite::DatabaseRowRepeat
                 | Suite::DatabaseRowTemplates
                 | Suite::DatabaseSprints
                 | Suite::DatabaseTasks

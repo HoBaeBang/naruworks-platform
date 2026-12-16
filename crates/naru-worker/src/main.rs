@@ -4,7 +4,7 @@ use tracing_subscriber::EnvFilter;
 use naru_adapters::persistence::{check_db_ready, create_pg_pool, drive_revisions, thumbnails};
 use naru_adapters::{
     config::AppConfig,
-    persistence::{docs_packages, expiry},
+    persistence::{docs_packages, docs_repeat, expiry},
     storage::local::LocalObjectStore,
 };
 
@@ -60,6 +60,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
+    let mut repeats = tokio::time::interval(Duration::from_secs(10));
+    repeats.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut packages = tokio::time::interval(Duration::from_secs(10));
     packages.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut ticker = tokio::time::interval(Duration::from_secs(60));
@@ -68,6 +70,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     loop {
         tokio::select! {
+            _ = repeats.tick() => {
+                if docs_repeat::tick(&pool).await.is_err() {
+                    tracing::warn!("나루닥스 반복 예약 확인을 다음 주기에 재시도합니다.");
+                }
+            }
             _ = packages.tick() => {
                 if docs_packages::tick(&pool,&store).await.is_err(){
                     tracing::warn!("나루닥스 복원 파일 작업을 다음 주기에 재시도합니다.");

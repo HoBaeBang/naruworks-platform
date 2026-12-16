@@ -184,6 +184,8 @@ pub(super) async fn database_target(
                 DatabaseChange::SaveView { .. }
                 | DatabaseChange::DeleteView { .. }
                 | DatabaseChange::ChangeRelations { .. }
+                | DatabaseChange::SetRowRepeat { .. }
+                | DatabaseChange::ChangeRowRepeat { .. }
                 | DatabaseChange::SaveRowTemplate { .. }
                 | DatabaseChange::DeleteRowTemplate { .. }
                 | DatabaseChange::ApplyRowTemplate { .. }
@@ -218,6 +220,8 @@ pub(super) async fn database_target(
             if !matches!(
                 change,
                 DatabaseChange::SetInline { inline: false }
+                    | DatabaseChange::SetRowRepeat { .. }
+                    | DatabaseChange::ChangeRowRepeat { .. }
                     | DatabaseChange::SaveRowTemplate { .. }
                     | DatabaseChange::DeleteRowTemplate { .. }
                     | DatabaseChange::ApplyRowTemplate { .. }

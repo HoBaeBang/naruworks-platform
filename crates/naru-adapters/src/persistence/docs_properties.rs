@@ -22,7 +22,7 @@ pub(super) mod records;
 #[path = "docs_relations.rs"]
 pub(super) mod relations;
 #[path = "docs_row_templates.rs"]
-mod row_templates;
+pub(super) mod row_templates;
 #[path = "docs_sprints.rs"]
 mod sprints;
 #[path = "docs_tasks.rs"]
@@ -199,6 +199,9 @@ pub(crate) async fn load(
         actions::load(tx, doc, &scope, &rows, &mut index, &visible).await?;
     }
     row_templates::load(tx, doc, &sources, &visible, &mut index).await?;
+    if let Scope::Page(_, actor, head) = &scope {
+        docs_repeat::load(tx, doc, &sources, &mut index, *actor, head).await?;
+    }
     tasks::load(
         tx,
         doc,

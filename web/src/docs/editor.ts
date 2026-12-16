@@ -1232,9 +1232,12 @@ export function mountEditor(
     let next = watchingWiki ? 15_000 : Infinity;
     for (const item of snapshot.wiki?.assignments ?? [])
       if (item.remainingMs) next = Math.min(next, item.remainingMs);
-    for (const page of snapshot.pages ?? [])
+    for (const page of snapshot.pages ?? []) {
       for (const item of Object.values(page.verifications ?? {}))
         if (item.remainingMs) next = Math.min(next, item.remainingMs);
+      for (const t of page.rowTemplates ?? [])
+        next = Math.min(next, t.repeat?.refreshMs ?? Infinity);
+    }
     if (Number.isFinite(next)) {
       expiryTimer = window.setTimeout(() => {
         checkExpiry = true;

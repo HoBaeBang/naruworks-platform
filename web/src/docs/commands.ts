@@ -45,9 +45,16 @@ export type ViewSettings = {
 };
 export type DatabaseView = { id: string; shared: boolean; missingMetric?: boolean; settings: ViewSettings };
 export type Sprint = { id: string; name: string; startsOn: string; endsOn: string; state: 'planned' | 'active' | 'closed' };
-export type RowTemplate = { id: string; name: string; title: string; body: string; fields: { propertyId: string; value: string }[] };
+export type RowRepeat = {
+  frequency: 'daily' | 'weekly' | 'monthly'; day: number; minute: number;
+  state: 'active' | 'paused' | 'failed'; nextAt: string | null; lastAt: string | null;
+  mine: boolean; failure: 'save' | 'access' | null; refreshMs: number | null;
+};
+export type RowTemplate = { repeat?: RowRepeat; id: string; name: string; title: string; body: string; fields: { propertyId: string; value: string }[] };
 export type DatabaseChange =
-  | ({ action: 'saveRowTemplate'; templateId?: string } & Omit<RowTemplate, 'id'>)
+  | { action: 'setRowRepeat'; templateId: string; frequency: RowRepeat['frequency']; day: number; minute: number }
+  | { action: 'changeRowRepeat'; templateId: string; transition: 'pause' | 'resume' | 'retry' | 'remove' }
+  | ({ action: 'saveRowTemplate'; templateId?: string } & Omit<RowTemplate, 'id' | 'repeat'>)
   | { action: 'deleteRowTemplate'; templateId: string }
   | { action: 'applyRowTemplate'; templateId: string; pageId: string }
   | { action: 'saveSprint'; sprintId?: string; name: string; startsOn: string; endsOn: string }

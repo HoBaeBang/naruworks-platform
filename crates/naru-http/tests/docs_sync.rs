@@ -1162,6 +1162,14 @@ async fn docs_database_calculations() {
     isolated_at(Some(20261215000015), database_calculations::verify).await;
 }
 
+#[path = "docs/database_row_repeat.rs"]
+mod database_row_repeat;
+
+#[tokio::test]
+async fn docs_database_row_repeat() {
+    isolated_at(Some(20261216000008), database_row_repeat::verify).await;
+}
+
 #[path = "docs/database_row_templates.rs"]
 mod database_row_templates;
 

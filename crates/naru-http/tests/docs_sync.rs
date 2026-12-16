@@ -1207,3 +1207,10 @@ async fn docs_home_first_visit_and_permissions() {
 async fn docs_home_existing_documents() {
     isolated_at(Some(20261215000023), home::upgrade).await;
 }
+
+#[path = "docs/database_forms.rs"]
+mod database_forms;
+#[tokio::test]
+async fn docs_database_forms() {
+    isolated(database_forms::verify).await;
+}

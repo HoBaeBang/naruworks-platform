@@ -618,6 +618,13 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 3. 전체·증분 조회와 복원 ZIP에는 남은 규칙의 원래 순번을 현재 집계 배열의 순번으로 바꿔 담는다. 속성 삭제로 규칙이 사라진 위젯은 `aggregate`를 생략한다. 해당 위젯은 비우고 재선택 또는 제거하기 전에는 저장을 막는다. [두 복제 방식](../crates/naru-adapters/src/persistence/docs_duplicate.sql)은 공용 위젯과 순번을 유지하고 복제한 속성 ID로 규칙을 연결한다. 권한 제한으로 조회할 수 없는 보기는 위젯까지 응답에서 제외한다.
 4. [위젯 구성](../web/src/docs/dashboard.ts)은 위젯 순서와 지표가 바뀌면 중복 참조를 합치고 쓰지 않는 집계를 제거한다. [대시보드](../web/src/docs/DashboardView.tsx)는 권한을 통과한 같은 행·그룹의 집계 결과를 공유하고 [차트](../web/src/docs/ChartView.tsx)마다 지정된 지표만 표시한다.
 
+**4.5 내부 회원 폼**
+
+1. [폼 정의](../crates/naru-adapters/migrations/20261216000001_docs_forms.sql)는 문서와 원본의 복합 키에 하나씩 둔다. 원본·인라인·연결 표에서 소유자만 `GET/PUT /api/v1/docs/documents/{id}/forms/{source}`를 사용한다. 저장은 현재 버전을 대조하고 새 버전을 발급한다. 초안에는 게시 주소가 없다. 중지 시 주소를 폐기하고 재게시하면 새 주소를 만든다. 설정·게시 주소는 문서 조회, 복제와 복원 ZIP에 포함하지 않는다.
+2. [회원 화면](../web/src/docs/MemberForm.tsx)은 `/docs/forms`의 주소 조각에서 게시 식별자를 읽는다. 로그인 복귀 시 같은 탭에서만 5분간 복귀 정보를 보관한다. `GET /api/v1/docs/forms/{publication}`은 세션·서비스·소유자·드라이브·상위 페이지·원본 구조 잠금·상위 행과 질문 열 제한을 검사한다. 문서 열람권은 부여하지 않는다. 질문과 선택지는 게시 당시의 속성 유형·선택지와 대조하고, 응답자에게는 문서·원본·행·속성·선택지 ID를 보내지 않는다.
+3. 같은 주소에 CSRF 검증을 거쳐 `POST`한다. [저장소](../crates/naru-adapters/src/persistence/docs_forms.rs)는 문서 잠금 안에서 게시 상태와 버전을 다시 확인한다. 질문 순서대로 보낸 답과 선택지 순번을 기존 셀 명령으로 변환한다. 응답자별 요청 ID와 요청 지문이 같으면 기존 승인을 반환하고, 내용이 다르거나 버전이 오래되면 409로 거절한다.
+4. 새 행 페이지·속성값·계산·변경 이력·문서 순번을 한 트랜잭션에서 갱신한다. 변경 주체는 응답자이며 이력에는 응답 원문 대신 지문만 남긴다. 제출 결과는 성공 여부만 반환하고 문서 열람자에게는 기존 실시간 순번으로 새 행을 반영한다. 비회원 접수는 별도 범위다.
+
 **후속 설계**
 
 - **조회와 계산**　DB 원본·속성·행 페이지와 보기 설정을 분리한다. 동일 원본의 서로 다른 보기에서 같은 행 ID를 쓴다. 관계·수식·롤업의 의존성을 추적해 변경된 값만 다시 계산하고 순환·삭제된 대상을 오류로 표시한다. 지도 공급자나 공동 편집 엔진은 아직 선정하지 않았다.
@@ -638,7 +645,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 | | `sessions` | `id`(PK, `sid`), `member_id`, `credential_digest`(SHA-256), `login_started_at`, `last_activity_at`, `data_restored` |
 | **나루닥스 문서** | `docs_documents` · `docs_blocks` · `docs_attachments` | 드라이브 파일과 루트 문서 연결, 블록 계층·순서·참조, 첨부 객체와 해시 |
 | **편집·복원** | `docs_changes` · `docs_snapshots` | 문서별 순번·변경 ID 중복 방지, 드라이브 버전과 복원 시점 대응 |
-| **DB** | `docs_databases` · `docs_properties` · `docs_rows` · `docs_property_values` · `docs_views` · `docs_view_rules` | 속성·행 페이지·관계·보기·폼 정의, 개인·공용 구분 |
+| **DB** | `docs_databases` · `docs_properties` · `docs_rows` · `docs_property_values` · `docs_views` · `docs_view_rules` · `docs_forms` | 속성·행 페이지·관계·보기·폼 정의, 개인·공용 구분 |
 | **협업** | `docs_access_rules` · `docs_threads` · `docs_suggestions` · `docs_notifications` | 제한 규칙, 댓글·제안 대상과 상태, 구독·알림 |
 | **업무** | `docs_automations` · `docs_runs` | 반복 템플릿·내부 작업의 조건, 실행 주체·중복 방지 키·결과 |
 | **카탈로그** | `categories` | `id`, `name`(UNIQUE, 규격 길이 제한), `sort_order` (초기 시드: 문서·저장소) |
@@ -676,6 +683,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
     - 문서 조회 시 각 블록에 `checked`를 반환한다. `setChecked`는 목표 상태를 불리언으로 보낸다. 같은 `changeId` 재전송은 최초 승인을 반환하고 체크리스트 이외의 대상은 422로 거부한다.
     - `batch`는 `operation.ids`에 선택한 ID를 문서 순서대로 넣고 첫 ID를 `blockId`로 보낸다. `operation.command`는 `up`, `down`, `duplicate`, `delete`를 지원한다. `createdBlockId`는 `null`이다. 클라이언트는 변경 전 기준 순번으로 전체 블록을 다시 조회해 복제본 ID와 순서를 반영한다.
     - 문서 조회의 `undo`와 `redo`는 실행 가능한 대상의 `seq`·`blockId`를 반환하고 대상이 없거나 보기 전용이면 `null`을 반환한다. 취소·다시 실행 요청은 원본 `blockId`, 현재 `baseSeq`, 새 `changeId`와 `operation.action`, `operation.targetSeq`를 보낸다. 응답의 `seq`는 새 승인 순번이고 `createdBlockId`는 `null`이다.
+  - **나루닥스 회원 폼**　소유자 구성은 `GET/PUT /docs/documents/{id}/forms/{source}`, 회원 질문 조회와 제출은 `GET/POST /docs/forms/{publication}`을 사용한다.
   - **나루닥스 첫 문서**　`GET /docs/home`, `POST /docs/getting-started`, `PUT /docs/documents/{id}/favorite`, `GET/PUT /docs/storage-folder`, `GET /docs/templates`, `POST /docs/documents`(선택 항목 `templateId`), `PATCH /docs/documents/{id}`. 드라이브는 파일과 연결된 `documentId`로 연다.
   - **복원 제안**　`POST /docs/documents/{id}/restore`.
   - **추가 설계 대상**　DB·보기·폼·권한·자동화, 댓글·제안·검색·알림, 가져오기·내보내기는 각 단계에서 OpenAPI와 권한별 응답을 먼저 정의한다. 실시간 메시지는 별도로 버전 관리한다.

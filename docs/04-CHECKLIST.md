@@ -36,7 +36,7 @@
 | S-04 나루닥스 | 검증 환경 연결 | 블록 편집·검색, 드라이브 재열기와 복원 ZIP을 지원한다. [#146](https://github.com/HoBaeBang/naruworks-platform/pull/146) 미디어, [#147](https://github.com/HoBaeBang/naruworks-platform/pull/147) 목차, [#152](https://github.com/HoBaeBang/naruworks-platform/pull/152) 하위 페이지, [#155](https://github.com/HoBaeBang/naruworks-platform/pull/155) 발표 모드, [#163](https://github.com/HoBaeBang/naruworks-platform/pull/163) 복제, [#164](https://github.com/HoBaeBang/naruworks-platform/pull/164) 잠금·보관·휴지통과 복원의 검증 범위는 4.3에 기록했다. |
 | S-04D DB와 업무 | 일부 검증 | 전체 페이지 DB와 기본 속성, 복제, 구조 잠금, 원본별 편집 권한과 회원별 [열 제한](https://github.com/HoBaeBang/naruworks-platform/pull/174)·[행 제한](https://github.com/HoBaeBang/naruworks-platform/pull/175)을 검증했다. 세부 결과는 4.4에 기록하고 남은 항목은 4.4~4.5에서 추적한다. |
 | S-04C 협업과 기록 | 일부 검증 | [#154](https://github.com/HoBaeBang/naruworks-platform/pull/154)에서 기기별 연결 종료와 자동 조회를 검증했다. [#162](https://github.com/HoBaeBang/naruworks-platform/pull/162)의 이동·삭제 경합과 분리 입력 복구는 4.1에 기록했다. 접속자·커서, 댓글·제안·권한과 버전 복원은 4.6에서 추적한다. |
-| S-04F 폼 응답 | 신규 개발 | 4.5에서 폼 제출 전용 경로와 응답자 접근 범위를 검증한다. |
+| S-04F 폼 응답 | 일부 구현 | 회원 폼의 질문 조회·제출과 행 저장을 검증한다. 비회원 접수는 후속 범위다. |
 | S-05 내 드라이브 | 웹 반영 | `/drive/items`의 `breadcrumbs`·`items`·`nextCursor`로 목록을 구성한다. 폴더 생성·수정·이동과 선택 파일 `/view`는 웹 2차에 반영했다. 업로드·다운로드와 휴지통은 웹 3차에서 연결했다. 나루닥스는 `documentId`로 연다. [#150](https://github.com/HoBaeBang/naruworks-platform/pull/150) 업로드 경계와 [#151](https://github.com/HoBaeBang/naruworks-platform/pull/151) 호버용 `/thumbnail`을 검증했다. |
 | S-05S 공유받은 파일 | 웹 반영 | `/drive/shared-with-me`의 `effectiveRole`·`canEdit`·`downloadAllowed`에 따라 보기·편집·다운로드를 나눈다. 일반 텍스트는 `/edit-content`와 `/revisions`로 연결한다. 나루닥스는 별도 변경 경로를 사용한다. |
 | S-06 휴지통 | 웹 반영 | `DELETE /drive/items/{itemId}`, `/drive/trash`, `/drive/trash/{itemId}/restore`를 사용한다. 남은 날짜와 원래 위치는 서버 값을 쓴다. 만료 배치는 아래 Slice 2 검사로 확인한다. |
@@ -222,9 +222,9 @@
 
 [4.1 통합 검사](#41-문서-모델과-동시-편집-검증)의 임시 PostgreSQL 스키마에서만 나루닥스를 활성화한다. [새 문서](assets/first/create.png) → [편집](assets/first/editor.png) → [모바일 재열기](assets/first/mobile.png)를 확인한다. 운영 노출과 기존 문서 이관은 4.7에서 진행한다.
 
-- [ ] `FR-DOC-002` · `DOC-C2`　[첫 방문](assets/docs-start/start.png)에서 한·영 계정별로 폴더 확인 후 제목 없이 한 번만 생성하고 연다. 취소·빈 문서·일반 템플릿과 드라이브·공유·직접 주소에서는 안내 문서를 만들지 않는다.
-- [ ] `DOC-C1`　[홈 통합 검사](../crates/naru-http/tests/docs/home.rs)로 이전 스키마의 문서·제목 보존, 회원 분리, 중복 요청·실패 롤백, 권한 회수·서비스 숨김·상위 폴더 삭제를 검증한다. 영구 삭제 후 자동 생성되지 않고, 도움말 사본이 원본과 독립적인지 확인한다.
-- [ ] `DOC-B3·B4` · `DOC-C1`　[브라우저 검사](../web/tests/docs/getting-started.mjs)로 문장과 체크 항목 편집·자동 저장, 모바일 트리, 보드 이동과 표 값 수정, 캘린더·타임라인, 차트와 대시보드 합계, 최근 문서·즐겨찾기와 재열기를 검증한다. 격리된 PostgreSQL에서 `cargo test -p naru-http --test docs_sync docs_home`과 `cargo test -p naru-http --test docs_sync browser_live_getting_started -- --ignored`를 실행한다.
+- [x] [#195](https://github.com/HoBaeBang/naruworks-platform/pull/195) `FR-DOC-002` · `DOC-C2`　[첫 방문](assets/docs-start/start.png)에서 한·영 계정별로 폴더 확인 후 제목 없이 한 번만 생성하고 열었다. 취소·빈 문서·일반 템플릿과 드라이브·공유·직접 주소에서는 안내 문서가 생성되지 않음을 확인했다.
+- [x] [#195](https://github.com/HoBaeBang/naruworks-platform/pull/195) `DOC-C1`　[홈 통합 검사](../crates/naru-http/tests/docs/home.rs)로 이전 스키마의 문서·제목 보존, 회원 분리, 중복 요청·실패 롤백, 권한 회수·서비스 숨김·상위 폴더 삭제를 검증했다. 영구 삭제 후 자동 생성되지 않고, 도움말 사본이 원본과 독립적인지 확인했다.
+- [x] [#195](https://github.com/HoBaeBang/naruworks-platform/pull/195) `DOC-B3·B4` · `DOC-C1`　[브라우저 검사](../web/tests/docs/getting-started.mjs)로 문장과 체크 항목 편집·자동 저장, 모바일 트리, 보드 이동과 표 값 수정, 캘린더·타임라인, 차트와 대시보드 합계, 최근 문서·즐겨찾기와 재열기를 검증했다. 격리된 PostgreSQL에서 `cargo test -p naru-http --test docs_sync docs_home`과 `cargo test -p naru-http --test docs_sync browser_live_getting_started -- --ignored`를 실행했다.
 - [x] `FR-DOC-002`　S-03에서 기본 폴더 제안·생성·선택·취소를 확인한다. 변경은 신규 문서만 대상으로 하며 기존 문서·공유받은 문서에는 폴더 선택을 강제하지 않는다.
 - [x] `FR-DOC-003` · `FR-DRV-005`　S-04에서 제목과 여러 줄의 본문을 저장한다. S-05에서 같은 문서 ID·제목·본문·승인 순번을 확인하고 언어·테마 변경 후 새로고침한다. 공통 저장 처리의 응답 유실 재시도와 충돌 보류는 4.1에서 검증한다.
 - [x] [편집 화면](assets/packages/editor.png)과 [모바일 화면](assets/packages/mobile.png)에서 소유자 복원 ZIP을 확인한다. 실제 브라우저에서 다운로드, 저장 승인 응답 유실 후 같은 ID 재시도, 모의 충돌 응답에 따른 보류와 ZIP 비활성화를 확인한다.
@@ -343,8 +343,11 @@
 
 [#193](https://github.com/HoBaeBang/naruworks-platform/pull/193)에서 [막대·선·도넛·숫자 차트](../web/tests/docs/database-charts.mjs)의 개인·공용 저장과 재열기, 원본·인라인·연결한 표의 동기화, 모바일 행·열 권한 회수를 검증했다. [수치 시험](../web/tests/docs/chart.spec.ts)과 [통합 시험](../crates/naru-http/tests/docs/database_views.rs)에서 긴 십진수와 비중, 삭제한 지표의 재선택, 이행·복제와 복원 ZIP을 확인했다. `DOC-B3`·`DOC-B4`·`DOC-B6`는 후속 검증이 남아 있다.
 
-- [ ] `DOC-B3·B4`　[차트 만들기 검사](../web/tests/docs/chart-creator.mjs)에서 원본·인라인·연결한 표의 진입, 네 가지 유형과 실제 집계, 빈 표·행 수, 키보드·Esc·모바일 다크 모드, 검색·필터·정렬 유지와 공용 검색어 제외를 확인한다. 개인·공용 저장과 재열기, 중복 제출과 오류 재시도, 구조·페이지 잠금, 읽기 전용 임시 적용, 행 회수도 확인한다.
-- [ ] `DOC-B3·B4`　[기존 차트 검사](../web/tests/docs/database-charts.mjs)에서 음수 도넛, 열 권한 변경 중 검색어·이름 초안과 미리보기 제거, 지표 삭제 시 열려 있던 만들기 창의 종료를 검증한다. 격리된 PostgreSQL과 Chromium에서 `cargo test -p naru-http --test docs_sync -- --ignored --exact browser::browser_live_chart_creator browser::browser_live_database_charts --test-threads=1`을 실행한다.
+[#194](https://github.com/HoBaeBang/naruworks-platform/pull/194)에서 [대시보드 검사](../web/tests/docs/database-dashboard.mjs)로 인라인 표의 위젯 구성과 집계, 개인·공용 보기, 연결 표의 순서·필터 공유와 두 기기 갱신을 확인했다. 열 권한 회수 중 초안 제거와 지표 삭제 후 재선택도 검증했다.
+
+- [x] [#196](https://github.com/HoBaeBang/naruworks-platform/pull/196) `DOC-B3·B4`　[차트 만들기 검사](../web/tests/docs/chart-creator.mjs)에서 원본·인라인·연결한 표의 진입, 네 가지 유형과 실제 집계, 빈 표·행 수, 키보드·Esc·모바일 다크 모드, 검색·필터·정렬 유지와 공용 검색어 제외를 확인했다. 개인·공용 저장과 재열기, 중복 제출과 오류 재시도, 구조·페이지 잠금, 읽기 전용 임시 적용, 행 회수도 확인했다.
+- [x] [#196](https://github.com/HoBaeBang/naruworks-platform/pull/196) `DOC-B3·B4`　[기존 차트 검사](../web/tests/docs/database-charts.mjs)에서 음수 도넛, 열 권한 변경 중 검색어·이름 초안과 미리보기 제거, 지표 삭제 시 열려 있던 만들기 창의 종료를 검증했다. 격리된 PostgreSQL과 Chromium에서 `cargo test -p naru-http --test docs_sync -- --ignored --exact browser::browser_live_chart_creator browser::browser_live_database_charts --test-threads=1`을 실행했다.
+- [ ] `DOC-B3·B4`　S-04F [회원 폼 검사](../web/tests/docs/database-forms.mjs)에서 원본·인라인·연결한 표의 구성, 미리보기, 게시·중지, 모바일 다크 모드 영어 제출, 응답 유실 후 재시도와 한 행의 실시간 반영·재열기를 확인한다. [통합 시험](../crates/naru-http/tests/docs/database_forms.rs)에서 질문과 선택지 제한, 동시 제출, 변경 이력, 권한 회수와 전체 롤백을 검증한다. 격리된 PostgreSQL에서 `cargo test -p naru-http --test docs_sync docs_database_forms`와 `cargo test -p naru-http --test docs_sync browser_live_database_forms -- --ignored`를 실행한다.
 - [ ] `DOC-B3`　표·보드·목록·갤러리·캘린더·타임라인·차트·대시보드·폼·지도·피드와 위키 홈을 모두 연다. 개인·공용 보기, 검색·필터·그룹·정렬·집계·조건부 색 저장을 검증한다.
 - [ ] `DOC-B4`　보드 상태 변경과 달력·타임라인 일정 이동을 다른 보기에서 대조한다. 차트 유형과 위젯·지도 핀·피드 반응을 검증한다. 피드 댓글은 4.6에서 통합 확인한다.
 - [ ] `DOC-B4`　S-04F 내부·링크 응답을 행으로 저장하고 중복 제출 방지, 링크 회수, 다른 응답과 DB 원본 접근 차단을 검증한다.

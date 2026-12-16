@@ -1,6 +1,8 @@
 use crate::domain::auth::SessionRecord;
 use crate::domain::error::DomainError;
 use async_trait::async_trait;
+#[path = "docs_forms.rs"]
+pub mod forms;
 use uuid::Uuid;
 
 #[derive(Clone, Copy)]
@@ -808,6 +810,23 @@ pub struct AssigneeChoice {
 
 #[async_trait]
 pub trait DocsRepository: Send + Sync {
+    async fn manage_form(
+        &self,
+        access: DocumentAccess,
+        source: Uuid,
+        update: Option<forms::Configure>,
+    ) -> Result<Option<forms::Settings>, DomainError>;
+    async fn read_form(
+        &self,
+        session: &SessionRecord,
+        publication: Uuid,
+    ) -> Result<forms::Form, DomainError>;
+    async fn submit_form(
+        &self,
+        session: &SessionRecord,
+        publication: Uuid,
+        submission: forms::Submission,
+    ) -> Result<(), DomainError>;
     async fn upload(
         &self,
         access: DocumentAccess,

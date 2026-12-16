@@ -1,3 +1,4 @@
+import { remember,remembered } from './synced';
 import { slashSearch } from './slash';
 import type { Paste } from './paste';
 import type { Markdown } from './markdown';
@@ -110,6 +111,7 @@ export type PageOperation =
   | { action: 'renamePage'; title: string }
   | { action: 'movePage'; parentId: string | null; position: number };
 export type Operation =
+  | import('./synced').SyncOperation
   | import('./layout').LayoutOperation
   | PageOperation
   | { action: 'setBookmark'; title: string; url: string }
@@ -154,6 +156,7 @@ function neighbor(list: Paragraph[], index: number, step: 1 | -1) {
 }
 
 export function controls(
+  documentId:string,
   editor: HTMLElement,
   ordered: () => Paragraph[],
   issue: (p: Paragraph, op: Operation) => void,
@@ -209,6 +212,7 @@ export function controls(
       op:
         | Operation
         | SourceKind
+        | 'remember'
         | 'select'
         | 'mention'
         | 'table'
@@ -218,6 +222,10 @@ export function controls(
         | 'bookmark',
       disabled = false,
     ) {
+      if (
+        p.row.dataset.kind === 'synced' &&
+        (typeof op === 'string' || !['move','delete','add','duplicate'].includes(op.action))
+      ) return;
       const el = button('', name);
       aliases.set(el, terms.get(name) ?? [name]);
       const marker = document.createElement('span');
@@ -262,6 +270,7 @@ export function controls(
         el.dataset.selected = 'true';
       el.onclick = () => {
         close();
+        if (op === 'remember') return remember(documentId, p);
         if (op === 'bookmark') return bookmark(p);
         if (op === 'video' || op === 'audio') return pick(p, op + '/*');
         if (op === 'file') return pick(p);
@@ -336,6 +345,16 @@ export function controls(
       { action: 'convert', kind: 'divider' },
       Boolean(p.text) || list[index + 1]?.parentId === p.id,
     );
+    if (p.row.dataset.kind === 'paragraph') {
+      const source = remembered(documentId);
+      option('↗', command('동기화 원본 선택', 'Select sync source'), 'remember');
+      option(
+        '↔',
+        command('동기화 연결', 'Link synced block'),
+        { action: 'linkSynced', source },
+        !empty || !source || source === p.id,
+      );
+    }
     option('◫', command('다단 배치', 'Columns', '2단'), { action: 'wrapColumns' }, !!p.parentId);
     option('▤', command('탭 묶음', 'Tabs', '탭'), { action: 'wrapTabs' }, !!p.parentId);
     const panel = list.find((row) => row.id === p.parentId && isLayout(row.row.dataset.kind));

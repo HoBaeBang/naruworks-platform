@@ -1,3 +1,4 @@
+import { syncedView } from './synced';
 import { layouts } from './layout';
 import { tocView, updateToc } from './toc';
 import { bookmarkView } from './bookmarks';
@@ -131,7 +132,8 @@ export function contentBlocks(
       old?.remove();
       p.view.dom.hidden = p.leaf;
       let marker: HTMLElement;
-      if (isSource(kind)) marker = sourceView(p, kind, editable, openSource);
+      if (kind === 'synced') marker = syncedView(p, editable, issue, locked);
+      else if (isSource(kind)) marker = sourceView(p, kind, editable, openSource);
       else if (kind === 'bookmark') marker = bookmarkView(p, editable, openBookmark);
       else if (kind === 'attachment' && p.attachment) {
         const file = p.attachment;

@@ -2,6 +2,7 @@ import { visibility } from './visibility.mjs';
 import { devices } from './devices.mjs';
 import { concurrency } from './concurrency.mjs';
 import { pages } from './pages.mjs';
+import { synced } from './synced.mjs';
 import { layout } from './layout.mjs';
 import { toc } from './toc.mjs';
 import { media } from './media.mjs';
@@ -510,6 +511,8 @@ try {
       );
       expect(res.ok()).toBe(true);
     });
+  } else if (input.syncedSuite) {
+    await synced(await open(input.owner),url + '/docs/' + input.doc,step,()=>open(input.guest,true));
   } else if (input.layoutSuite) {
     await layout(await open(input.owner),url + '/docs/' + input.doc,step,()=>open(input.guest,true));
   } else if (input.tocSuite) {
@@ -556,7 +559,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:public-forms|database-forms|getting-started|visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|database-notices|database-scheduled|database-automations|database-row-repeat|database-options|database-fields|database-locations|database-files|database-sources|database-relations|database-dashboard|chart-creator|wiki|database-feed|database-map|database-charts|database-calendar|database-cards|database-groups|database-views|database-actions|database-calculations|database-inline|database-order|database-records|database-assignees|database-rows|database-columns|database-access|database-copy|properties|structure|layout|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
+      /(?:public-forms|database-forms|getting-started|visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|database-notices|database-scheduled|database-automations|database-row-repeat|database-options|database-fields|database-locations|database-files|database-sources|database-relations|database-dashboard|chart-creator|wiki|database-feed|database-map|database-charts|database-calendar|database-cards|database-groups|database-views|database-actions|database-calculations|database-inline|database-order|database-records|database-assignees|database-rows|database-columns|database-access|database-copy|properties|structure|synced|layout|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

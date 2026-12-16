@@ -1,0 +1,57 @@
+.doc-synced {
+  margin-block: 16px;
+  padding: 14px 18px;
+  background: var(--nw-bg-sidebar);
+  border-inline-start: 3px solid var(--nw-accent-text);
+  border-radius: 4px 14px 14px 4px;
+  overflow-wrap: anywhere;
+  color: var(--nw-text-secondary);
+}
+.doc-synced .sync-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+.doc-synced strong,
+.sync-note {
+  color: var(--nw-accent-text);
+}
+.doc-synced a {
+  flex: 1;
+  min-width: min(120px, 100%);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.doc-synced button {
+  font-size: 14px;
+  padding: 4px 10px;
+  background: var(--nw-bg-surface);
+  border-radius: 8px;
+  border: 1px solid var(--nw-border-subtle);
+}
+.doc-synced button:hover {
+  color: var(--nw-accent-text);
+}
+.doc-synced .sync-text {
+  white-space: pre-wrap;
+  color: var(--nw-text-primary);
+}
+.doc-synced textarea {
+  width: 100%;
+  padding: 10px;
+  color: var(--nw-text-primary);
+  background: var(--nw-bg-surface);
+  border: 1px solid var(--nw-border-subtle);
+  border-radius: 8px;
+  display: block;
+  margin-block: 10px;
+}
+.doc-synced button + button {
+  margin-inline-start: 4px;
+}
+.doc-synced [role='alert'] {
+  font-size: 14px;
+}

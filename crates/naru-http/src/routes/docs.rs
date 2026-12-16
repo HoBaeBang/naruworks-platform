@@ -58,6 +58,8 @@ pub struct ImageInfo {
 #[serde(rename_all = "camelCase")]
 pub struct Block {
     #[serde(skip_serializing_if = "Option::is_none")]
+    synced: Option<SyncedSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     media: Option<MediaInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     image: Option<ImageInfo>,
@@ -76,9 +78,22 @@ pub struct Block {
     last_seq: i64,
 }
 
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncedSource {
+    id: Uuid,
+    page_id: Option<Uuid>,
+    editable: bool,
+}
+
 impl From<naru_core::application::docs::Paragraph> for Block {
     fn from(b: naru_core::application::docs::Paragraph) -> Self {
         Block {
+            synced: b.synced.map(|(id, page_id, editable)| SyncedSource {
+                id,
+                page_id,
+                editable,
+            }),
             block_id: b.id,
             media: b.media.map(|m| MediaInfo {
                 mime: m.mime,
@@ -1673,6 +1688,18 @@ impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockCommand {
+    LinkSynced {
+        source: Uuid,
+    },
+    DetachSynced {
+        source: Uuid,
+    },
+    EditSynced {
+        source: Uuid,
+        start: i32,
+        end: i32,
+        text: String,
+    },
     WrapColumns,
     WrapTabs,
     AddPanel {
@@ -2055,6 +2082,19 @@ pub async fn edit_block(
         BlockCommand::Split { offset } => BlockOperation::Split { offset },
         BlockCommand::Delete => BlockOperation::Delete,
         BlockCommand::Move { position } => BlockOperation::Move { position },
+        BlockCommand::LinkSynced { source } => BlockOperation::LinkSynced { source },
+        BlockCommand::DetachSynced { source } => BlockOperation::DetachSynced { source },
+        BlockCommand::EditSynced {
+            source,
+            start,
+            end,
+            text,
+        } => BlockOperation::EditSynced {
+            source,
+            start,
+            end,
+            text,
+        },
         BlockCommand::WrapColumns => BlockOperation::WrapColumns,
         BlockCommand::WrapTabs => BlockOperation::WrapTabs,
         BlockCommand::AddPanel { name } => BlockOperation::AddPanel { name },

@@ -38,7 +38,8 @@ impl PgDocsRepository {
         let operation = serde_json::to_string(&change.operation).map_err(|_| invalid())?;
         // 셀 원문을 변경 이력에 중복 저장하지 않는다. 기존 이력의 재전송도 허용한다.
         let wiki = wiki::handles(&change.operation);
-        let fingerprint = (wiki || matches!(
+        let source = synced::authorize(&mut tx, access, &head, &change.operation).await?;
+        let fingerprint = (source.is_some() || wiki || matches!(
             &change.operation,
             BlockOperation::Database {
                 change: DatabaseChange::SaveView { .. }
@@ -75,7 +76,7 @@ impl PgDocsRepository {
                 .chain_update(change.change_id.as_bytes())
                 .chain_update(operation.as_bytes())
                 .finalize();
-            serde_json::json!({"action": if wiki {"wiki"} else {"database"},"sha256":hex::encode(digest)}).to_string()
+            serde_json::json!({"action": if source.is_some() {"synced"} else if wiki {"wiki"} else {"database"},"sha256":hex::encode(digest)}).to_string()
         });
         let recorded = fingerprint.as_deref().unwrap_or(&operation);
         if let Some(row) = sqlx::query(
@@ -133,6 +134,7 @@ impl PgDocsRepository {
 
         let seq = head.head_seq + 1;
         let created_block_id;
+        let mut history_access = access;
         let mut previous = None;
         let body: String;
         let page_command = wiki
@@ -212,6 +214,25 @@ impl PgDocsRepository {
                     .await
                     .map_err(db_error)?
                     .unwrap_or_default();
+        } else if let Some(target) = source {
+            let edited = matches!(change.operation, BlockOperation::EditSynced { .. });
+            if edited {
+                history_access.page_id = target.page;
+            }
+            let original = if edited { target.id } else { change.block_id };
+            previous =
+                Some(history::capture(&mut tx, history_access, &[original], seq, None).await?);
+            synced::apply(
+                &mut tx,
+                access,
+                seq,
+                change.block_id,
+                target,
+                &change.operation,
+            )
+            .await?;
+            created_block_id = None;
+            body = String::new();
         } else if let BlockOperation::Replace(request) = &change.operation {
             created_block_id = None;
             let (text, before) =
@@ -278,8 +299,8 @@ impl PgDocsRepository {
             .bind(change.base_seq).bind(&body).bind(Sha256::digest(body.as_bytes()).to_vec())
             .bind(recorded).bind(created_block_id).bind(access.page_id).execute(&mut *tx).await.map_err(db_error)?;
         if let Some(before) = previous {
-            let after = history::capture(&mut tx, access, &[], seq, None).await?;
-            history::record(&mut tx, access, seq, before, after).await?;
+            let after = history::capture(&mut tx, history_access, &[], seq, None).await?;
+            history::record(&mut tx, history_access, seq, before, after).await?;
         }
         sqlx::query("UPDATE drive_items SET updated_at=now() WHERE id=$1")
             .bind(file)
@@ -471,6 +492,18 @@ async fn apply_command(
     let mut body: String = row.get("body");
     let kind: String = row.get("kind");
 
+    if kind == "synced"
+        && !matches!(
+            operation,
+            BlockOperation::Duplicate
+                | BlockOperation::Move { .. }
+                | BlockOperation::Delete
+                | BlockOperation::Batch { .. }
+                | BlockOperation::Add
+        )
+    {
+        return Err(synced::invalid());
+    }
     if matches!(kind.as_str(), "columns" | "tabs" | "column" | "tab")
         && !matches!(
             operation,
@@ -666,6 +699,7 @@ async fn apply_command(
                             | "table"
                             | "attachment"
                             | "bookmark"
+                            | "synced"
                             | "columns"
                             | "tabs"
                             | "column"

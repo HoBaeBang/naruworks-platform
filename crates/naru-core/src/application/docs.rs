@@ -742,6 +742,7 @@ pub struct Media {
 }
 
 pub struct Paragraph {
+    pub synced: Option<(Uuid, Option<Uuid>, bool)>,
     pub media: Option<Media>,
     pub image: Option<ImageDescription>,
     pub attachment: Option<Attachment>,
@@ -767,6 +768,18 @@ pub struct FormatRange {
 #[derive(serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum BlockOperation {
+    LinkSynced {
+        source: Uuid,
+    },
+    DetachSynced {
+        source: Uuid,
+    },
+    EditSynced {
+        source: Uuid,
+        start: i32,
+        end: i32,
+        text: String,
+    },
     WrapColumns,
     WrapTabs,
     AddPanel {

@@ -30,8 +30,16 @@ function Slide({ rows, path }: { rows: Paragraph[]; path: string }) {
   useLayoutEffect(() => {
     const controller = new AbortController();
     const blocks = rows.map((source) => {
-      const p = new Paragraph(host.current!, source.id, source.text, source.seq, false, noop, noop);
-      p.view.updateState(source.view.state);
+      const p = new Paragraph(
+        host.current!,
+        source.id,
+        source.row.dataset.kind === 'synced' ? '' : source.text,
+        source.seq,
+        false,
+        noop,
+        noop,
+      );
+      if (source.row.dataset.kind !== 'synced') p.view.updateState(source.view.state);
       p.nest(source.parentId, source.depth);
       p.checked = source.checked;
       p.cells = source.cells;

@@ -24,6 +24,8 @@ fn hash(bytes: &[u8]) -> String {
 #[serde(rename_all = "camelCase")]
 struct Block {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    synced_source_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     page_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attachment_id: Option<Uuid>,
@@ -179,6 +181,7 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
             "tabs" => "[탭 묶음]",
             "column" => "단 · ",
             "tab" => "탭 · ",
+            "synced" => "[동기화 참조] ",
             "toc" => "[TOC]",
             "heading1" => "# ",
             "heading2" => "## ",
@@ -404,6 +407,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     .map_err(failed)?
     .into_iter()
     .map(|r| Block {
+        synced_source_id:if r.get::<&str,_>("kind")=="synced"{r.get::<&str,_>("body").parse().ok()}else{None},
         page_id:r.get("page_id"),
         attachment_id:r.get("attachment_id"),
         media:r.get::<Option<sqlx::types::Json<naru_core::application::docs::Media>>,_>("media").map(|j|j.0),

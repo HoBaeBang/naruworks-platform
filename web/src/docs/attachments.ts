@@ -158,7 +158,7 @@ export function bindAttachments(
         reset();
         const list = ordered().filter((p) => !p.row.hidden);
         const p = list.find((p) => p.row.contains(e.target as Node)) ?? list.at(-1);
-        if (!p || isLayout(p.row.dataset.kind) || locked() || !p.view.editable) {
+        if (!p || p.row.dataset.kind==='synced' || isLayout(p.row.dataset.kind) || locked() || !p.view.editable) {
           data.dropEffect = 'none';
           return;
         }

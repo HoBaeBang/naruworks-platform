@@ -268,7 +268,18 @@ pub struct RowReactionInfo {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct TaskLinkInfo {
+    pub related_id: Uuid,
+    pub kind: String,
+    pub date_by: Option<Uuid>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct PageInfo {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schema(value_type=Vec<TaskLinkInfo>)]
+    task_links: Vec<naru_core::application::docs::TaskLink>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[schema(value_type=Vec<RowReactionInfo>)]
     reactions: Vec<naru_core::application::docs::RowReaction>,
@@ -550,6 +561,7 @@ pub async fn get_document(
         .await
         .map_err(|e| ApiError::from_domain(e, request_id))?;
     let page_info = |p: naru_core::application::docs::Page| PageInfo {
+        task_links: p.task_links,
         reactions: p.reactions,
         views: p.views,
         verifications: p.verifications,
@@ -978,6 +990,16 @@ pub struct DatabaseView {
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum DatabaseCommand {
+    SetTaskLink {
+        #[serde(rename = "rowId")]
+        row_id: Uuid,
+        #[serde(rename = "relatedId")]
+        related_id: Uuid,
+        kind: String,
+        #[serde(rename = "dateBy")]
+        date_by: Option<Uuid>,
+        active: bool,
+    },
     SetReaction {
         #[serde(rename = "rowId")]
         row_id: Uuid,
@@ -1149,6 +1171,19 @@ pub enum DatabaseCommand {
 impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
     fn from(command: DatabaseCommand) -> Self {
         match command {
+            DatabaseCommand::SetTaskLink {
+                row_id,
+                related_id,
+                kind,
+                date_by,
+                active,
+            } => Self::SetTaskLink {
+                row_id,
+                related_id,
+                kind,
+                date_by,
+                active,
+            },
             DatabaseCommand::SetReaction {
                 row_id,
                 kind,

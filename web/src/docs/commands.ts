@@ -32,6 +32,7 @@ export type OptionDraft = { id?: string; name: string; stage?: Stage };
 export type PropertyValue = string | boolean | string[];
 export type AccessMode = 'inherit' | 'readOnly' | 'hidden';
 export type ButtonDefinition = { fieldId: string; argument: string; paused: boolean };
+export type TaskLink = { relatedId: string; kind: 'parent' | 'predecessor'; dateBy?: string };
 export type ReactionKind = 'like' | 'heart' | 'celebrate';
 export type RuleColor = 'blue' | 'green' | 'amber' | 'red' | 'purple';
 export type ViewRule = { color?: RuleColor; propertyId: string; operator: string; value: string };
@@ -44,6 +45,7 @@ export type ViewSettings = {
 };
 export type DatabaseView = { id: string; shared: boolean; missingMetric?: boolean; settings: ViewSettings };
 export type DatabaseChange =
+  | ({ action: 'setTaskLink'; rowId: string; active: boolean } & TaskLink)
   | { action: 'setReaction'; rowId: string; kind: ReactionKind; active: boolean }
   | { action: 'saveView'; viewId?: string; shared: boolean; settings: ViewSettings }
   | { action: 'deleteView'; viewId: string; shared: boolean; confirm: true }

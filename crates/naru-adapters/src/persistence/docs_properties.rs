@@ -21,6 +21,8 @@ mod reactions;
 pub(super) mod records;
 #[path = "docs_relations.rs"]
 pub(super) mod relations;
+#[path = "docs_tasks.rs"]
+pub(super) mod tasks;
 #[path = "docs_views.rs"]
 pub(in crate::persistence::docs_repo) mod views;
 
@@ -191,6 +193,15 @@ pub(crate) async fn load(
     }) {
         actions::load(tx, doc, &scope, &rows, &mut index, &visible).await?;
     }
+    tasks::load(
+        tx,
+        doc,
+        &sources,
+        &visible,
+        &mut index,
+        matches!(scope, Scope::Package),
+    )
+    .await?;
     views::load(tx, doc, &scope, &sources, &mut index).await?;
     if rows.is_empty() {
         return Ok(());
@@ -406,7 +417,7 @@ pub(super) async fn apply(
             .bind(source)
             .bind(row_id)
             .bind(property_id)
-            .bind(kind)
+            .bind(&kind)
             .bind(Json(value))
             .execute(&mut **tx)
             .await
@@ -427,6 +438,9 @@ pub(super) async fn apply(
                 > 0
         };
         if changed {
+            if matches!(kind.as_str(), "date" | "dateRange") {
+                tasks::schedule(tx, doc, head, *row_id, *property_id, tasks::Trigger::Cell).await?;
+            }
             sqlx::query("UPDATE docs_rows SET edited_seq=$3,edited_property_id=$4 WHERE document_id=$1 AND id=$2")
                 .bind(doc).bind(row_id).bind(head.head_seq+1).bind(property_id)
                 .execute(&mut **tx).await.map_err(db_error)?;
@@ -598,6 +612,10 @@ pub(super) async fn apply(
             // 보관·휴지통·잠금 행의 값은 연쇄 삭제로도 바꿀 수 없다.
             let blocked: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM (
+                    SELECT document_id,source_id,date_by AS property_id,row_id FROM docs_task_links
+                    UNION ALL
+                    SELECT document_id,source_id,date_by,related_id FROM docs_task_links
+                    UNION ALL
                     SELECT document_id,source_id,property_id,row_id FROM docs_verifications
                     UNION ALL
                     SELECT document_id,source_id,property_id,row_id FROM docs_button_runs

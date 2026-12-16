@@ -16,6 +16,7 @@ import { StructureLock } from './StructureLock';
 import { DatabaseDisplay, InlineRow } from './DatabaseDisplay';
 import { sourceActive } from './SourceLinks';
 import { TableSummary, ColorMark } from './TableSummary';
+import { TaskLinks } from './TaskLinks';
 import { ScheduleViews } from './ScheduleViews';
 import { CardViews } from './CardViews';
 import { FormBuilder } from './FormBuilder';
@@ -233,6 +234,8 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
               </div>
             ))}
           </dl>
+          {source && <TaskLinks key={accessSeq} documentId={documentId} row={current} rows={rows}
+            source={source} view={view} ready={ready} />}
         </>
       ) : (
         <>

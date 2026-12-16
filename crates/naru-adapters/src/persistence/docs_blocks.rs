@@ -44,6 +44,7 @@ impl PgDocsRepository {
                 change: DatabaseChange::SaveView { .. }
                     | DatabaseChange::DeleteView { .. }
                     | DatabaseChange::RunButton { .. }
+                    | DatabaseChange::SetTaskLink { .. }
                     | DatabaseChange::SetReaction { .. }
                     | DatabaseChange::VerifyRow { .. }
                     | DatabaseChange::CancelVerification { .. }
@@ -347,7 +348,7 @@ pub(super) async fn check_database_replay(
                 SetValue {
                     row_id,
                     property_id,
-                    value: PropertyValue::File { .. },
+                    value: PropertyValue::File { .. } | PropertyValue::Text(_),
                 }
                 | ClearValue {
                     row_id,
@@ -363,8 +364,26 @@ pub(super) async fn check_database_replay(
                         *property_id,
                     )
                     .await?;
-                    if matches!(change, SetValue { .. }) && kind != "file" {
+                    if matches!(
+                        change,
+                        SetValue {
+                            value: PropertyValue::File { .. },
+                            ..
+                        }
+                    ) && kind != "file"
+                    {
                         return Err(attachments::invalid());
+                    }
+                    if matches!(kind.as_str(), "date" | "dateRange") {
+                        properties::tasks::schedule(
+                            tx,
+                            doc,
+                            head,
+                            *row_id,
+                            *property_id,
+                            properties::tasks::Trigger::Replay,
+                        )
+                        .await?;
                     }
                 }
                 SetValue { row_id, .. } if *inline || *linked => {

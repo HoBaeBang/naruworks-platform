@@ -86,6 +86,12 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
     INSERT INTO docs_row_limits(document_id,source_id,row_id,member_id,mode,changed_seq)
     SELECT $1,r.source_id,r.dst,c.member_id,c.mode,$5
     FROM row_ids r JOIN docs_row_limits c ON c.document_id=$1 AND c.row_id=r.src
+), new_task_links AS (
+    INSERT INTO docs_task_links(document_id,source_id,row_id,related_id,kind,date_by,date_kind)
+    SELECT $1,r.source_id,r.dst,t.dst,l.kind,p.dst,l.date_kind
+    FROM docs_task_links l JOIN row_ids r ON r.src=l.row_id JOIN row_ids t ON t.src=l.related_id
+    LEFT JOIN properties p ON p.src=l.date_by
+    WHERE l.document_id=$1
 ), new_selections AS (
     INSERT INTO docs_option_values(document_id,source_id,row_id,property_id,kind,option_id)
     SELECT $1,r.source_id,r.dst,o.property_id,o.kind,o.dst

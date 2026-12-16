@@ -377,6 +377,20 @@ async fn verify_database_dashboard(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_database_tasks() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_database_tasks).await;
+}
+
+async fn verify_database_tasks(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::DatabaseTasks).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_database_feed() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
@@ -491,6 +505,7 @@ enum Suite {
     DatabaseGroups,
     DatabaseCards,
     DatabaseCalendar,
+    DatabaseTasks,
     DatabaseFeed,
     DatabaseMap,
     DatabaseCharts,
@@ -725,6 +740,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         None
     };
     config["wikiSuite"] = json!(matches!(suite, Suite::Wiki));
+    config["databaseTasksSuite"] = json!(matches!(suite, Suite::DatabaseTasks));
     config["databaseFeedSuite"] = json!(matches!(suite, Suite::DatabaseFeed));
     config["databaseMapSuite"] = json!(matches!(suite, Suite::DatabaseMap));
     config["publicForms"] = json!(matches!(suite, Suite::PublicForms));
@@ -859,6 +875,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 | Suite::DatabaseForms
                 | Suite::ChartCreator
                 | Suite::Wiki
+                | Suite::DatabaseTasks
                 | Suite::DatabaseFeed
                 | Suite::DatabaseMap
                 | Suite::DatabaseCharts

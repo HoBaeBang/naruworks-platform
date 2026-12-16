@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type CSSP
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { CalendarArrowUp, ChevronLeft, ChevronRight, LockKeyhole, Pencil } from 'lucide-react';
+import { ScheduleRule } from './TaskLinks';
 import { Modal } from '../Common';
 import { sourceActive } from './SourceLinks';
 import { ColorMark, SummaryContent } from './TableSummary';
@@ -209,24 +210,29 @@ function ScheduleDialog({ move, row, basis, view, ready, en, close }: {
 }) {
   const [date, choose] = useState(move.date);
   const [busy, pending] = useState(false);
-  const [failed, fail] = useState(false);
+  const [failure, fail] = useState('');
   const range = basis.kind === 'dateRange';
   const span = readDates(move.before);
   const value = shiftDates(span, date, range);
-  const stale = failed || view.headSeq !== move.seq;
+  const invalid = failure === 'INVALID_TASK_LINK';
+  const stale = Boolean(failure && !invalid) || view.headSeq !== move.seq;
   const disabled = stale || busy || !ready || !value || value === move.before;
   const cancel = () => { if (!busy) close(); };
   return <Modal title={en ? 'Move schedule' : '일정 이동'} close={cancel}>
     <div className="page-form db-form">
       <strong>{row.title} · {basis.name}</strong>
       <p>{move.before ? displayField(basis.kind, move.before) : en ? 'Unscheduled' : '일정 없음'}</p>
+      <ScheduleRule rows={view.pages} row={row} field={basis.id} />
       <label>{en ? 'New start date' : '새 시작일'}
         <input type="date" min="0001-01-01" max="9999-12-31" disabled={busy || stale}
-          value={date} onChange={e => choose(e.target.value)} />
+          value={date} onChange={e => { choose(e.target.value); fail(''); }} />
       </label>
       {value && <p aria-live="polite">{displayField(basis.kind, value)}
         {range && ' · ' + (span ? span.end - span.start + 1 : 1) + (en ? ' d' : '일')}</p>}
       {date && !value && <p role="alert">{en ? 'Date is outside the supported range.' : '이동할 수 있는 날짜 범위를 벗어났습니다.'}</p>}
+      {invalid && !stale && <p role="alert">{en
+        ? 'Start after all predecessors finish and check the date range.'
+        : '선행 작업이 모두 끝난 뒤로 시작일을 정하고 날짜 범위를 확인하세요.'}</p>}
       {stale && !busy && <p role="alert">{en ? 'Check the latest row and try again.' : '최신 행을 확인한 뒤 다시 이동해 주세요.'}</p>}
       <div className="drive-controls">
         <button className="drive-btn" disabled={busy} onClick={cancel}>{en ? 'Cancel' : '취소'}</button>
@@ -235,11 +241,11 @@ function ScheduleDialog({ move, row, basis, view, ready, en, close }: {
           const accepted = view.run({ action: 'database', sourceId: row.sourceId,
             change: { action: 'setValue', rowId: move.id, propertyId: basis.id, value } }, error => {
             pending(false);
-            if (error) fail(true);
+            if (error) fail(error);
             else close(date);
           });
           pending(accepted);
-          fail(!accepted);
+          fail(accepted ? '' : 'NOT_READY');
         }}>{en ? 'Confirm move' : '이동 확인'}</button>
       </div>
     </div>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { ScheduleRule } from './TaskLinks';
 import { Modal } from '../Common';
 import { fieldError, displayField, readLocation, writeLocation } from './propertyFields';
 import { ButtonEditor } from './PropertyAction';
@@ -196,6 +197,9 @@ export function PropertyDialog({
         'Restore or unlock the affected rows before deleting this property.',
       );
     if (error === 'NAME_CONFLICT') return label('이미 있는 속성 이름입니다.', 'Name already used.');
+    if (error === 'INVALID_TASK_LINK')
+      return label('선행 작업이 끝난 다음 날부터 시작할 수 있습니다. 날짜 범위도 확인해 주세요.',
+        'Start after all predecessors finish. Check the date range as well.');
     if (error === 'INVALID_PROPERTY')
       return label('속성 이름과 입력값을 확인해 주세요.', 'Check the property name and value.');
     return label('최신 내용을 불러온 뒤 다시 시도해 주세요.', 'Wait for updates and try again.');
@@ -323,6 +327,9 @@ export function PropertyDialog({
                 ) : relation ? label(
                   '‘' + prop.name + '’과 ‘' + prop.inverseName + '’ 속성 및 양쪽의 모든 연결을 삭제합니다. 행과 본문은 남습니다. 실행 취소할 수 없습니다.',
                   'Remove both properties and all their links? Rows and content will remain. This cannot be undone.',
+                ) : kind === 'date' || kind === 'dateRange' ? label(
+                  '‘' + prop.name + '’ 속성과 모든 행의 해당 값, 이 열에 연동된 선행 관계를 삭제합니다. 실행 취소할 수 없습니다.',
+                  'Deleting “' + prop.name + '” removes its values and linked dependencies. This cannot be undone.',
                 ) : kind in rowRecords ? label(
                   '‘' + prop.name + '’ 속성을 삭제합니다. 이 유형을 다시 추가하면 같은 행 기록을 볼 수 있습니다.',
                   'Remove “' + prop.name + '”? You can add this type again to see the same records.',
@@ -334,6 +341,8 @@ export function PropertyDialog({
             ) : (
               <>
                 {row && <strong>{row.title}</strong>}
+                {row && prop && (kind === 'date' || kind === 'dateRange') &&
+                  <ScheduleRule rows={rows} row={row} field={prop.id} />}
                 {relation && cell && prop ? (
                   !stale && !locked && <RelationPicker property={prop} pages={view.pages} selected={selection}
                     update={ids => { select(ids); fail(''); }} disabled={blocked} />

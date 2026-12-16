@@ -237,6 +237,13 @@ pub struct DatabaseView {
     rename_all_fields = "camelCase"
 )]
 pub enum DatabaseChange {
+    SetTaskLink {
+        row_id: Uuid,
+        related_id: Uuid,
+        kind: String,
+        date_by: Option<Uuid>,
+        active: bool,
+    },
     SetReaction {
         row_id: Uuid,
         kind: String,
@@ -368,6 +375,15 @@ pub enum DatabaseChange {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct TaskLink {
+    pub related_id: Uuid,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date_by: Option<Uuid>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct RowReaction {
     pub kind: String,
     pub count: i64,
@@ -377,6 +393,8 @@ pub struct RowReaction {
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub task_links: Vec<TaskLink>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<RowReaction>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

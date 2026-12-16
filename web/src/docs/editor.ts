@@ -56,6 +56,7 @@ export type Property = {
   readOnly?: boolean;
 };
 export type Page = {
+  taskLinks?: import('./commands').TaskLink[];
   reactions?: { kind: import('./commands').ReactionKind; count: number; mine: boolean }[];
   views?: import('./commands').DatabaseView[];
   verifications?: Record<string, { actor: string; at: string; expiresOn: string; expired: boolean; cancelled: boolean; remainingMs?: number }>;

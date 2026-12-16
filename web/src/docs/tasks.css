@@ -1,0 +1,33 @@
+.db-tasks {
+  margin-block: 20px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--nw-border-subtle);
+}
+.db-task, .db-tasks p, .db-task-rule {
+  font-size: 14px;
+  color: var(--nw-text-muted);
+  line-height: 1.6;
+}
+.db-tasks [role="alert"] { color: var(--nw-status-danger); }
+.db-task {
+  display: grid;
+  grid-template-columns: minmax(90px, 22%) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+}
+.db-task > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.db-task a { color: var(--nw-accent-text); font-size: 15px; }
+.db-task svg { display: inline; vertical-align: middle; }
+.db-task button, .db-task small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.db-task button { min-height: 44px; padding-inline: 6px; border-radius: 6px; }
+.db-task small { padding: 3px 8px; border-radius: 6px; background: var(--nw-bg-sidebar); }
+@media (max-width: 540px) {
+  .db-task { grid-template-columns: 1fr auto; gap: 0 6px; margin-block: 12px; }
+  .db-task button { grid-column: 2; grid-row: 1 / span 2; }
+  .db-task > span { font-size: 13px; }
+}

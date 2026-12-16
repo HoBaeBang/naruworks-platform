@@ -61,6 +61,10 @@ pub(super) async fn verify_pages(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::Pages).await;
 }
 
+pub(super) async fn verify_synced(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Synced).await;
+}
+
 pub(super) async fn verify_layout(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::Layout).await;
 }
@@ -609,6 +613,7 @@ enum Suite {
     DatabaseDashboard,
     DatabaseInline,
     Concurrency,
+    Synced,
     Layout,
     Toc,
     Pages,
@@ -646,7 +651,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     let media_suite = matches!(suite, Suite::Media);
     let presentation = matches!(suite, Suite::Presentation);
     let editor_suite = matches!(suite, Suite::Editor);
-    let toc_suite = matches!(suite, Suite::Toc | Suite::Layout);
+    let toc_suite = matches!(suite, Suite::Toc | Suite::Layout | Suite::Synced);
     let Fixture {
         key,
         owner,
@@ -864,6 +869,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     } else {
         None
     };
+    config["syncedSuite"] = json!(matches!(suite, Suite::Synced));
     config["layoutSuite"] = json!(matches!(suite, Suite::Layout));
     config["wikiSuite"] = json!(matches!(suite, Suite::Wiki));
     config["databaseNoticesSuite"] = json!(matches!(suite, Suite::DatabaseNotices));

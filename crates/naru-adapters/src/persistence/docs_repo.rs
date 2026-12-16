@@ -45,6 +45,8 @@ mod links;
 pub(crate) mod pages;
 #[path = "docs_properties.rs"]
 pub(crate) mod properties;
+#[path = "docs_synced.rs"]
+mod synced;
 use super::drive_repo::PgDriveRepository;
 use super::sharing_repo::PgSharingRepository;
 #[path = "docs_guide.rs"]
@@ -801,8 +803,10 @@ impl DocsRepository for PgDocsRepository {
         } else {
             wiki::load(&mut tx, access, &head, &pages, page_state).await?
         };
-        let full_snapshot = after.is_none_or(|seq| seq < structure_seq);
-        let blocks = sqlx::query(
+        let full_snapshot = after.is_none_or(|seq| seq < structure_seq)
+            || sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM docs_blocks WHERE document_id=$1 AND page_id IS NOT DISTINCT FROM $2 AND kind='synced')")
+            .bind(access.document_id).bind(access.page_id).fetch_one(&mut *tx).await.map_err(db_error)?;
+        let mut blocks:Vec<_> = sqlx::query(
             "SELECT b.id, parent_id, kind, language, checked, marks, cells, body, last_seq, b.image, b.media,
               CASE WHEN a.id IS NOT NULL THEN jsonb_build_object('pdf',a.pdf,'id',a.id,'name',a.name,'size',a.size_bytes,'mime',a.mime,'sha256',a.sha256) END AS attachment
             FROM docs_blocks b LEFT JOIN docs_attachments a ON a.document_id=b.document_id AND a.id=b.attachment_id
@@ -815,6 +819,7 @@ impl DocsRepository for PgDocsRepository {
         .map_err(db_error)?
         .into_iter()
         .map(|r| Paragraph {
+            synced:None,
             media:r.get::<Option<Json<Media>>,_>("media").map(|j|j.0),
             image:r.get::<Option<Json<ImageDescription>>,_>("image").map(|j|j.0),
             attachment:r.get::<Option<Json<Attachment>>,_>("attachment").map(|j|j.0),
@@ -825,6 +830,7 @@ impl DocsRepository for PgDocsRepository {
             last_seq: r.get("last_seq"),
         })
         .collect();
+        synced::resolve(&mut tx, access.document_id, &mut blocks, &pages, &head).await?;
         let (undo, redo) = if head.can_edit
             && !access
                 .page_id
@@ -921,6 +927,9 @@ impl DocsRepository for PgDocsRepository {
                 .await
                 .map_err(db_error)?
                 .ok_or_else(resync)?;
+        if block.get::<&str, _>("kind") == "synced" {
+            return Err(synced::invalid());
+        }
         if block.get::<&str, _>("kind") == "bookmark" {
             return Err(DomainError::Unprocessable {
                 code: "BOOKMARK_TEXT",

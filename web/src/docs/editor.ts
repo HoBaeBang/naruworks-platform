@@ -129,6 +129,7 @@ export type Snapshot = {
   undo: HistoryTarget | null;
   redo: HistoryTarget | null;
   blocks: {
+    synced?:import('./synced').Synced;
     blockId: string;
     parentId: string | null;
     kind: string;
@@ -232,6 +233,7 @@ export function mountEditor(
   );
   const attachments = bindAttachments(editor, ordered, issue, blockLocked, abort.signal);
   const tools = controls(
+    id,
     editor,
     ordered,
     issue,
@@ -426,6 +428,7 @@ export function mountEditor(
     )
       return;
     const kind = source.row.dataset.kind;
+    if(operation.action==='linkSynced' && (source.text||kind!=='paragraph'))return;
     if (operation.action === 'convert' && kind === operation.kind) return;
     if (operation.action === 'convert' && isEmptyBlock(operation.kind) && source.text) return;
     if (operation.action === 'add' || operation.action === 'split' || operation.action === 'attach')
@@ -469,7 +472,7 @@ export function mountEditor(
       const text =
         operation.action === 'split'
           ? source.text.slice(operation.offset)
-          : operation.action === 'duplicate'
+          : operation.action === 'duplicate' && kind !== 'synced'
             ? source.text
             : '';
       const draft = paragraph('', text, head);
@@ -499,6 +502,7 @@ export function mountEditor(
       draft.focus(operation.action === 'duplicate' ? text.length : 0);
     }
     if (
+      operation.action === 'linkSynced' ||
       operation.action === 'delete' ||
       operation.action === 'setBookmark' ||
       operation.action === 'setSource' ||
@@ -555,6 +559,21 @@ export function mountEditor(
         p.applyMarks(b.marks ?? []);
       }
       p.row.dataset.kind = b.kind;
+      p.row.id='block-'+b.blockId;
+      if(b.synced){
+        const source=b.synced;
+        let origin=snapshot.pages?.find(page=>page.id===source.pageId);
+        let insideRow=false;
+        while(origin){
+          if(origin.rowId){insideRow=true;break;}
+          const parent=origin.parentId;
+          origin=snapshot.pages?.find(page=>page.id===parent);
+        }
+        p.synced={...source,detachable:!insideRow||source.pageId===pageId,title:snapshot.pages?.find(page=>page.id===source.pageId)?.title??snapshot.title,
+          href:'/docs/'+id+(source.pageId?'/pages/'+source.pageId:'')+'#block-'+source.id};
+      }else p.synced=undefined;
+      if (!b.synced || (applied?.operation.action === 'editSynced' && applied.source === p))
+        p.syncDraft = undefined;
       p.cells = b.cells;
       p.language = b.language;
       p.attachment = b.attachment;
@@ -579,6 +598,10 @@ export function mountEditor(
         ? applied.operation.panel
         : applied?.receipt?.createdBlockId;
     content.render(canEdit, active ?? undefined);
+    if (applied?.operation.action==='linkSynced'||applied?.operation.action==='detachSynced') {
+      applied.source.view.setProps({editable:()=>canEdit});
+      applied.source.focus(0);
+    }
     if (applied?.operation.action === 'afterLayout' && active) paragraphs.get(active)?.focus(0);
     if (applied?.operation.action === 'wrapColumns' || applied?.operation.action === 'wrapTabs')
       applied.source.focus(applied.source.text.length);
@@ -739,6 +762,7 @@ export function mountEditor(
   function movingOrDeleting() {
     const op = task?.operation;
     return (
+      op?.action==='linkSynced'||op?.action==='editSynced'||op?.action==='detachSynced'||
       layoutAction(op) ||
       op?.action === 'move' ||
       op?.action === 'delete' ||
@@ -855,6 +879,8 @@ export function mountEditor(
       }
       if (op || edit || head < target || refresh || checkExpiry) {
         const snapshot = await read(head);
+        // 원본이 잠기거나 회수된 뒤 늦게 도착한 예전 조회 결과를 다시 표시하지 않는다.
+        if (snapshot.headSeq < target && snapshot.blocks.some((b) => b.synced)) return;
         if (stopped || drafts().some((d) => d.composing) || blocks.some((p) => p.composing)) return;
         if (
           edit &&
@@ -898,7 +924,7 @@ export function mountEditor(
           const remote = incoming?.text;
           // 원격에서 빈 블록을 목차나 구분선, 표로 바꿔도 전송 대기 중인 입력은 숨기지 않는다.
           if (
-            (isEmptyBlock(incoming?.kind) ||
+            (incoming?.kind==='synced' || isEmptyBlock(incoming?.kind) ||
               incoming?.kind === 'table' ||
               isSource(incoming?.kind)) &&
             p.dirty &&
@@ -1023,8 +1049,8 @@ export function mountEditor(
         delay = 0;
       } else if (
         error instanceof ApiError &&
-        error.status === 409 &&
-        error.code === 'DOC_RESYNC_REQUIRED' &&
+        ((error.status===409 && (error.code==='DOC_RESYNC_REQUIRED' || error.code==='PAGE_NOT_EDITABLE'))||
+          (error.status===422 && error.code==='INVALID_SYNCED_BLOCK')) &&
         movingOrDeleting() &&
         task?.payload &&
         !task.receipt &&
@@ -1176,6 +1202,13 @@ export function mountEditor(
     }
   }
 
+  function redactSynced(){
+    for(const row of ordered())if(row.row.dataset.kind==='synced'){
+      row.row.querySelector('.doc-synced')?.remove();
+      row.replace('',head);
+      row.synced=undefined;
+    }
+  }
   function connect() {
     if (stopped) return;
     const url = new URL('/api/v1' + path + '/live', location.href);
@@ -1187,10 +1220,12 @@ export function mountEditor(
       const update = JSON.parse(event.data);
       // 미승인 쓰기를 기다리는 동안에도 현재 권한을 별도로 확인한다.
       if (protectAccess(update)) {
+        for (const p of ordered()) p.syncDraft = undefined;
         window.clearTimeout(accessRetry);
         void verifyAccess(Math.max(rowSeq, columnSeq));
       }
       const seq = update.headSeq;
+      if(seq>head)redactSynced();
       target = Math.max(target, seq);
       onRemote?.(target);
       if (!conflict) schedule();
@@ -1198,6 +1233,8 @@ export function mountEditor(
     ws.onclose = async () => {
       if (stopped || ws !== socket) return;
       onRemote?.(undefined);
+      redactSynced();
+      checkExpiry=true;
       // 0건 변경이라도 세션·권한을 재확인한다. 한글 조합 중에도 회수는 즉시 반영한다.
       try {
         const snapshot = await read(head);
@@ -1224,6 +1261,12 @@ export function mountEditor(
       canManagePages = doc.canManagePages ?? doc.canEdit;
       canEdit = doc.canEdit;
       rebuild(doc);
+      const anchor=ordered().find(p=>'#'+p.row.id===location.hash);
+      if(anchor){
+        content.reveal(anchor);
+        anchor.row.scrollIntoView({block:'center'});
+        if(canEdit)anchor.focus(0);
+      }
       publishPages(doc);
       publishView();
       history = { undo: doc.undo, redo: doc.redo };

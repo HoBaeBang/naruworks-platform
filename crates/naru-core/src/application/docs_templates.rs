@@ -13,6 +13,7 @@ pub struct Template {
 
 fn block(kind: &str, text: &str) -> Paragraph {
     Paragraph {
+        synced: None,
         id: Uuid::new_v4(),
         kind: kind.to_owned(),
         text: text.to_owned(),

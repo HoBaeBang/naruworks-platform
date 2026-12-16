@@ -120,6 +120,8 @@ export function difference(before: string, after: string) {
 }
 
 export class Paragraph {
+  synced?: import('./synced').Synced & { title: string; href: string; detachable: boolean };
+  syncDraft?: { original: string; value: string; source: string };
   parentId: string | null = null;
   depth = 0;
   checked = false;
@@ -131,6 +133,7 @@ export class Paragraph {
   cells?: string[][];
   get leaf() {
     return (
+      this.row.dataset.kind === 'synced' ||
       isSource(this.row.dataset.kind) ||
       this.row.dataset.kind === 'bookmark' ||
       this.row.dataset.kind === 'attachment' ||
@@ -150,7 +153,7 @@ export class Paragraph {
     if (this.leaf) {
       this.row
         .querySelector<HTMLElement>(
-          '.layout-bar button[aria-selected=true],.layout-bar button:enabled,.doc-toc,.doc-divider,.doc-table,.doc-source,.doc-attachment,.doc-pdf button,.media-play,.doc-bookmark a,.image-tools button',
+          '.doc-synced,.layout-bar button[aria-selected=true],.layout-bar button:enabled,.doc-toc,.doc-divider,.doc-table,.doc-source,.doc-attachment,.doc-pdf button,.media-play,.doc-bookmark a,.image-tools button',
         )
         ?.focus();
       return;

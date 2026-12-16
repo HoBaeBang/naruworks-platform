@@ -35,7 +35,15 @@ pub(super) async fn apply(
         let kind: &str = row.get("kind");
         if matches!(
             kind,
-            "attachment" | "bookmark" | "columns" | "tabs" | "column" | "tab" | "toc" | "divider"
+            "attachment"
+                | "synced"
+                | "bookmark"
+                | "columns"
+                | "tabs"
+                | "column"
+                | "tab"
+                | "toc"
+                | "divider"
         ) || (is_source(kind) && !request.sources)
         {
             continue;

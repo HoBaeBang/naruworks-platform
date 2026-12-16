@@ -48,6 +48,7 @@ pub(crate) async fn list(
             views: Vec::new(),
             verifications: Default::default(),
             my_task: false,
+            automations: Vec::new(),
             row_templates: Vec::new(),
             sprints: Vec::new(),
             sprint_id: None,
@@ -184,6 +185,8 @@ pub(super) async fn database_target(
                 DatabaseChange::SaveView { .. }
                 | DatabaseChange::DeleteView { .. }
                 | DatabaseChange::ChangeRelations { .. }
+                | DatabaseChange::SaveAutomation { .. }
+                | DatabaseChange::ChangeAutomation { .. }
                 | DatabaseChange::SetRowRepeat { .. }
                 | DatabaseChange::ChangeRowRepeat { .. }
                 | DatabaseChange::SaveRowTemplate { .. }
@@ -220,6 +223,8 @@ pub(super) async fn database_target(
             if !matches!(
                 change,
                 DatabaseChange::SetInline { inline: false }
+                    | DatabaseChange::SaveAutomation { .. }
+                    | DatabaseChange::ChangeAutomation { .. }
                     | DatabaseChange::SetRowRepeat { .. }
                     | DatabaseChange::ChangeRowRepeat { .. }
                     | DatabaseChange::SaveRowTemplate { .. }

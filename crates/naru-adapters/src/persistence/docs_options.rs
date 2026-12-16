@@ -65,6 +65,11 @@ pub(super) async fn define(
                 {
                     return row_templates::in_use();
                 }
+                if e.as_database_error().and_then(|d| d.constraint())
+                    == Some("docs_automation_option")
+                {
+                    return automations::in_use();
+                }
                 if e.as_database_error().and_then(|d| d.constraint()) == Some("docs_button_option")
                 {
                     return actions::in_use();

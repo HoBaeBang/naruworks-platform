@@ -1,0 +1,36 @@
+.db-automation, .db-automation :is(form, fieldset, section) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.db-automation :is(fieldset, section) {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--nw-border-strong);
+  border-radius: 10px;
+  padding: 12px;
+}
+.db-automation section {
+  gap: 6px;
+  background: var(--nw-bg-hover);
+  border-color: var(--nw-border-subtle);
+  font-size: 14px;
+}
+.db-automation strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.db-automation :is(legend, small) {
+  color: var(--nw-text-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.db-automation form > svg {
+  justify-self: center;
+  color: var(--nw-accent-text);
+}
+.db-automation .drive-controls {
+  flex-wrap: wrap;
+}

@@ -9,7 +9,7 @@ pub(super) fn in_use() -> DomainError {
     }
 }
 
-fn argument(kind: &str, arg: &str) -> Result<PropertyValue, DomainError> {
+pub(super) fn argument(kind: &str, arg: &str) -> Result<PropertyValue, DomainError> {
     let value = match kind {
         "number" | "text" => PropertyValue::Text(arg.into()),
         "checkbox" => PropertyValue::Checked(arg.parse().map_err(|_| invalid())?),
@@ -86,7 +86,9 @@ pub(crate) fn handles(change: &DatabaseChange) -> bool {
     use DatabaseChange::*;
     matches!(
         change,
-        SetRowRepeat { .. }
+        SaveAutomation { .. }
+            | ChangeAutomation { .. }
+            | SetRowRepeat { .. }
             | ChangeRowRepeat { .. }
             | SaveRowTemplate { .. }
             | DeleteRowTemplate { .. }
@@ -160,6 +162,9 @@ pub(crate) async fn edit(
     use DatabaseChange::*;
     let doc = access.document_id;
     let actor = access.member_id;
+    if matches!(change, SaveAutomation { .. } | ChangeAutomation { .. }) {
+        return automations::edit(tx, access, head, page, source, change, replay).await;
+    }
     if matches!(
         change,
         SetRowRepeat { .. }

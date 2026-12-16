@@ -377,6 +377,20 @@ async fn verify_database_dashboard(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_database_automations() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_database_automations).await;
+}
+
+async fn verify_database_automations(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::DatabaseAutomations).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_database_row_repeat() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
@@ -547,6 +561,7 @@ enum Suite {
     DatabaseGroups,
     DatabaseCards,
     DatabaseCalendar,
+    DatabaseAutomations,
     DatabaseRowRepeat,
     DatabaseRowTemplates,
     DatabaseSprints,
@@ -809,6 +824,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         None
     };
     config["wikiSuite"] = json!(matches!(suite, Suite::Wiki));
+    config["databaseAutomationsSuite"] = json!(matches!(suite, Suite::DatabaseAutomations));
     config["databaseRowRepeatSuite"] = json!(matches!(suite, Suite::DatabaseRowRepeat));
     config["databaseRowTemplatesSuite"] = json!(matches!(suite, Suite::DatabaseRowTemplates));
     config["databaseSprintsSuite"] = json!(matches!(suite, Suite::DatabaseSprints));
@@ -947,6 +963,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 | Suite::DatabaseForms
                 | Suite::ChartCreator
                 | Suite::Wiki
+                | Suite::DatabaseAutomations
                 | Suite::DatabaseRowRepeat
                 | Suite::DatabaseRowTemplates
                 | Suite::DatabaseSprints

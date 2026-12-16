@@ -43,6 +43,7 @@ impl PgDocsRepository {
                 change: DatabaseChange::SaveView { .. }
                     | DatabaseChange::DeleteView { .. }
                     | DatabaseChange::RunButton { .. }
+                    | DatabaseChange::SetReaction { .. }
                     | DatabaseChange::VerifyRow { .. }
                     | DatabaseChange::CancelVerification { .. }
                     | DatabaseChange::SaveButton { .. }

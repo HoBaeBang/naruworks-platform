@@ -237,6 +237,11 @@ pub struct DatabaseView {
     rename_all_fields = "camelCase"
 )]
 pub enum DatabaseChange {
+    SetReaction {
+        row_id: Uuid,
+        kind: String,
+        active: bool,
+    },
     SaveView {
         view_id: Option<Uuid>,
         shared: bool,
@@ -363,7 +368,17 @@ pub enum DatabaseChange {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct RowReaction {
+    pub kind: String,
+    pub count: i64,
+    pub mine: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct Page {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<RowReaction>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub views: Vec<DatabaseView>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]

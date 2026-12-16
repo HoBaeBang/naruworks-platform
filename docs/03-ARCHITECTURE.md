@@ -625,6 +625,14 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 3. [지도](../web/src/docs/MapView.tsx)는 열람 가능한 행에 검색·필터·정렬·그룹을 적용한 결과를 쓴다. [좌표 계산](../web/src/docs/map.ts)은 정거원통도법으로 경도 사이의 가장 큰 빈 구간을 빼고 맞춘다. 양끝 경도는 같은 위치로 처리한다. 서로 가까운 핀은 화면상 묶고 원래 셀의 소수 자릿수는 유지한다. 지도 중심으로 지정할 때만 소수점 여섯 자리까지 채운다. [셀 편집창](../web/src/docs/PropertyDialog.tsx)에서 확인하면 기존 `setValue` 또는 `clearValue`가 원본의 행과 속성을 갱신한다. 권한 재확인 중에는 지도와 입력을 숨긴다.
 4. [Natural Earth의 1:50,000,000 육지 도형](https://www.naturalearthdata.com/downloads/50m-physical-vectors/50m-land/)은 [퍼블릭 도메인](https://www.naturalearthdata.com/about/terms-of-use/)이다. [원본](https://naturalearth.s3.amazonaws.com/50m_physical/ne_50m_land.zip)의 각 육지 윤곽을 더글러스–포이커 알고리즘으로 0.05° 허용 오차까지 단순화했다. 경도에 180을 더하고 90에서 위도를 뺀 뒤 각각 100배로 반올림한 [SVG 경로](../web/src/docs/land.path)를 지도 코드와 함께 필요할 때만 읽는다. 해안과 작은 섬은 실제와 다를 수 있으며 도로나 건물은 표시하지 않는다. 지도 이동·확대 시 외부 요청이 없고 중심과 배율은 저장하지 않는다.
 
+**4.5 피드 보기와 회원 반응**
+
+1. [피드 이행](../crates/naru-adapters/migrations/20261216000004_docs_feed.sql)은 기존 보기를 유지하고 `docs_views.kind`에 `feed`를 허용한다. `docs_row_reactions`는 문서·행·종류·회원 조합을 기본 키로 두고 문서·원본·행의 외래 키를 검사한다. 행이나 회원 레코드를 삭제하면 해당 반응도 삭제한다.
+2. 개인·공용 피드는 기존 `saveView`로 저장한다. [카드](../web/src/docs/CardViews.tsx)는 권한을 통과한 행·열과 기존 검색·필터·정렬·그룹·집계·색 규칙을 사용한다. 정렬이 없을 때만 검색·필터 결과를 거꾸로 표시한다. 행·열 권한 재확인 중에는 카드와 반응을 숨긴다. 숨김 계산을 참조한 보기도 제외한다.
+3. [반응 버튼](../web/src/docs/FeedReactions.tsx)은 `POST /api/v1/docs/documents/{id}/blocks`의 `database → setReaction`으로 `rowId`, `kind`(`like`·`heart`·`celebrate`), 원하는 상태 `active`를 보낸다. [저장소](../crates/naru-adapters/src/persistence/docs_reactions.rs)는 세션에서 회원을 정하고 문서 잠금 안에서 현재 편집 권한, 연결·인라인 경로, 원본과 행 소속, 행 제한, 상위 페이지와 행 잠금을 검사한다. 열 값을 쓰지 않으므로 열 제한 또는 구조 잠금만으로 반응을 차단하지 않는다.
+4. 선택은 중복 없는 삽입, 해제는 해당 회원의 반응 삭제로 처리한다. [변경 이력](../crates/naru-adapters/src/persistence/docs_blocks.rs)에 요청 지문과 순번을 남긴다. 같은 변경 ID의 재전송은 현재 권한을 확인한 뒤 최초 승인을 반환하며 이후 상태를 덮어쓰지 않는다. 같은 기준 순번에서 다른 요청이 먼저 승인되면 409로 재조회를 요구한다.
+5. 승인 후 전체·증분 조회에서 볼 수 있는 행만 대상으로 `pages[].reactions`에 종류·개수·내 선택(`kind`, `count`, `mine`)을 담는다. 개수가 0인 종류와 빈 배열은 생략한다. 권한 회수 뒤에도 기존 반응은 집계에 남고 추가·해제는 차단된다. 복제와 복원 ZIP은 공용 보기 설정만 보존하고 회원별 반응과 집계를 제외한다.
+
 **4.5 내부 회원 폼**
 
 1. [폼 정의](../crates/naru-adapters/migrations/20261216000001_docs_forms.sql)는 문서와 원본의 복합 키에 하나씩 둔다. 원본·인라인·연결 표에서 소유자만 `GET/PUT /api/v1/docs/documents/{id}/forms/{source}`를 사용한다. 저장은 현재 버전을 대조하고 새 버전을 발급한다. 초안에는 게시 주소가 없다. 중지 시 주소를 폐기하고 재게시하면 새 주소를 만든다. 설정·게시 주소는 문서 조회, 복제와 복원 ZIP에 포함하지 않는다.

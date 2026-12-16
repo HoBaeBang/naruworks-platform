@@ -864,6 +864,11 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     stats["kind"] = json!("dashboard");
     stats["widgets"] = json!([{"kind":"line","aggregate":0},{"kind":"number","aggregate":0}]);
     check(&owner, db, save(true, &stats), 200).await;
+    let mut feed = config.clone();
+    feed["kind"] = json!("feed");
+    feed["name"] = json!("촬영 피드");
+    check(&guest, db, save(false, &feed), 200).await;
+    assert!(views(&guest).await.to_string().contains("촬영 피드"));
     let audit = views(&owner).await[1].clone();
     assert_eq!(audit["settings"], config);
     let limit = |mode: &str| {
@@ -883,6 +888,8 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
         assert!(!restricted.contains(text));
     }
     assert!(!restricted.contains("촬영 대시보드"));
+    assert!(!restricted.contains("촬영 피드"));
+    check(&guest, db, save(false, &feed), 422).await;
     check(&guest, db, save(false, &stats), 422).await;
     check(&guest, db, save(false, &config), 422).await;
     check(&owner, nested, limit("inherit"), 200).await;

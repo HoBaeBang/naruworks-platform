@@ -130,7 +130,7 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
           </div>
         );
       }
-      return <div>{value === '탈퇴 회원' ? label('탈퇴 회원', 'Former member') : value}</div>;
+      return <div>{value === '비회원' ? label('비회원','Guest') : value === '탈퇴 회원' ? label('탈퇴 회원', 'Former member') : value}</div>;
     }
     const unavailable = prop.kind === 'assignee' && value === '지정 불가';
     const selected = Array.isArray(value) ? prop.options?.filter((o) => value.includes(o.id)) : undefined;

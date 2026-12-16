@@ -112,3 +112,15 @@ dialog:has(.form-builder) {
     flex-basis: 100%;
   }
 }
+.form-builder .guest-link {
+  gap: 10px;
+  padding: 16px;
+  font-size: 14px;
+}
+.guest-link [role='status'] {
+  color: var(--nw-accent-text);
+}
+.public-shell .member-form {
+  margin: 0 auto;
+  width: min(100%, 590px);
+}

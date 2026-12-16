@@ -30,6 +30,10 @@ pub struct Configure {
 
 #[derive(Serialize)]
 pub struct Settings {
+    #[serde(rename = "linkVersion")]
+    pub link_version: Uuid,
+    #[serde(rename = "linkEnabled")]
+    pub link_enabled: bool,
     pub version: Uuid,
     pub publication: Option<Uuid>,
     pub definition: Definition,
@@ -66,4 +70,23 @@ pub struct Submission {
     pub version: Uuid,
     pub request_id: Uuid,
     pub answers: Vec<Option<Answer>>,
+}
+
+pub enum LinkAction {
+    Issue { digest: [u8; 32], sealed: Vec<u8> },
+    Copy,
+    Revoke,
+}
+pub struct LinkChange {
+    pub version: Uuid,
+    pub link_version: Uuid,
+    pub action: LinkAction,
+}
+pub struct LinkState {
+    pub link_version: Uuid,
+    pub sealed: Option<Vec<u8>>,
+}
+pub enum SubmissionResult {
+    Accepted,
+    Limited,
 }

@@ -22,7 +22,8 @@ function useLabel() {
   return (ko: string, english: string) => (en ? english : ko);
 }
 
-export function Responses({ form, request }: { form: Prompts; request?: Request }) {
+type GuestRequest = { version: string; send: (body: string) => Promise<void> };
+export function Responses({ form, request }: { form: Prompts; request?: Request | GuestRequest }) {
   const l = useLabel();
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState('');
@@ -79,14 +80,31 @@ export function Responses({ form, request }: { form: Prompts; request?: Request 
     sending.current = true;
     setBusy(true);
     try {
-      await change(request.sessionId, request.path, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version: request.version, requestId, answers }),
-      });
+      const body = JSON.stringify({ version: request.version, requestId, answers });
+      if ('send' in request) await request.send(body);
+      else
+        await change(request.sessionId, request.path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        });
       finish('done');
     } catch (e) {
-      if (e instanceof ApiError && (e.status === 401 || e.code === 'SESSION_CHANGED')) request.expire();
+      if (e instanceof ApiError && e.status === 429)
+        fail(l('잠시 후 다시 제출해 주세요.', 'Please wait a minute and try again.'));
+      else if (e instanceof ApiError && e.status === 413)
+        fail(
+          l(
+            '응답이 너무 깁니다. 내용을 줄여 주세요.',
+            'Response too long. Please shorten your answers.',
+          ),
+        );
+      else if (
+        'expire' in request &&
+        e instanceof ApiError &&
+        (e.status === 401 || e.code === 'SESSION_CHANGED')
+      )
+        request.expire();
       else if (e instanceof ApiError && [403, 404, 409].includes(e.status))
         finish(e.status === 409 ? 'stale' : 'denied');
       else
@@ -111,7 +129,11 @@ export function Responses({ form, request }: { form: Prompts; request?: Request 
       }}
     >
       <div>
-        <strong className="form-audience">{l('회원 전용', 'Members only')}</strong>
+        <strong className="form-audience">
+          {request && 'send' in request
+            ? l('비회원 응답', 'Guest response')
+            : l('회원 전용', 'Members only')}
+        </strong>
         <h2>{form.title}</h2>
         <p>{form.description}</p>
         <small>{l('* 표시는 필수 질문입니다.', '* Required question')}</small>

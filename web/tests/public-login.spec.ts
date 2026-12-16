@@ -159,18 +159,31 @@ test('회원 폼은 로그인 후에만 열고 인증 요청에는 게시 주소
   let leaked = false;
   page.on('request', (req) => {
     const url = new URL(req.url());
-    if (url.pathname.startsWith('/api/v1/auth/') && (req.url() + JSON.stringify(req.headers())).includes(publication))
+    if (
+      url.pathname.startsWith('/api/v1/auth/') &&
+      (req.url() + JSON.stringify(req.headers())).includes(publication)
+    )
       leaked = true;
   });
-  await page.route('**/api/v1/catalog/services', (route) => route.fulfill({
-    json: { revision: 'true', sessionId: 'session', items: [{ id: '2', categoryId: '1', slug: 'naru-docs', name: '나루닥스' }] },
-  }));
+  await page.route('**/api/v1/catalog/services', (route) =>
+    route.fulfill({
+      json: {
+        revision: 'true',
+        sessionId: 'session',
+        items: [{ id: '2', categoryId: '1', slug: 'naru-docs', name: '나루닥스' }],
+      },
+    }),
+  );
   await page.route('**/api/v1/docs/forms/*', (route) => {
     reads++;
-    return route.fulfill({ json: {
-      title: '참가 신청', description: '', version: crypto.randomUUID(),
-      questions: [{ kind: 'title', required: true, label: '신청자', options: [] }],
-    } });
+    return route.fulfill({
+      json: {
+        title: '참가 신청',
+        description: '',
+        version: crypto.randomUUID(),
+        questions: [{ kind: 'title', required: true, label: '신청자', options: [] }],
+      },
+    });
   });
   await page.goto('/docs/forms#' + publication);
   await expect(page.locator('.google')).toBeVisible();
@@ -181,3 +194,49 @@ test('회원 폼은 로그인 후에만 열고 인증 요청에는 게시 주소
   expect(leaked).toBe(false);
   expect(await page.evaluate(() => sessionStorage.getItem('naru.publicLogin') === null)).toBe(true);
 });
+
+for (const label of ['NaruWorks Home', 'Switch apps', 'Categories', 'Sign in']) {
+  test('비회원 폼에서 ' + label + ' 클릭 후 암호화한 주소로 한 번만 복귀한다', async ({ page }) => {
+    const account = await setup(page);
+    account.signedIn = false;
+    const key = randomBytes(32).toString('base64url');
+    const version = crypto.randomUUID();
+    let destination = '';
+    let leaked = false;
+    page.on('request', (req) => {
+      if (req.url().includes(key) || req.headers().referer?.includes(key)) leaked = true;
+    });
+    await page.route('**/api/v1/public/forms', (route) =>
+      route.fulfill({
+        json: {
+          version,
+          title: '사전 예약',
+          description: '',
+          questions: [{ kind: 'title', required: true, label: '이름', options: [] }],
+        },
+      }),
+    );
+    await page.route('**/api/v1/auth/google/start?**', (route) => {
+      destination = new URL(route.request().url()).searchParams.get('returnTo') ?? '';
+      return route.fulfill({ contentType: 'text/html', body: '<a href="/callback">Continue</a>' });
+    });
+    await page.route('**/callback', (route) => {
+      account.signedIn = true;
+      return route.fulfill({ status: 303, headers: { Location: destination } });
+    });
+    await page.goto('/forms#' + key);
+    await page.getByRole('button', { name: 'EN' }).click();
+    await page.locator('header').getByRole('link', { name: label, exact: true }).click();
+    await expect(page.locator('.google')).toBeVisible();
+    await page.locator('.google').click();
+    await expect(page.getByText('Continue')).toBeVisible();
+    expect(
+      await page.evaluate((value) => !JSON.stringify(sessionStorage).includes(value), key),
+    ).toBe(true);
+    expect(leaked).toBe(false);
+    await page.getByText('Continue').click();
+    await expect(page.getByText('비회원 응답', { exact: true })).toBeVisible();
+    expect(new URL(page.url()).hash.slice(1) === key).toBe(true);
+    expect(await page.evaluate(() => !sessionStorage.getItem('naru.publicLogin'))).toBe(true);
+  });
+}

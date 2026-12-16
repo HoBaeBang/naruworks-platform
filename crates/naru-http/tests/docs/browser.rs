@@ -458,6 +458,7 @@ enum Suite {
     DatabaseCharts,
     ChartCreator,
     DatabaseForms,
+    PublicForms,
     DatabaseDashboard,
     DatabaseInline,
     Concurrency,
@@ -674,6 +675,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     } else {
         None
     };
+    config["publicForms"] = json!(matches!(suite, Suite::PublicForms));
     if matches!(suite, Suite::DatabaseForms) {
         let respondent = Client::new(pool, &key, Uuid::new_v4()).await;
         sqlx::query(
@@ -801,6 +803,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 | Suite::DatabaseOptions
                 | Suite::DatabaseFiles
                 | Suite::DatabaseDashboard
+                | Suite::PublicForms
                 | Suite::DatabaseForms
                 | Suite::ChartCreator
                 | Suite::DatabaseCharts
@@ -863,4 +866,11 @@ async fn browser_live_chart_creator() {
 async fn browser_live_database_forms() {
     assert!(std::env::var("DATABASE_URL").is_ok());
     super::isolated(async |pool, fixture| run(pool, fixture, Suite::DatabaseForms).await).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_public_forms() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    super::isolated(async |pool, fixture| run(pool, fixture, Suite::PublicForms).await).await;
 }

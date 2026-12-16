@@ -10,7 +10,13 @@ import type { Page, Property } from './editor';
 
 type Question = Omit<Prompt, 'options'> & { id: string; options: NonNullable<Property['options']> };
 type Definition = { title: string; description: string; questions: Question[] };
-type Settings = { version: string; publication: string | null; definition: Definition };
+type Settings = {
+  linkVersion: string;
+  linkEnabled: boolean;
+  version: string;
+  publication: string | null;
+  definition: Definition;
+};
 type Props = { path: string; sessionId: string; source: Page; ready: boolean };
 const kinds = [
   'text',
@@ -110,6 +116,8 @@ function Builder({
         questions: [title],
       },
   );
+  const [linkMessage, inform] = useState('');
+  const [confirmLink, confirm] = useState(false);
   const [preview, see] = useState(false);
   const [feedback, notify] = useState('');
   const [error, fail] = useState('');
@@ -137,6 +145,8 @@ function Builder({
   function update(patch: Partial<Definition>) {
     notify('');
     fail('');
+    confirm(false);
+    inform('');
     set({ ...definition, ...patch });
   }
   function move(i: number, offset: number) {
@@ -160,7 +170,11 @@ function Builder({
           definition: action === 'stop' ? undefined : definition,
         }),
       });
-      setSaved(await result.json());
+      const next: Settings = await result.json();
+      setSaved(next);
+      if (action !== 'stop') set(next.definition);
+      confirm(false);
+      inform('');
       notify(
         action === 'stop'
           ? l('접수를 중지하고 기존 주소를 폐기했습니다.', 'Closed. The old link has expired.')
@@ -176,6 +190,42 @@ function Builder({
               '저장하지 못했습니다. 질문을 확인하고 다시 시도해 주세요.',
               'Could not save. Check the questions and retry.',
             ),
+      );
+    } finally {
+      writing.current = false;
+      pending(false);
+    }
+  }
+  async function link(action: 'issue' | 'copy' | 'revoke') {
+    if (!saved || !ready || writing.current) return;
+    writing.current = true;
+    pending(true);
+    notify('');
+    fail('');
+    inform('');
+    try {
+      const response = await change(sessionId, path + '/link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: saved.version, linkVersion: saved.linkVersion, action }),
+      });
+      const result: { key: string | null; linkVersion: string } = await response.json();
+      setSaved({ ...saved, linkEnabled: !!result.key, linkVersion: result.linkVersion });
+      confirm(false);
+      if (action === 'copy' && result.key) {
+        await navigator.clipboard.writeText(location.origin + '/forms#' + result.key);
+        inform(l('비회원 주소를 복사했습니다.', 'Guest link copied.'));
+      } else if (action === 'issue') {
+        inform(l('새 주소를 발급했습니다.', 'New link issued.'));
+      } else {
+        inform(l('비회원 주소를 회수했습니다.', 'Guest link revoked.'));
+      }
+    } catch {
+      inform(
+        l(
+          '비회원 주소를 처리하지 못했습니다. 폼을 다시 열어 확인해 주세요.',
+          'Could not process the link. Reopen the form and try again.',
+        ),
       );
     } finally {
       writing.current = false;
@@ -237,6 +287,82 @@ function Builder({
           'Members with the link can answer these questions. This does not share the table or other responses.',
         )}
       </p>
+      {published && saved && (
+        <section className="guest-link">
+          <strong>
+            {l('비회원 응답', 'Guest responses')} ·{' '}
+            {saved.linkEnabled && accepting ? l('허용', 'On') : l('차단', 'Off')}
+          </strong>
+          <p>
+            {l(
+              '비회원 주소가 있는 누구나 로그인 없이 게시된 질문을 보고 답할 수 있습니다. 다시 게시하거나 접수를 중지하면 이 주소는 폐기됩니다.',
+              'Anyone with the guest link can view and answer published questions without signing in. Republishing or closing the form revokes this link.',
+            )}
+          </p>
+          <div className="form-line">
+            {saved.linkEnabled && (
+              <>
+                {accepting && (
+                  <button className="drive-btn" disabled={!ready} onClick={() => void link('copy')}>
+                    <Copy size={15} aria-hidden />
+                    {l('비회원 주소 복사', 'Copy guest link')}
+                  </button>
+                )}
+                <button className="drive-btn" disabled={!ready} onClick={() => void link('revoke')}>
+                  {l('주소 회수', 'Revoke link')}
+                </button>
+              </>
+            )}
+            {accepting && !confirmLink && (
+              <button
+                className="drive-btn"
+                disabled={!ready || saved.definition !== definition}
+                onClick={() => confirm(true)}
+              >
+                {saved.linkEnabled
+                  ? l('주소 재발급', 'Replace link')
+                  : l('비회원 응답 허용', 'Allow guest responses')}
+              </button>
+            )}
+          </div>
+          {saved.definition !== definition && (
+            <small>
+              {l(
+                '변경 내용을 게시한 뒤 새 주소를 발급하세요.',
+                'Publish changes before issuing a new link.',
+              )}
+            </small>
+          )}
+          {confirmLink && accepting && (
+            <>
+              <p>
+                {saved.linkEnabled
+                  ? l(
+                      '기존 주소가 즉시 폐기됩니다. 새 주소를 발급할까요?',
+                      'Replace the current link immediately?',
+                    )
+                  : l(
+                      '질문과 선택지를 비회원에게 공개할까요?',
+                      'Share questions and choices with guests?',
+                    )}
+              </p>
+              <div className="form-line">
+                <button className="drive-btn" onClick={() => confirm(false)}>
+                  {l('취소', 'Cancel')}
+                </button>
+                <button
+                  className="drive-btn primary"
+                  disabled={!ready}
+                  onClick={() => void link('issue')}
+                >
+                  {l('비회원 주소 발급', 'Issue guest link')}
+                </button>
+              </div>
+            </>
+          )}
+          {linkMessage && <small role="status">{linkMessage}</small>}
+        </section>
+      )}
       <label>
         {l('폼 제목', 'Form title')}
         <input

@@ -623,7 +623,15 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 1. [폼 정의](../crates/naru-adapters/migrations/20261216000001_docs_forms.sql)는 문서와 원본의 복합 키에 하나씩 둔다. 원본·인라인·연결 표에서 소유자만 `GET/PUT /api/v1/docs/documents/{id}/forms/{source}`를 사용한다. 저장은 현재 버전을 대조하고 새 버전을 발급한다. 초안에는 게시 주소가 없다. 중지 시 주소를 폐기하고 재게시하면 새 주소를 만든다. 설정·게시 주소는 문서 조회, 복제와 복원 ZIP에 포함하지 않는다.
 2. [회원 화면](../web/src/docs/MemberForm.tsx)은 `/docs/forms`의 주소 조각에서 게시 식별자를 읽는다. 로그인 복귀 시 같은 탭에서만 5분간 복귀 정보를 보관한다. `GET /api/v1/docs/forms/{publication}`은 세션·서비스·소유자·드라이브·상위 페이지·원본 구조 잠금·상위 행과 질문 열 제한을 검사한다. 문서 열람권은 부여하지 않는다. 질문과 선택지는 게시 당시의 속성 유형·선택지와 대조하고, 응답자에게는 문서·원본·행·속성·선택지 ID를 보내지 않는다.
 3. 같은 주소에 CSRF 검증을 거쳐 `POST`한다. [저장소](../crates/naru-adapters/src/persistence/docs_forms.rs)는 문서 잠금 안에서 게시 상태와 버전을 다시 확인한다. 질문 순서대로 보낸 답과 선택지 순번을 기존 셀 명령으로 변환한다. 응답자별 요청 ID와 요청 지문이 같으면 기존 승인을 반환하고, 내용이 다르거나 버전이 오래되면 409로 거절한다.
-4. 새 행 페이지·속성값·계산·변경 이력·문서 순번을 한 트랜잭션에서 갱신한다. 변경 주체는 응답자이며 이력에는 응답 원문 대신 지문만 남긴다. 제출 결과는 성공 여부만 반환하고 문서 열람자에게는 기존 실시간 순번으로 새 행을 반영한다. 비회원 접수는 별도 범위다.
+4. 새 행 페이지·속성값·계산·변경 이력·문서 순번을 한 트랜잭션에서 갱신한다. 변경 주체는 응답자이며 이력에는 응답 원문 대신 지문만 남긴다. 제출 결과는 성공 여부만 반환하고 문서 열람자에게는 기존 실시간 순번으로 새 행을 반영한다.
+
+**4.5 비회원 폼**
+
+1. 소유자는 CSRF 검증을 거치는 `POST /api/v1/docs/documents/{id}/forms/{source}/link`로 게시본에 한해 주소를 발급·재발급(`issue`), 복사(`copy`), 회수(`revoke`)한다. 폼과 링크 버전을 모두 대조한다. [이행](../crates/naru-adapters/migrations/20261216000002_docs_form_links.sql) 후 기존 폼도 기본 차단이다. `docs_forms`에 별도 버전과 256비트 난수 키의 SHA-256 다이제스트 및 암호문만 둔다. 재발급·회수 시 회원 주소와 회원 게시 버전은 유지한다. 질문 재게시·접수 중지 시 비회원 키를 지운다.
+2. [비회원 화면](../web/src/docs/PublicForm.tsx)은 `/forms`의 주소 조각에서 키를 읽어 쿠키 없이 `GET/POST /api/v1/public/forms`의 `X-Form-Link` 헤더로만 전달한다. 요청 URL·조회 캐시 키와 로그에 원문을 넣지 않는다. 로그인 시 탭에는 AES-GCM으로 암호화한 복귀 정보를 두고, 로그인 복귀 주소에는 일회용 난수만 담는다. 같은 탭에서 5분 이내 한 번만 복귀한다.
+3. [저장소](../crates/naru-adapters/src/persistence/docs_forms.rs)는 문서 잠금 뒤 링크 버전·게시 상태, 서비스 노출, 소유자의 탈퇴·정지, 드라이브 경로, 원본과 상위 페이지 상태·구조 잠금, 질문 유형과 선택지를 확인한다. 응답자에게 문서 조회권은 주지 않는다. 유효하지 않거나 회수한 주소는 같은 안내를 반환한다.
+4. 공개 제출은 같은 출처에서만 받는다. 이번 구현의 기술적 기본값은 요청 본문 64 KiB와 원본별 최근 60초 내 비회원 승인 30건이다. 각각 초과 시 413과 429를 반환한다. 주소를 교체해도 직전 승인 건수를 포함한다. 원본별 요청 ID와 내용 지문이 같은 재전송은 한도보다 먼저 확인해 추가 저장 없이 성공 처리한다.
+5. 회원 제출과 행 저장·검증 경로를 공유한다. 비회원 응답은 `docs_changes.actor_id`에 NULL을 기록하며 비회원 폼 변경 표시와 페이지가 있는 경우에만 허용한다. 기존 회원 이력과 별도로 원본별 요청 ID의 중복을 제한한다. 복제와 복원 ZIP에는 응답 행만 포함하고 활성 링크는 포함하지 않는다.
 
 **후속 설계**
 
@@ -684,6 +692,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
     - `batch`는 `operation.ids`에 선택한 ID를 문서 순서대로 넣고 첫 ID를 `blockId`로 보낸다. `operation.command`는 `up`, `down`, `duplicate`, `delete`를 지원한다. `createdBlockId`는 `null`이다. 클라이언트는 변경 전 기준 순번으로 전체 블록을 다시 조회해 복제본 ID와 순서를 반영한다.
     - 문서 조회의 `undo`와 `redo`는 실행 가능한 대상의 `seq`·`blockId`를 반환하고 대상이 없거나 보기 전용이면 `null`을 반환한다. 취소·다시 실행 요청은 원본 `blockId`, 현재 `baseSeq`, 새 `changeId`와 `operation.action`, `operation.targetSeq`를 보낸다. 응답의 `seq`는 새 승인 순번이고 `createdBlockId`는 `null`이다.
   - **나루닥스 회원 폼**　소유자 구성은 `GET/PUT /docs/documents/{id}/forms/{source}`, 회원 질문 조회와 제출은 `GET/POST /docs/forms/{publication}`을 사용한다.
+  - **나루닥스 비회원 폼**　소유자는 `POST /docs/documents/{id}/forms/{source}/link`, 비회원은 `GET/POST /public/forms`를 사용한다.
   - **나루닥스 첫 문서**　`GET /docs/home`, `POST /docs/getting-started`, `PUT /docs/documents/{id}/favorite`, `GET/PUT /docs/storage-folder`, `GET /docs/templates`, `POST /docs/documents`(선택 항목 `templateId`), `PATCH /docs/documents/{id}`. 드라이브는 파일과 연결된 `documentId`로 연다.
   - **복원 제안**　`POST /docs/documents/{id}/restore`.
   - **추가 설계 대상**　DB·보기·폼·권한·자동화, 댓글·제안·검색·알림, 가져오기·내보내기는 각 단계에서 OpenAPI와 권한별 응답을 먼저 정의한다. 실시간 메시지는 별도로 버전 관리한다.

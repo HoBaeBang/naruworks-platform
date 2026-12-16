@@ -86,6 +86,19 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
     INSERT INTO docs_row_limits(document_id,source_id,row_id,member_id,mode,changed_seq)
     SELECT $1,r.source_id,r.dst,c.member_id,c.mode,$5
     FROM row_ids r JOIN docs_row_limits c ON c.document_id=$1 AND c.row_id=r.src
+), sprint_ids AS MATERIALIZED (
+    SELECT t.id AS src,gen_random_uuid() AS dst,s.src AS old_source,s.dst AS source_id,
+           t.name,t.starts_on,t.ends_on,t.state
+    FROM sources s JOIN docs_sprints t ON t.document_id=$1 AND t.source_id=s.src
+), new_sprints AS (
+    INSERT INTO docs_sprints(document_id,source_id,id,name,starts_on,ends_on,state)
+    SELECT $1,source_id,dst,name,starts_on,ends_on,state FROM sprint_ids WHERE $6
+), new_sprint_rows AS (
+    INSERT INTO docs_sprint_rows(document_id,source_id,row_id,sprint_id)
+    SELECT $1,r.source_id,r.dst,s.dst
+    FROM docs_sprint_rows a JOIN row_ids r ON r.src=a.row_id
+    JOIN sprint_ids s ON s.src=a.sprint_id AND s.old_source=a.source_id
+    WHERE a.document_id=$1
 ), new_task_links AS (
     INSERT INTO docs_task_links(document_id,source_id,row_id,related_id,kind,date_by,date_kind)
     SELECT $1,r.source_id,r.dst,t.dst,l.kind,p.dst,l.date_kind

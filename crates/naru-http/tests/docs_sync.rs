@@ -1162,6 +1162,14 @@ async fn docs_database_calculations() {
     isolated_at(Some(20261215000015), database_calculations::verify).await;
 }
 
+#[path = "docs/database_sprints.rs"]
+mod database_sprints;
+
+#[tokio::test]
+async fn docs_database_sprints() {
+    isolated_at(Some(20261216000006), database_sprints::verify).await;
+}
+
 #[path = "docs/database_tasks.rs"]
 mod database_tasks;
 

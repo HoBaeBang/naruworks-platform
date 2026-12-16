@@ -21,6 +21,8 @@ mod reactions;
 pub(super) mod records;
 #[path = "docs_relations.rs"]
 pub(super) mod relations;
+#[path = "docs_sprints.rs"]
+mod sprints;
 #[path = "docs_tasks.rs"]
 pub(super) mod tasks;
 #[path = "docs_views.rs"]
@@ -116,6 +118,7 @@ pub(crate) async fn load(
             (sources, rows)
         }
     };
+    sprints::load(tx, doc, pages, &scope, &sources).await?;
     if sources.is_empty() {
         return Ok(());
     }

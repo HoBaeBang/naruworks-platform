@@ -237,6 +237,20 @@ pub struct DatabaseView {
     rename_all_fields = "camelCase"
 )]
 pub enum DatabaseChange {
+    SaveSprint {
+        sprint_id: Option<Uuid>,
+        name: String,
+        starts_on: String,
+        ends_on: String,
+    },
+    ChangeSprint {
+        sprint_id: Uuid,
+        transition: String,
+    },
+    AssignSprint {
+        row_id: Uuid,
+        sprint_id: Option<Uuid>,
+    },
     SetTaskLink {
         row_id: Uuid,
         related_id: Uuid,
@@ -375,6 +389,16 @@ pub enum DatabaseChange {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct Sprint {
+    pub id: Uuid,
+    pub name: String,
+    pub starts_on: String,
+    pub ends_on: String,
+    pub state: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct TaskLink {
     pub related_id: Uuid,
     pub kind: String,
@@ -393,6 +417,12 @@ pub struct RowReaction {
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
+    #[serde(skip)]
+    pub my_task: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sprints: Vec<Sprint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprint_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub task_links: Vec<TaskLink>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -86,7 +86,10 @@ pub(crate) fn handles(change: &DatabaseChange) -> bool {
     use DatabaseChange::*;
     matches!(
         change,
-        SetTaskLink { .. }
+        SaveSprint { .. }
+            | ChangeSprint { .. }
+            | AssignSprint { .. }
+            | SetTaskLink { .. }
             | SetReaction { .. }
             | VerifyRow { .. }
             | CancelVerification { .. }
@@ -152,6 +155,12 @@ pub(crate) async fn edit(
     use DatabaseChange::*;
     let doc = access.document_id;
     let actor = access.member_id;
+    if matches!(
+        change,
+        SaveSprint { .. } | ChangeSprint { .. } | AssignSprint { .. }
+    ) {
+        return sprints::edit(tx, access, head, page, source, change, replay.is_some()).await;
+    }
     if matches!(change, SetTaskLink { .. }) {
         return tasks::edit(tx, access, head, page, source, change, replay.is_some()).await;
     }

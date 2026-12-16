@@ -16,6 +16,7 @@ import { StructureLock } from './StructureLock';
 import { DatabaseDisplay, InlineRow } from './DatabaseDisplay';
 import { sourceActive } from './SourceLinks';
 import { TableSummary, ColorMark } from './TableSummary';
+import { Sprints } from './Sprints';
 import { TaskLinks } from './TaskLinks';
 import { ScheduleViews } from './ScheduleViews';
 import { CardViews } from './CardViews';
@@ -312,6 +313,8 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
               </div>
             )}
           </div>
+          <Sprints key={current.id + ':' + accessSeq} documentId={documentId}
+            source={current} rows={rows} view={view} ready={ready} />
           <TableViews key={current.sourceId + ':' + accessSeq} source={current}
             rows={rows} view={view} ready={ready} canShare={canShare}>
             {(visibleRows, result, settings) => {

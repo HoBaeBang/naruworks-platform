@@ -611,6 +611,14 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 4. 선행 연결 추가와 기존 `setValue`·`clearValue`는 같은 날짜 열에 연동된 후속 행을 위상순으로 처리한다. 각 행에서 변경 경로 밖의 선행까지 포함해 가장 늦은 종료일을 찾는다. 빈 값은 비교에서 뺀다. 겹치는 후속 작업은 그 다음 날로 옮기고 시작일과 종료일의 차를 유지한다. 사용자가 직접 앞당긴 후속 일정이 선행과 겹치거나 연도가 9999를 넘으면 422를 반환한다. 관련 행이 제한되거나 잠겼으면 전체 요청을 거부한다. 이동한 셀과 행 수정 기록은 한 트랜잭션에서 같은 승인 순번으로 반영한다.
 5. 열 이름을 바꿔도 연결은 유지하고 열을 삭제하면 해당 열에 연동한 선행 관계만 지운다. 보관·휴지통 행은 복원 전까지 연동 변경을 막고 영구 삭제 시 관련 연결을 지운다. [데이터 포함 복제](../crates/naru-adapters/src/persistence/docs_duplicate.sql)는 양쪽 행과 기준 열을 사본 ID로 매핑한다. 구조만 복제하면 연결이 없다. 복원 ZIP은 원본 ID를 유지한다.
 
+**4.5 내 작업과 스프린트**
+
+1. [저장소](../crates/naru-adapters/src/persistence/docs_sprints.rs)는 전체·증분 `GET /api/v1/docs/documents/{id}` 조회에서 현재 문서의 `docs_assignees.member_id`와 로그인한 회원을 비교한다. `docs_assignee_choices`로 담당자 열과 상위 행까지 다시 확인한 뒤 열람 가능한 페이지에만 `myTask: true`를 표시한다. 이름이 같거나 한 행에서 담당자 열 여러 개에 지정돼도 [내 작업](../web/src/docs/Sprints.tsx)에 해당 행이 한 번만 나온다. 개인 표시를 복원 ZIP에 직렬화하지 않는다.
+2. [스프린트 이행](../crates/naru-adapters/migrations/20261216000007_docs_sprints.sql)은 `docs_sprints`에 원본별 고유 이름, 시작일·종료일과 `planned`·`active`·`closed` 상태를 둔다. 부분 고유 인덱스로 진행 중인 스프린트는 원본당 하나만 허용한다. `docs_sprint_rows`는 같은 원본의 행과 스프린트만 참조하고 행당 한 건을 허용한다. 배정 해제와 행 영구 삭제 시 해당 연결을 지운다.
+3. 기존 `POST /api/v1/docs/documents/{id}/blocks`의 `database` 명령을 사용한다. `saveSprint`는 `name`, `startsOn`, `endsOn`과 수정 시 `sprintId`를 받는다. `changeSprint`는 해당 ID에 `transition` 값 `start`, `finish`, `delete`를 적용한다. `assignSprint`는 `rowId`를 지정한 `sprintId`로 옮기고 값이 비면 배정을 해제한다. 다른 기기가 먼저 변경한 순번은 409로 거부한다. 승인한 요청의 재전송에는 현재 권한을 확인하고 기존 순번을 돌려준다.
+4. 스프린트 관리에는 구조 편집 권한이 필요하다. 행·열 제한을 받은 공유 회원은 관리할 수 없다. 삭제 전에는 화면에서 제외된 배정도 확인한다. 배정은 편집 가능한 행에 한해 허용한다. 원본이나 상위 페이지가 잠기거나 구조 잠금을 켜면 관리와 배정을 모두 차단한다.
+5. 원본 페이지의 `sprints`와 보이는 행의 `sprintId`를 내려준다. 스프린트를 펼칠 때만 [작업 목록과 편집 화면](../web/src/docs/SprintPanel.tsx)을 불러온다. 선택한 상태 열의 `stage=done`인 행 수를 표시한 행 수로 나눠 진행률을 계산한다. 권한 재확인 중에는 개인 목록과 스프린트 창을 내린다. 데이터 포함 복제는 새 원본·스프린트·행 ID로 매핑한다. 구조 사본에는 스프린트와 배정을 복사하지 않는다. 복원 ZIP에는 원래 스프린트 ID와 행 배정을 담는다.
+
 **4.5 차트 보기**
 
 1. [차트 이행](../crates/naru-adapters/migrations/20261215000022_docs_view_charts.sql)은 기존 보기와 규칙을 유지하고 `docs_views.kind`에 `bar`·`line`·`donut`·`number`를 허용한다. 기존 `POST /api/v1/docs/documents/{id}/blocks`의 `database` → `saveView`에서 같은 원본의 접근 가능한 속성과 집계 종류를 검사한다. 차트에 집계가 없으면 422로 거부한다.

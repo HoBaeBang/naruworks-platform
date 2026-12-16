@@ -268,6 +268,16 @@ pub struct RowReactionInfo {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct SprintInfo {
+    pub id: Uuid,
+    pub name: String,
+    pub starts_on: String,
+    pub ends_on: String,
+    pub state: String,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct TaskLinkInfo {
     pub related_id: Uuid,
     pub kind: String,
@@ -277,6 +287,13 @@ pub struct TaskLinkInfo {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PageInfo {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    my_task: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schema(value_type=Vec<SprintInfo>)]
+    sprints: Vec<naru_core::application::docs::Sprint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sprint_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[schema(value_type=Vec<TaskLinkInfo>)]
     task_links: Vec<naru_core::application::docs::TaskLink>,
@@ -561,6 +578,9 @@ pub async fn get_document(
         .await
         .map_err(|e| ApiError::from_domain(e, request_id))?;
     let page_info = |p: naru_core::application::docs::Page| PageInfo {
+        my_task: p.my_task,
+        sprints: p.sprints,
+        sprint_id: p.sprint_id,
         task_links: p.task_links,
         reactions: p.reactions,
         views: p.views,
@@ -990,6 +1010,26 @@ pub struct DatabaseView {
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum DatabaseCommand {
+    SaveSprint {
+        #[serde(rename = "sprintId")]
+        sprint_id: Option<Uuid>,
+        name: String,
+        #[serde(rename = "startsOn")]
+        starts_on: String,
+        #[serde(rename = "endsOn")]
+        ends_on: String,
+    },
+    ChangeSprint {
+        #[serde(rename = "sprintId")]
+        sprint_id: Uuid,
+        transition: String,
+    },
+    AssignSprint {
+        #[serde(rename = "rowId")]
+        row_id: Uuid,
+        #[serde(rename = "sprintId")]
+        sprint_id: Option<Uuid>,
+    },
     SetTaskLink {
         #[serde(rename = "rowId")]
         row_id: Uuid,
@@ -1171,6 +1211,27 @@ pub enum DatabaseCommand {
 impl From<DatabaseCommand> for naru_core::application::docs::DatabaseChange {
     fn from(command: DatabaseCommand) -> Self {
         match command {
+            DatabaseCommand::SaveSprint {
+                sprint_id,
+                name,
+                starts_on,
+                ends_on,
+            } => Self::SaveSprint {
+                sprint_id,
+                name,
+                starts_on,
+                ends_on,
+            },
+            DatabaseCommand::ChangeSprint {
+                sprint_id,
+                transition,
+            } => Self::ChangeSprint {
+                sprint_id,
+                transition,
+            },
+            DatabaseCommand::AssignSprint { row_id, sprint_id } => {
+                Self::AssignSprint { row_id, sprint_id }
+            }
             DatabaseCommand::SetTaskLink {
                 row_id,
                 related_id,

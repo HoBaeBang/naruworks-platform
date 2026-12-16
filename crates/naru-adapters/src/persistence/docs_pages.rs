@@ -47,6 +47,9 @@ pub(crate) async fn list(
             state: row.get::<Json<PageState>, _>("state").0,
             views: Vec::new(),
             verifications: Default::default(),
+            my_task: false,
+            sprints: Vec::new(),
+            sprint_id: None,
             task_links: Vec::new(),
             reactions: Vec::new(),
             button_runs: Default::default(),
@@ -180,6 +183,9 @@ pub(super) async fn database_target(
                 DatabaseChange::SaveView { .. }
                 | DatabaseChange::DeleteView { .. }
                 | DatabaseChange::ChangeRelations { .. }
+                | DatabaseChange::SaveSprint { .. }
+                | DatabaseChange::ChangeSprint { .. }
+                | DatabaseChange::AssignSprint { .. }
                 | DatabaseChange::SetTaskLink { .. }
                 | DatabaseChange::SetReaction { .. }
                 | DatabaseChange::VerifyRow { .. }
@@ -208,6 +214,9 @@ pub(super) async fn database_target(
             if !matches!(
                 change,
                 DatabaseChange::SetInline { inline: false }
+                    | DatabaseChange::SaveSprint { .. }
+                    | DatabaseChange::ChangeSprint { .. }
+                    | DatabaseChange::AssignSprint { .. }
                     | DatabaseChange::SetTaskLink { .. }
                     | DatabaseChange::SetReaction { .. }
                     | DatabaseChange::VerifyRow { .. }

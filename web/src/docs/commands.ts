@@ -44,7 +44,11 @@ export type ViewSettings = {
   aggregates?: ViewRule[]; colors?: ViewRule[]; widgets?: ViewWidget[];
 };
 export type DatabaseView = { id: string; shared: boolean; missingMetric?: boolean; settings: ViewSettings };
+export type Sprint = { id: string; name: string; startsOn: string; endsOn: string; state: 'planned' | 'active' | 'closed' };
 export type DatabaseChange =
+  | { action: 'saveSprint'; sprintId?: string; name: string; startsOn: string; endsOn: string }
+  | { action: 'changeSprint'; sprintId: string; transition: 'start' | 'finish' | 'delete' }
+  | { action: 'assignSprint'; sprintId: string | null; rowId: string }
   | ({ action: 'setTaskLink'; rowId: string; active: boolean } & TaskLink)
   | { action: 'setReaction'; rowId: string; kind: ReactionKind; active: boolean }
   | { action: 'saveView'; viewId?: string; shared: boolean; settings: ViewSettings }

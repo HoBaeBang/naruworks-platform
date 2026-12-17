@@ -733,7 +733,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 
 1. 소유자가 S-07의 `PUT /api/v1/drive/files/{fileId}/shares/{memberId}`에서 `role`, `downloadAllowed`와 함께 `commentAllowed`와 `suggestionAllowed`를 각각 저장한다. 두 값은 생략하면 거짓이다. 기존 회원 공유 목록 GET과 저장 응답에 두 값을 포함한다. DELETE로 공유를 해제하면 추가 권한도 지운다. 재공유할 때 이전 권한을 상속하지 않는다.
 2. 추가 권한은 나루닥스가 공개된 상태에서 활성 문서의 소유자가 다운로드를 명시적으로 허용한 보기 회원에게만 부여한다. 일반 파일·편집 역할·다운로드 금지에 추가 권한을 요청하면 422로 거부한다. 공개 링크 요청에는 두 필드를 받지 않는다. 편집 권한은 기존 규칙을 유지한다.
-3. `GET /api/v1/docs/documents/{id}`의 `canComment`와 `canSuggest`는 **보기 회원에게 별도로 허용한 범위**를 표시한다. 소유자·편집자, 잠긴 페이지, 보관·휴지통과 읽기 전용 행에서는 거짓이다. 문서 접근 회수, 다운로드 금지 보기 또는 숨긴 행은 원문을 반환하지 않는다. 행·열 제한과 편집 권한, 복원 ZIP 접근은 그대로 적용한다. 댓글 작성은 아래 페이지 권한을 따르고 제안 작성과 수락·거절은 별도 구현한다.
+3. `GET /api/v1/docs/documents/{id}`의 `canComment`와 `canSuggest`는 **보기 회원에게 별도로 허용한 범위**를 표시한다. 소유자·편집자, 잠긴 페이지, 보관·휴지통과 읽기 전용 행에서는 거짓이다. 문서 접근 회수, 다운로드 금지 보기 또는 숨긴 행은 원문을 반환하지 않는다. 행·열 제한과 편집 권한, 복원 ZIP 접근은 그대로 적용한다. 댓글 작성과 제안 작성·수락·거절은 아래 페이지별 권한을 따른다.
 4. [이행](../crates/naru-adapters/migrations/20261217000001_docs_review_access.sql)은 기존 회원 공유에 기본값이 거짓인 두 열을 추가한다. 생성 열 `review_file_id`에 문서 외래 키를 걸어 추가 권한이 있는 공유는 나루닥스 파일만 가리키도록 제한한다. 보기 역할과 다운로드 조건은 DB에서도 확인한다.
 5. `/live` 구독은 본문 순번이 같아도 추가 권한이 바뀌면 재조회 신호를 보낸다. 보기 기기는 마지막 수신 순번이 반복되면 이전 권한 표시를 숨기고 현재 페이지의 권한을 다시 조회한다. 먼저 시작된 조회의 지연 응답을 폐기한다. 권한 변경으로 문서 순번을 올리지 않는다. 문서 열람권을 잃거나 역할이 달라지면 기존 구독을 닫는다.
 
@@ -760,6 +760,14 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 3. 응답의 `headSeq`는 문서 순번이고 스레드의 `canWrite`는 해당 대상의 작성 권한이다. `anchor.state=property`이면 `propertyId`로 현재 속성을 찾는다. 숨긴 대상은 대화와 개수에서 빼고 삭제 후에는 소유자에게만 `deletedProperty` 상태로 읽기 전용 기록을 제공한다. 삭제된 속성 ID·이름·값은 제공하지 않는다.
 4. 행 상세의 필드 판정을 [공통 속성 조회](../crates/naru-adapters/src/persistence/docs_properties.rs)에서 재사용한다. 관계의 반대편 열·계산 입력 제한도 확인하고 `writableProperties`에는 댓글을 작성할 수 있는 속성 ID만 담는다. 피드와 행 화면은 문서·권한 순번별로 조회를 분리하며 늦은 응답에서 이전 속성 대화와 개수를 표시하지 않는다.
 5. [속성 댓글 이행](../crates/naru-adapters/migrations/20261218000004_docs_property_threads.sql)에서 `docs_threads.property_id`는 행 원본의 현재 속성을 가리킨다. 속성을 삭제할 때 연결을 비우고 `property_deleted`를 켜며 버전과 문서 댓글 순번을 올린다. 기존 열 제한의 연쇄 삭제와 무관하게 공유 회원의 조회와 재전송을 차단한다. 복원 ZIP의 `document.json`은 연결 중인 속성 ID와 삭제 기록 상태를 구분한다.
+
+**4.6 본문 삽입·삭제 제안**
+
+1. [제안 API](../crates/naru-http/src/routes/docs_suggestions.rs)의 `GET /api/v1/docs/documents/{id}/suggestions`는 선택한 `pageId`의 목록을 읽는다. 생략하면 루트다. 응답은 `headSeq`, `sessionId`, `canPropose`, `canDecide`, `suggestions`를 포함한다. 대기 중인 항목만 현재 위치와 현재 선택문 또는 삽입할 글을 전달한다. 회원 ID와 이메일은 제공하지 않는다. 창이 열린 동안 2초마다 확인하고 세션·권한·본문 순번이 달라지면 지난 응답을 표시하지 않는다.
+2. 같은 경로에 `POST`로 `changeId`와 `action`을 보낸다. `insert`는 `anchor`에 현재 블록 ID·문서 순번·같은 UTF-16 시작과 끝·빈 인용문을 보내고 `text`에 공백만으로 이루어지지 않은 2,000자 이내의 글을 보낸다. `delete`는 기존 선택 영역 댓글과 동일한 `anchor`를 보낸다. `decide`는 `suggestionId`, 검토한 `baseSeq`, 수락 여부 `accept`를 보낸다. 성공과 동일 요청 재전송은 204다.
+3. 문서와 파일을 잠그고 회원·세션·서비스·공유, 상위 페이지와 행 제한을 재조회한다. 원문 열람권이 있어야 하며 소유자·편집자와 제안 허용 회원만 등록하고 편집 권한이 있어야 처리한다. 로그인 필요는 401, 권한 부족·위조 방지 실패는 403, 원문 접근 불가·다른 페이지·동기화 참조는 404, 순번·내용·처리 경합이나 변경 번호 재사용은 409, 잘못된 범위·길이는 422다.
+4. [제안 저장소](../crates/naru-adapters/src/persistence/docs_suggestions.rs)는 대기 중인 제안만 한 번 처리한다. 수락은 같은 트랜잭션에서 문단 저장 경로의 범위 편집·서식 보정, 이력, 위키 검증 해제, 본문 순번과 댓글 위치 갱신을 거친다. 실시간 문서 갱신은 기존 본문 순번을 사용한다. 등록·거절은 본문 순번을 유지한다.
+5. [제안 이행](../crates/naru-adapters/migrations/20261218000005_docs_text_suggestions.sql)의 `docs_suggestions`는 원문을 저장하지 않고 등록 순번, 페이지·블록, 현재 범위와 삽입 내용, 상태, 수락 순번을 둔다. 승인 이력의 실제 편집 위치로 범위를 보정한다. 겹침·같은 지점 입력·이력 누락·블록 제거는 적용할 수 없는 기록으로 바꾼다. `docs_thread_changes`에서 같은 회원의 변경 번호와 명령 지문을 확인한다. 제안 변경·작성자 익명화 시 `thread_seq`를 올려 이전 ZIP과 늦게 완료된 작업을 차단한다. 소유자 전용 복원 ZIP의 `document.json`에 제안과 문서별 작성자 키를 포함하며 공유 권한과 재전송 정보는 넣지 않는다.
 
 **4.6 문서 권한 요청**
 

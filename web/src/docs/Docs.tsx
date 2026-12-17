@@ -16,6 +16,7 @@ import {
 import { ApiError, change, get } from '../api';
 import { Feedback } from '../Common';
 import { ThreadButton } from './PageThreads';
+import { SuggestionButton } from './TextSuggestions';
 import { threadRow } from './threadProperty';
 import { Applicant } from './AccessRequests';
 import { ShareDialog } from '../drive/ShareDialog';
@@ -629,6 +630,12 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
             selectable={pages.canEdit || pages.canComment}
             title={current?.title ?? doc.title} sessionId={scope.sessionId} />
         )}
+        {doc && pages && !inactive && !database && !pages.checkingColumns && (
+          <SuggestionButton key={'suggestions-' + (pageId ?? id)} documentId={id} pageId={pageId}
+            view={find} seq={synced && (state === '저장됨' || state === '보기 전용') ? pages.headSeq : undefined}
+            selectable={pages.canEdit || pages.canSuggest} editor={pages.canEdit}
+            title={current?.title ?? doc.title} sessionId={scope.sessionId} />
+        )}
         {doc?.isOwner && (
           <button className="doc-share" type="button" onClick={() => share(true)}>
             <Users aria-hidden size={16} />{t('share.title')}
@@ -652,7 +659,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         <div className="doc-review" role="status">
           <strong>{[pages.canComment && label('댓글 허용', 'Comments allowed'),
             pages.canSuggest && label('제안 허용', 'Suggestions allowed')].filter(Boolean).join(' · ')}</strong>
-          {pages.canSuggest && label('제안 작성은 아직 지원하지 않습니다.', 'Writing suggestions is not available yet.')}
+          {pages.canSuggest && !database && label('본문을 선택한 뒤 제안을 열어 보세요.', 'Select text and open Suggestions.')}
         </div>
       )}
       {(state === '연결 종료' || (state === '보기 전용' && pages && !pages.checkingColumns && !pages.canManagePages)) && (

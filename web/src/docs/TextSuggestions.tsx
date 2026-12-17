@@ -1,0 +1,357 @@
+import { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { Check, FilePenLine, X } from 'lucide-react';
+import { Modal } from '../Common';
+import { ApiError, change, get } from '../api';
+import { useThreadTarget, matchAnchor, type ThreadView, type TextAnchor } from './threadSelection';
+import './page-threads.css';
+
+type Props = ThreadView & {
+  sessionId: string;
+  documentId: string;
+  pageId?: string;
+  title: string;
+  editor: boolean;
+};
+type Suggestion = {
+  id: string;
+  insertion: boolean;
+  state: 'pending' | 'accepted' | 'rejected' | 'changed' | 'deleted';
+  text: string | null;
+  anchor: TextAnchor | null;
+  author: string | null;
+  mine: boolean;
+  createdAt: number;
+};
+type Result = {
+  sessionId: string;
+  headSeq: number;
+  canPropose: boolean;
+  canDecide: boolean;
+  suggestions: Suggestion[];
+};
+type Command =
+  | { action: 'insert'; anchor: TextAnchor; text: string }
+  | { action: 'delete'; anchor: TextAnchor }
+  | { action: 'decide'; suggestionId: string; baseSeq: number; accept: boolean };
+
+function useLabel() {
+  const en = useTranslation().i18n.language === 'en';
+  return (ko: string, english: string) => (en ? english : ko);
+}
+
+export function SuggestionButton(props: Props) {
+  const l = useLabel();
+  const { draft, panel, show, clear, close, jump } = useThreadTarget(props, true);
+  const title = l('제안', 'Suggestions');
+  const label = draft ? l('본문 수정 제안', 'Suggest an edit') : title;
+  return (
+    <>
+      <button
+        className="thread-open"
+        type="button"
+        aria-haspopup="dialog"
+        aria-keyshortcuts={draft ? 'Control+Alt+J Meta+Alt+J' : undefined}
+        title={draft ? label + ' (Ctrl/⌘ + Alt + J)' : title}
+        onMouseDown={(e) => {
+          if (draft) e.preventDefault();
+        }}
+        onClick={show}
+      >
+        <FilePenLine size={16} aria-hidden />
+        {label}
+      </button>
+      {panel &&
+        createPortal(
+          <Modal title={title} close={close}>
+            <Panel {...props} draft={panel.draft} clear={clear} jump={jump} />
+          </Modal>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+function Panel(
+  props: Props & { draft?: TextAnchor; clear: () => void; jump: (a: TextAnchor) => void },
+) {
+  const { sessionId, documentId, pageId, draft, clear, jump, seq } = props;
+  const l = useLabel();
+  const path =
+    '/docs/documents/' + documentId + '/suggestions' + (pageId ? '?pageId=' + pageId : '');
+  const [history, setHistory] = useState(false);
+  const queryKey = ['docs-suggestions', sessionId, path, seq, !!props.selectable, props.editor];
+  const client = useQueryClient();
+  const query = useQuery({
+    queryKey,
+    retry: false,
+    gcTime: 0,
+    refetchInterval: 2000,
+    enabled: seq !== undefined,
+    queryFn: async ({ signal }) => {
+      const result = await get<Result>(path, AbortSignal.any([signal, AbortSignal.timeout(7000)]));
+      if (result.sessionId !== sessionId) throw new ApiError(401, 'SESSION_CHANGED');
+      return result;
+    },
+  });
+  const pending = useRef<{ command: string; changeId: string } | undefined>(undefined);
+  const update = useMutation({
+    mutationFn: async (body: Command & { changeId: string }) => {
+      await change(sessionId, path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    },
+    gcTime: 0,
+    retry: (count, error) => count === 0 && !(error instanceof ApiError),
+    onSettled: () => client.invalidateQueries({ queryKey: ['docs-suggestions', sessionId, path] }),
+    onSuccess: (_, body) => {
+      pending.current = undefined;
+      if (body.action !== 'decide') clear();
+    },
+  });
+  function send(body: Command) {
+    if (update.isPending) return;
+    const command = JSON.stringify(body);
+    if (pending.current?.command !== command)
+      pending.current = { command, changeId: crypto.randomUUID() };
+    update.mutate({ ...body, changeId: pending.current.changeId });
+  }
+
+  const result = query.isError ? undefined : query.data;
+  if (!result || result.headSeq !== seq)
+    return (
+      <div className="doc-threads" role="status">
+        {query.isError
+          ? l(
+              '제안을 열 수 없습니다. 권한을 확인하세요.',
+              'Cannot open suggestions. Check your access.',
+            )
+          : l('본문 위치 확인 중…', 'Checking text position…')}
+      </div>
+    );
+  const create = result.canPropose && props.selectable;
+  const decide = result.canDecide && props.editor;
+  const open = result.suggestions.filter((s) => s.state === 'pending');
+  const closed = result.suggestions.filter((s) => s.state !== 'pending');
+  const list = history ? closed : open;
+  const states = {
+    accepted: l('수락됨', 'Accepted'),
+    rejected: l('거절됨', 'Rejected'),
+    changed: l('본문 변경됨', 'Text changed'),
+    deleted: l('본문 삭제됨', 'Text deleted'),
+  };
+  return (
+    <section className="doc-threads">
+      <strong className="thread-title">{props.title}</strong>
+      <div className="thread-filter" role="group" aria-label={l('제안 상태', 'Suggestion status')}>
+        {[false, true].map((old) => (
+          <button key={String(old)} aria-pressed={history === old} onClick={() => setHistory(old)}>
+            {old ? l('기록', 'History') : l('검토 중', 'Pending')} ·{' '}
+            {old ? closed.length : open.length}
+          </button>
+        ))}
+      </div>
+      {!history &&
+        (create ? (
+          draft ? (
+            matchAnchor(props, draft) ? (
+              <Compose draft={draft} view={props} disabled={update.isPending} send={send} />
+            ) : (
+              <p role="status">
+                {l(
+                  '본문이 바뀌었습니다. 닫고 다시 선택하세요.',
+                  'Text changed. Close and select again.',
+                )}
+              </p>
+            )
+          ) : (
+            <p className="thread-empty">
+              {l(
+                '본문을 선택하거나 삽입할 곳에 커서를 놓고 제안을 여세요. 편집자가 수락하면 본문이 바뀝니다.',
+                'Select text or place the cursor, then open Suggestions. The text changes when an editor accepts.',
+              )}
+            </p>
+          )
+        ) : (
+          <p>{l('읽기 전용', 'Read only')}</p>
+        ))}
+      {update.isError && (
+        <p role="alert">
+          {l(
+            '저장하지 못했습니다. 최신 본문과 권한을 확인하세요.',
+            'Could not save. Check the latest text and access.',
+          )}
+        </p>
+      )}
+      {update.isSuccess && (
+        <span role="status">
+          {update.variables.action === 'decide'
+            ? update.variables.accept
+              ? l('제안을 수락했습니다.', 'Suggestion accepted.')
+              : l('제안을 거절했습니다.', 'Suggestion rejected.')
+            : l('제안을 등록했습니다.', 'Suggestion submitted.')}
+        </span>
+      )}
+      {!list.length && (
+        <p className="thread-empty">
+          {history
+            ? l('제안 기록이 없습니다.', 'No past suggestions.')
+            : l('검토할 제안이 없습니다.', 'No pending suggestions.')}
+        </p>
+      )}
+      {list.map((item) => {
+        const name = item.author ?? l('회원', 'Member');
+        const anchor = item.anchor;
+        const current = anchor && matchAnchor(props, anchor);
+        return (
+          <article className="thread suggestion" key={item.id}>
+            <div className="thread-by">
+              <span aria-hidden>{Array.from(name)[0]}</span>
+              <strong>
+                {name}
+                {item.mine && l(' (나)', ' (You)')}
+              </strong>
+              <time>
+                {new Date(item.createdAt * 1000).toLocaleString(l('ko', 'en'), {
+                  dateStyle: 'short',
+                  timeStyle: 'short',
+                })}
+              </time>
+            </div>
+            <strong>
+              {item.insertion ? l('삽입 제안', 'Insertion') : l('삭제 제안', 'Deletion')}
+            </strong>
+            {item.state !== 'pending' ? (
+              <span>{states[item.state]}</span>
+            ) : current && anchor ? (
+              <>
+                <Preview view={props} anchor={anchor} text={item.text} />
+                <div className="thread-actions">
+                  <button onClick={() => jump(anchor)}>{l('원문으로 이동', 'Go to text')}</button>
+                  {decide &&
+                    [true, false].map((accept) => (
+                      <button
+                        key={String(accept)}
+                        disabled={update.isPending}
+                        onClick={() =>
+                          send({
+                            action: 'decide',
+                            suggestionId: item.id,
+                            baseSeq: result.headSeq,
+                            accept,
+                          })
+                        }
+                      >
+                        {accept ? <Check aria-hidden size={16} /> : <X aria-hidden size={16} />}
+                        {accept ? l('수락', 'Accept') : l('거절', 'Reject')}
+                      </button>
+                    ))}
+                </div>
+              </>
+            ) : (
+              <span>{l('본문 위치 확인 중…', 'Checking text position…')}</span>
+            )}
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
+function Preview({
+  view,
+  anchor,
+  text,
+}: {
+  view: ThreadView;
+  anchor: TextAnchor;
+  text: string | null;
+}) {
+  const row = matchAnchor(view, anchor);
+  if (!row) return null;
+  const before = Array.from(row.text.slice(0, anchor.start));
+  const after = Array.from(row.text.slice(anchor.end));
+  return (
+    <blockquote className="suggestion-preview">
+      {before.length > 24 && '…'}
+      {before.slice(-24).join('')}
+      {text === null ? <del>{anchor.quote}</del> : <ins>{text || '│'}</ins>}
+      {after.slice(0, 24).join('')}
+      {after.length > 24 && '…'}
+    </blockquote>
+  );
+}
+
+function Compose({
+  draft,
+  view,
+  send,
+  disabled,
+}: {
+  draft: TextAnchor;
+  view: ThreadView;
+  send: (body: Command) => void;
+  disabled: boolean;
+}) {
+  const l = useLabel();
+  const [mode, choose] = useState(draft.quote ? 'after' : 'before');
+  const [text, set] = useState('');
+  const remove = mode === 'delete';
+  const at = mode === 'before' ? draft.start : draft.end;
+  const anchor = remove ? draft : { ...draft, start: at, end: at, quote: '' };
+  const size = Array.from(text).length;
+  const blocked = disabled || (!remove && (!text.trim() || size > 2000));
+  return (
+    <form
+      className="thread-compose suggestion"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!blocked)
+          send(remove ? { action: 'delete', anchor } : { action: 'insert', anchor, text });
+      }}
+    >
+      {draft.quote ? (
+        <div role="group" aria-label={l('제안 종류', 'Suggestion type')}>
+          {[
+            ['before', l('앞에 삽입', 'Insert before')],
+            ['after', l('뒤에 삽입', 'Insert after')],
+            ['delete', l('선택 삭제', 'Delete selection')],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={mode === key}
+              disabled={disabled}
+              onClick={() => choose(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <strong>{l('커서에 삽입', 'Insert at cursor')}</strong>
+      )}
+      {!remove && (
+        <textarea
+          aria-label={l('삽입할 내용', 'Text to insert')}
+          placeholder={l('삽입할 내용', 'Text to insert')}
+          rows={2}
+          value={text}
+          onChange={(e) => set(e.target.value)}
+          disabled={disabled}
+        />
+      )}
+      <Preview view={view} anchor={anchor} text={remove ? null : text} />
+      <div>
+        {!remove && <small>{size} / 2,000</small>}
+        <button type="submit" disabled={blocked}>
+          {l('제안 등록', 'Submit suggestion')}
+        </button>
+      </div>
+    </form>
+  );
+}

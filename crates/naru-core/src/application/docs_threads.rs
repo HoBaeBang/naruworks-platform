@@ -11,6 +11,13 @@ pub struct Selection {
 }
 
 impl Selection {
+    pub fn range(&self) -> super::TextRange {
+        super::TextRange {
+            start: self.start,
+            end: self.end,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), DomainError> {
         if self.base_seq < 0
             || self.start < 0

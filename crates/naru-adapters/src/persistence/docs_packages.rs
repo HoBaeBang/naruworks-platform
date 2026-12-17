@@ -61,6 +61,8 @@ struct Document {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     threads: Vec<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    suggestions: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pages: Vec<naru_core::application::docs::Page>,
     blocks: Vec<Block>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -436,6 +438,28 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     } else {
         Vec::new()
     };
+    // 댓글만 있던 스키마에서도 기존 ZIP을 계속 만들 수 있어야 한다.
+    let suggestions = if thread_seq > 0
+        && sqlx::query_scalar::<_, bool>("SELECT to_regclass('docs_suggestions') IS NOT NULL")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(failed)?
+    {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT jsonb_strip_nulls(jsonb_build_object(
+                'id',id,'pageId',page_id,'blockId',block_id,'baseSeq',base_seq,
+                'state',state,'start',anchor_start,'end',anchor_end,'insertion',insertion,
+                'createdAt',created_at,'acceptedSeq',accepted_seq,
+                'authorKey',encode(sha256(uuid_send(document_id)||uuid_send(author_id)),'hex')))
+             FROM docs_suggestions WHERE document_id=$1 ORDER BY created_at,id",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(failed)?
+    } else {
+        Vec::new()
+    };
     let blocks = sqlx::query(
         "SELECT page_id,id,attachment_id,image,media,parent_id,kind,language,checked,marks,cells,position,last_seq,body FROM docs_blocks
          LEFT JOIN unnest($2::uuid[]) WITH ORDINALITY AS tree(page,rank) ON page_id=tree.page
@@ -476,6 +500,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
             snapshot_seq: row.get("head_seq"),
             thread_seq,
             threads,
+            suggestions,
             pages,
             blocks,
             attachments,

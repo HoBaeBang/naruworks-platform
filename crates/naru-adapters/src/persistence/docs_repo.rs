@@ -16,11 +16,14 @@ use naru_core::application::ports::{Clock, ObjectStore};
 mod attachments;
 #[path = "docs_access_requests.rs"]
 mod requests;
+#[path = "docs_suggestions.rs"]
+mod suggestion_store;
 #[path = "docs_threads.rs"]
 mod thread_store;
 use naru_core::application::docs::requests::{
     ApplicantAction, PendingRequest, Permission, RequestStatus,
 };
+use naru_core::application::docs::suggestions;
 use naru_core::application::docs::threads;
 #[path = "docs_columns.rs"]
 mod columns;
@@ -400,6 +403,17 @@ impl PgDocsRepository {
 
 #[async_trait]
 impl DocsRepository for PgDocsRepository {
+    async fn suggestions(&self, access: DocumentAccess) -> Result<suggestions::Page, DomainError> {
+        self.page_suggestions(access).await
+    }
+    async fn change_suggestion(
+        &self,
+        access: DocumentAccess,
+        id: Uuid,
+        action: suggestions::Action,
+    ) -> Result<(), DomainError> {
+        self.apply_suggestion(access, id, action).await
+    }
     async fn threads(
         &self,
         access: DocumentAccess,
@@ -961,15 +975,33 @@ impl DocsRepository for PgDocsRepository {
             tx.commit().await.map_err(db_error)?;
             return Ok(row.get("seq"));
         }
-        pages::ensure_body_editable(&mut tx, id, access.page_id).await?;
-        if change.base_seq > head.head_seq {
+        let seq =
+            Self::save_paragraph(&mut tx, access, file, head.head_seq, change, digest).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(seq)
+    }
+}
+
+impl PgDocsRepository {
+    // 직접 입력과 제안 수락 모두 같은 잠금 안에서 범위·서식·본문 이력을 기록한다.
+    async fn save_paragraph(
+        tx: &mut Transaction<'_, Postgres>,
+        access: DocumentAccess,
+        file: Uuid,
+        head_seq: i64,
+        change: ParagraphChange,
+        digest: Vec<u8>,
+    ) -> Result<i64, DomainError> {
+        let id = access.document_id;
+        pages::ensure_body_editable(tx, id, access.page_id).await?;
+        if change.base_seq > head_seq {
             return Err(resync());
         }
         let block =
             sqlx::query("SELECT last_seq,body,kind,checked,marks,position,parent_id FROM docs_blocks WHERE document_id=$1 AND id=$2 AND page_id IS NOT DISTINCT FROM $3")
                 .bind(id)
                 .bind(change.block_id).bind(access.page_id)
-                .fetch_optional(&mut *tx)
+                .fetch_optional(&mut **tx)
                 .await
                 .map_err(db_error)?
                 .ok_or_else(resync)?;
@@ -986,7 +1018,7 @@ impl DocsRepository for PgDocsRepository {
             return Err(attachments::invalid());
         }
         if is_source(block.get("kind")) {
-            if change.base_seq < head.head_seq {
+            if change.base_seq < head_seq {
                 return Err(resync());
             }
             return Err(DomainError::Unprocessable {
@@ -995,7 +1027,7 @@ impl DocsRepository for PgDocsRepository {
             });
         }
         if block.get::<String, _>("kind") == "table" {
-            if change.base_seq < head.head_seq {
+            if change.base_seq < head_seq {
                 return Err(resync());
             }
             return Err(DomainError::Unprocessable {
@@ -1013,7 +1045,7 @@ impl DocsRepository for PgDocsRepository {
             });
         }
         if block.get::<&str, _>("kind") == "toc" {
-            if change.base_seq < head.head_seq {
+            if change.base_seq < head_seq {
                 return Err(resync());
             }
             return Err(DomainError::Unprocessable {
@@ -1022,7 +1054,7 @@ impl DocsRepository for PgDocsRepository {
             });
         }
         if block.get::<String, _>("kind") == "divider" {
-            if change.base_seq < head.head_seq {
+            if change.base_seq < head_seq {
                 return Err(resync());
             }
             return Err(DomainError::Unprocessable {
@@ -1033,7 +1065,7 @@ impl DocsRepository for PgDocsRepository {
         let last_seq: i64 = block.get("last_seq");
         let original = block.get::<Json<Vec<InlineMark>>, _>("marks").0;
         let (body, applied_start, marks) = if change.range.is_some() {
-            let range = Self::rebase(&mut tx, id, &change, last_seq).await?;
+            let range = Self::rebase(tx, id, &change, last_seq).await?;
             (
                 range.splice(block.get("body"), &change.text)?,
                 Some(range.start),
@@ -1053,7 +1085,7 @@ impl DocsRepository for PgDocsRepository {
             "UPDATE docs_documents SET head_seq = head_seq + 1 WHERE id = $1 RETURNING head_seq",
         )
         .bind(id)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await
         .map_err(db_error)?;
         sqlx::query(
@@ -1064,7 +1096,7 @@ impl DocsRepository for PgDocsRepository {
         .bind(&body)
         .bind(seq)
         .bind(Json(&marks))
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(db_error)?;
         sqlx::query(
@@ -1087,9 +1119,9 @@ impl DocsRepository for PgDocsRepository {
         .bind(change.range.map(|_|change.text.encode_utf16().count() as i32))
         .bind(change.range.map(|_|digest))
         .bind(change.range.map(|_|last_seq)).bind(access.page_id)
-        .execute(&mut *tx).await.map_err(db_error)?;
+        .execute(&mut **tx).await.map_err(db_error)?;
         history::record(
-            &mut tx,
+            tx,
             access,
             seq,
             vec![history::State::text(
@@ -1103,10 +1135,9 @@ impl DocsRepository for PgDocsRepository {
         .await?;
         sqlx::query("UPDATE drive_items SET updated_at=now() WHERE id=$1")
             .bind(file)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await
             .map_err(db_error)?;
-        tx.commit().await.map_err(db_error)?;
         Ok(seq)
     }
 }

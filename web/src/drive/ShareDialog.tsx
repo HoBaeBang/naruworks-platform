@@ -228,8 +228,8 @@ export function ShareDialog({
                         </div>
                         <small>{!draft.downloadAllowed
                           ? en ? 'Allow download first to enable these options.' : '다운로드를 허용하면 선택할 수 있습니다.'
-                          : en ? 'This saves permissions only. Writing comments and suggestions is not available yet.'
-                            : '권한만 저장합니다. 댓글과 제안 작성은 아직 지원하지 않습니다.'}</small>
+                          : en ? 'Viewers can write comments or suggest edits when allowed. Editing text and accepting or rejecting suggestions require edit access.'
+                            : '댓글·제안 작성을 따로 허용할 수 있습니다. 본문 수정과 제안 수락·거절에는 편집 권한이 필요합니다.'}</small>
                       </fieldset>
                     )}
                   </>

@@ -137,7 +137,7 @@ fn database_guard() -> DomainError {
     }
 }
 
-async fn source_for_page(
+pub(super) async fn source_for_page(
     tx: &mut Transaction<'_, Postgres>,
     doc: Uuid,
     page: Option<Uuid>,

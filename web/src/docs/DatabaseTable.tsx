@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Workflow, BadgeCheck, MousePointerClick, Calculator, Sigma, ArrowLeftRight, Paperclip, ArrowUpRight, LocateFixed, MapPin, UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
 import { displayField } from './propertyFields';
@@ -22,6 +22,8 @@ import { ScheduleViews } from './ScheduleViews';
 import { CardViews } from './CardViews';
 import { FormBuilder } from './FormBuilder';
 import { TableViews } from './TableViews';
+import { ThreadButton } from './PageThreads';
+import { threadRow, focusProperty } from './threadProperty';
 import './database.css';
 
 const Automations = lazy(() => import('./Automations'));
@@ -63,6 +65,11 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
   const accessSeq = Math.max(view.rowSeq, view.columnSeq);
   const [checkedSeq, checked] = useState(accessSeq);
   const source = current?.rowId ? view.pages.find((p) => p.id === current.parentId) : current;
+  useEffect(() => {
+    if (!current?.rowId || view.checkingColumns || !location.hash.startsWith('#doc-property-')) return;
+    focusProperty(location.hash.slice('#doc-property-'.length));
+    history.replaceState(history.state, '', location.pathname + location.search);
+  }, [current?.rowId, view.checkingColumns]);
   if (!current?.sourceId && !target) return null;
   const structureLocked = source?.structureLocked ?? false;
   const sharedEditable = source?.sharedStructureEditable ?? true;
@@ -235,8 +242,11 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
           {order && <div className="db-heading">{order}</div>}
           <dl>
             {properties.map((prop) => (
-              <div key={prop.id}>
-                <dt>{header(prop)}</dt>
+              <div key={prop.id} tabIndex={-1} id={'doc-property-' + prop.id} className="doc-property">
+                <dt>{header(prop)}
+                  <ThreadButton property={prop} row={threadRow(view,current,source)} documentId={documentId}
+                    pageId={current.id} title={current.title} sessionId={view.sessionId} />
+                </dt>
                 <dd>{cell(current, prop)}</dd>
               </div>
             ))}

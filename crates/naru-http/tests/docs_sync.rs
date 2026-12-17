@@ -327,6 +327,8 @@ async fn verify_document_activity(pool: &PgPool, fixture: Fixture) {
 
 #[path = "docs/access_requests.rs"]
 mod access_requests;
+#[path = "docs/property_threads.rs"]
+mod property_threads;
 #[path = "docs/range_threads.rs"]
 mod range_threads;
 #[path = "docs/review_access.rs"]

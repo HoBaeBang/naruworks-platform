@@ -62,8 +62,43 @@ export async function databaseRecords(page, editor, address, step) {
   await saved(editor);
   await editor.getByRole('table').getByRole('link', { name: '봄 음악회' }).click();
   await saved(editor);
+  // 값 편집은 dd, 속성 대화는 dt에서 시작한다. 각각의 대상과 권한을 따로 검증한다.
+  const records = ['번호', '등록자', '등록 시각', '수정자', '수정 시각'];
   await expect(details.getByText('읽기 전용')).toHaveCount(5);
-  await expect(details.getByRole('button')).toHaveCount(1);
+  await expect(details.locator('dd').getByRole('button')).toHaveCount(1);
+  const editPlace = button('봄 음악회 · 장소 · 비어 있음', details.locator('dd'));
+  await expect(editPlace).toBeEnabled();
+  await editPlace.press('Enter');
+  await expect(dialog(editor).getByLabel('장소', { exact: true })).toBeEditable();
+  await editor.keyboard.press('Escape');
+  await expect(dialog(editor)).toHaveCount(0);
+  await expect(details.locator('dt').getByRole('button')).toHaveCount(6);
+  for (const name of [...records, '장소']) {
+    const entry = details.locator(':scope > div').filter({
+      has: editor.locator('dt').filter({ hasText: name }),
+    });
+    const open = button('속성 댓글 · ' + name, entry.locator('dt'));
+    await expect(open).toBeVisible();
+    await expect(open).toBeEnabled();
+    if (records.includes(name)) {
+      await expect(entry.locator('dt small')).toHaveText('읽기 전용');
+      await expect(entry.locator('dd').getByRole('button')).toHaveCount(0);
+    } else {
+      await expect(button('봄 음악회 · 장소 · 비어 있음', entry.locator('dd'))).toBeEnabled();
+    }
+    await open.press('Enter');
+    const comments = dialog(editor);
+    await expect(comments.getByLabel('댓글 대상').locator('option:checked')).toHaveText(name);
+    if (records.includes(name)) {
+      await expect(comments.getByText('읽기 전용', { exact: true })).toBeVisible();
+      await expect(comments.locator('textarea')).toHaveCount(0);
+    } else {
+      await expect(comments.getByLabel('댓글 작성')).toBeEnabled();
+    }
+    await editor.keyboard.press('Escape');
+    await expect(comments).toHaveCount(0);
+    await expect(open).toBeFocused();
+  }
   await editor.locator('.ProseMirror').first().fill('준비 사항');
   await expect(first.nth(4)).toHaveText('운영팀');
   await expect(first.nth(3).locator('time')).toHaveAttribute('datetime', created);
@@ -108,9 +143,11 @@ export async function databaseRecords(page, editor, address, step) {
     await button('열 권한 저장', modal).click();
     await expect(modal).toHaveCount(0);
     await expect(details.getByText(name, { exact: false })).toHaveCount(0);
+    await expect(button('속성 댓글 · ' + name, details.locator('dt'))).toHaveCount(0);
   };
   step('마지막 수정 열을 숨긴 뒤 삭제해도 승인 정보 보호');
   await hide('장소');
+  await expect(details.locator('dd').getByRole('button')).toHaveCount(0);
   await expect(details.getByText('미확인')).toHaveCount(2);
   await table.getByRole('button', { name: '장소', exact: true }).click();
   await button('속성 삭제', modal).click();

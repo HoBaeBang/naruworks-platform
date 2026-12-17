@@ -203,7 +203,7 @@ export PATH="$PWD/target/ff-tools/bin:$PATH"
 - 변경은 `changeId`, `blockId`, `baseSeq`, `text`로 보낸다. 한 문단은 UTF-8 기준 최대 64 KiB다. 문서 잠금 후 현재 편집 권한을 검사하고, 같은 작성자가 보낸 동일한 변경에는 최초 순번을 반환한다. 같은 ID로 다른 내용을 보내거나 미래 순번을 지정하면 409로 거절한다. 범위를 생략하면 문단 전체를 교체하므로 해당 문단의 최신 순번보다 오래된 입력도 거절한다.
 - 부분 변경에는 기준 문단에서 UTF-16 단위로 센 `range.start`와 `range.end`를 추가한다. 끝 위치는 제외한다. 시작과 끝이 같으면 삽입, 빈 문자열이면 삭제다. 서버는 [범위 변경 이력](../crates/naru-adapters/migrations/20261213000002_docs_splices.sql)을 따라 앞에서 바뀐 길이만큼 좌표를 보정한다. 같은 위치의 삽입은 승인 순서대로 유지한다. 이모지의 서로게이트 쌍을 분리하는 좌표는 422로 거절한다.
 - 삭제·교체 범위가 겹치거나 문단 전체 교체를 거쳐야 하면 409로 재동기화를 요청한다. 같은 문단에서 기준 순번 이후 256건을 초과하거나 중간 기록이 빠진 경우도 같다. 클라이언트는 미승인 입력을 보관하고 바뀐 문단을 다시 읽는다. 자동 재시도 시 다른 입력을 덮어쓰지 않도록 기존 변경 ID와 원래 범위를 유지한다.
-- 같은 출처의 WebSocket에 접속하면 최신 `headSeq`를 보낸다. 연결별로 1초마다 권한과 순번을 다시 조회해 변경된 순번만 알린다. 기기 세션이 사라지거나 권한이 바뀌면 연결을 닫는다. 재접속 시에는 마지막으로 적용한 순번을 `GET /docs/documents/{id}?afterSeq=순번`으로 보낸다. 권한 확인 후 현재 `headSeq`와 변경된 문단별 최신 값을 받는다. 마지막 적용 이후 블록 구조가 바뀌었으면 순서대로 전체 블록을 받는다. 응답은 블록 ID로 반영하고 누락 없이 적용한 뒤에만 기준 순번을 갱신한다. 전체 문서가 필요하면 쿼리를 생략한다.
+- 같은 출처의 WebSocket에 접속하면 최신 `headSeq`를 보낸다. 연결별로 1초마다 권한과 순번을 다시 조회해 본문 순번이나 보기 회원의 추가 권한이 달라지면 현재 순번을 알린다. 기기 세션 또는 원문 열람권이 사라지거나 편집 역할이 바뀌면 연결을 닫는다. 재접속 시에는 마지막으로 적용한 순번을 `GET /docs/documents/{id}?afterSeq=순번`으로 보낸다. 권한 확인 후 현재 `headSeq`와 변경된 문단별 최신 값을 받는다. 마지막 적용 이후 블록 구조가 바뀌었으면 순서대로 전체 블록을 받는다. 응답은 블록 ID로 반영하고 누락 없이 적용한 뒤에만 기준 순번을 갱신한다. 전체 문서가 필요하면 쿼리를 생략한다.
 - [서버 재접속 시험](../crates/naru-http/tests/docs/recovery.rs)은 PostgreSQL을 유지한 채 Axum 서버를 다시 띄우고 HTTP와 WebSocket으로 승인 순번과 본문을 대조한다. [브라우저 연동 시험](../web/tests/docs/browser-live.mjs)은 Chromium의 두 격리된 세션을 같은 Axum 서버와 PostgreSQL에 연결한다.
 - [ProseMirror 시험 편집기](../web/tests/docs/live.ts)는 한글 조합이 끝나면 문단의 이전 값과 입력에서 달라진 범위를 찾는다. 제출한 변경 ID와 내용을 승인 확인까지 메모리에 유지한다. WebSocket 재접속 시 승인 순번을 비교하고 누락된 문단을 다시 읽는다. 응답만 유실된 경우 최초 요청을 그대로 재전송한다.
 - 겹친 수정은 미승인 입력을 보존하고 자동 저장을 멈춘다. 권한 회수 시에는 미승인 입력도 화면에서 제거한다. 탭을 닫으면 메모리의 미승인 입력이 사라진다. 운영 UI, 장기 오프라인 복구, Yjs 형식의 서버 호환성, 서식·트리 병합, 충돌 사본 저장, 이력 정리와 부하 검증은 남아 있다.
@@ -729,6 +729,14 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 4. 공개 제출은 같은 출처에서만 받는다. 이번 구현의 기술적 기본값은 요청 본문 64 KiB와 원본별 최근 60초 내 비회원 승인 30건이다. 각각 초과 시 413과 429를 반환한다. 주소를 교체해도 직전 승인 건수를 포함한다. 원본별 요청 ID와 내용 지문이 같은 재전송은 한도보다 먼저 확인해 추가 저장 없이 성공 처리한다.
 5. 회원 제출과 행 저장·검증 경로를 공유한다. 비회원 응답은 `docs_changes.actor_id`에 NULL을 기록하며 비회원 폼 변경 표시와 페이지가 있는 경우에만 허용한다. 기존 회원 이력과 별도로 원본별 요청 ID의 중복을 제한한다. 복제와 복원 ZIP에는 응답 행만 포함하고 활성 링크는 포함하지 않는다.
 
+**4.6 보기 회원의 댓글·제안 권한**
+
+1. 소유자가 S-07의 `PUT /api/v1/drive/files/{fileId}/shares/{memberId}`에서 `role`, `downloadAllowed`와 함께 `commentAllowed`와 `suggestionAllowed`를 각각 저장한다. 두 값은 생략하면 거짓이다. 기존 회원 공유 목록 GET과 저장 응답에 두 값을 포함한다. DELETE로 공유를 해제하면 추가 권한도 지운다. 재공유할 때 이전 권한을 상속하지 않는다.
+2. 추가 권한은 나루닥스가 공개된 상태에서 활성 문서의 소유자가 다운로드를 명시적으로 허용한 보기 회원에게만 부여한다. 일반 파일·편집 역할·다운로드 금지에 추가 권한을 요청하면 422로 거부한다. 공개 링크 요청에는 두 필드를 받지 않는다. 편집 권한은 기존 규칙을 유지한다.
+3. `GET /api/v1/docs/documents/{id}`의 `canComment`와 `canSuggest`는 **보기 회원에게 별도로 허용한 범위**를 표시한다. 소유자·편집자, 잠긴 페이지, 보관·휴지통과 읽기 전용 행에서는 거짓이다. 문서 접근 회수, 다운로드 금지 보기 또는 숨긴 행은 원문을 반환하지 않는다. 행·열 제한과 편집 권한, 복원 ZIP 접근은 그대로 적용한다. 댓글·제안 작성과 수락·거절은 별도 구현한다.
+4. [이행](../crates/naru-adapters/migrations/20261217000001_docs_review_access.sql)은 기존 회원 공유에 기본값이 거짓인 두 열을 추가한다. 생성 열 `review_file_id`에 문서 외래 키를 걸어 추가 권한이 있는 공유는 나루닥스 파일만 가리키도록 제한한다. 보기 역할과 다운로드 조건은 DB에서도 확인한다.
+5. `/live` 구독은 본문 순번이 같아도 추가 권한이 바뀌면 재조회 신호를 보낸다. 보기 기기는 마지막 수신 순번이 반복되면 이전 권한 표시를 숨기고 현재 페이지의 권한을 다시 조회한다. 먼저 시작된 조회의 지연 응답을 폐기한다. 권한 변경으로 문서 순번을 올리지 않는다. 문서 열람권을 잃거나 역할이 달라지면 기존 구독을 닫는다.
+
 **후속 설계**
 
 - **조회와 계산**　DB 원본·속성·행 페이지와 보기 설정을 분리한다. 동일 원본의 서로 다른 보기에서 같은 행 ID를 쓴다. 관계·수식·롤업의 의존성을 추적해 변경된 값만 다시 계산하고 순환·삭제된 대상을 오류로 표시한다. 공동 편집 엔진은 아직 선정하지 않았다.
@@ -759,7 +767,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 | | `drive_files` | 파일 메타(`item_id`, `current_revision_id`, `mime_type`, 문서 종류, `thumbnail_status`, `thumbnail_key`) |
 | | `file_revisions` | 버전 이력(`file_id`, `revision_no`, `object_key`, `size_bytes`, `sha256`, `created_at` — 최근 10개·30일 보관) |
 | | `docs_storage_folders` | 회원별 나루닥스 저장 폴더(`member_id` PK, `folder_item_id`) |
-| | `member_file_shares` | 회원 공유(`file_id`, `grantee_member_id`, `role`(`view`/`edit`), `download_allowed`) |
+| | `member_file_shares` | 회원 공유(`file_id`, `grantee_member_id`, `role`(`view`/`edit`), `download_allowed`, `comment_allowed`, `suggestion_allowed`) |
 | | `public_file_links` | 비회원 공개 링크(`file_id` UNIQUE, `link_key_digest` 128비트+, `enabled`, `download_allowed`) |
 | **운영·감사·잡** | `admin_audit_logs` | 관리자 정지/해제·서비스 숨김/노출 감사 기록(`actor_id`, `action`, `target_type`, `target_id`, `request_id`, `occurred_at`) |
 | | `expiry_object_cleanup` · `docs_package_cleanup` | [회수 예약](../crates/naru-adapters/migrations/20261214000005_retention_expiry.sql)과 재시도 시각 |

@@ -55,6 +55,19 @@ pub struct ShareRecipientInfo {
     pub photo_url: Option<String>,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewAccess {
+    pub comment: bool,
+    pub suggestion: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct MemberGrant {
+    pub role: ShareRole,
+    pub download_allowed: bool,
+    pub review: ReviewAccess,
+}
+
 #[derive(Debug, Clone)]
 pub struct MemberFileShareRecord {
     pub file_id: Uuid,
@@ -64,6 +77,7 @@ pub struct MemberFileShareRecord {
     pub photo_url: Option<String>,
     pub role: ShareRole,
     pub download_allowed: bool,
+    pub review: ReviewAccess,
     pub updated_at: DateTime<Utc>,
 }
 

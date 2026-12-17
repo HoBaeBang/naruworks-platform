@@ -11,9 +11,12 @@ import {
   ChevronRight,
   ArrowRight,
   HardDrive,
+  Users,
 } from 'lucide-react';
 import { ApiError, change, get } from '../api';
 import { Feedback } from '../Common';
+import { ShareDialog } from '../drive/ShareDialog';
+import { createPortal } from 'react-dom';
 import { type Scope, useDriveError, useFolder } from '../drive/model';
 import { FolderDialog, More } from '../drive/FolderDialog';
 import type { HistoryControls } from './history';
@@ -439,6 +442,7 @@ function PackageDownload({
   );
 }
 function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: string }) {
+  const [sharing, share] = useState(false);
   const [generation, restart] = useState(0);
   const [pages, setPages] = useState<PageControls>();
   const [remoteSeq, setRemoteSeq] = useState<number>();
@@ -456,6 +460,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   const client = useQueryClient();
   useEffect(() => {
     let active = true;
+    share(false);
     showHistory(undefined);
     showFind(undefined);
     showPresentation(undefined);
@@ -474,6 +479,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         report(s);
         if (s === '저장됨') warn((w) => (w === 'pending' ? undefined : w));
         if (s === '연결 종료') {
+          share(false);
           opened(undefined);
           showPresentation(undefined);
           setPages(undefined);
@@ -498,6 +504,9 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         update: setPages,
         warn,
         reopen: () => { if (active) restart((n) => n + 1); },
+        clearReview: () => {
+          if (active) setPages(old => old && { ...old, canComment: false, canSuggest: false });
+        },
         redact: (columnSeq, rowSeq, verified) => {
           if (!active) return;
           setPages((old) => old && {
@@ -609,6 +618,17 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
             disabled={draft.trim() !== doc.title || state !== '저장됨'}
           />
         )}
+        {doc?.isOwner && (
+          <button className="doc-share" type="button" onClick={() => share(true)}>
+            <Users aria-hidden size={16} />{t('share.title')}
+          </button>
+        )}
+        {sharing && doc?.isOwner && createPortal(
+          <ShareDialog scope={scope} close={() => share(false)}
+            item={{ id: doc.driveFileId, documentId: id, name: doc.title, kind: 'file',
+              mimeType: 'application/vnd.naruworks.document' }} />,
+          document.body,
+        )}
         <output>
           {state === '저장됨' && doc && draft.trim() !== doc.title
             ? label('제목 미저장', 'Unsaved title')
@@ -617,6 +637,13 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
               : t('loading')}
         </output>
       </div>
+      {state === '보기 전용' && pages && !pages.checkingColumns && (pages.canComment || pages.canSuggest) && (
+        <div className="doc-review" role="status">
+          <strong>{[pages.canComment && label('댓글 허용', 'Comments allowed'),
+            pages.canSuggest && label('제안 허용', 'Suggestions allowed')].filter(Boolean).join(' · ')}</strong>
+          {label('댓글과 제안 작성은 아직 지원하지 않습니다.', 'Writing comments and suggestions is not available yet.')}
+        </div>
+      )}
       {warning && (
         <p role="alert">
           {warning === 'pending'

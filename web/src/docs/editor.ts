@@ -96,7 +96,8 @@ export type WikiAssignment = {
   remainingMs: number | null;
 };
 type Wiki = { assignments: WikiAssignment[]; choices: AssigneeChoice[] };
-export type PageControls = {
+type ReviewAccess = { canComment?: boolean; canSuggest?: boolean };
+export type PageControls = ReviewAccess & {
   wiki?: Wiki;
   sessionId: string;
   assignees: (rowId: string, propertyId: string, name: string | null, signal: AbortSignal, sourcePage?: string) => Promise<AssigneeChoice[]>;
@@ -112,7 +113,7 @@ export type PageControls = {
   headSeq: number;
   run: (op: PageOperation, done?: (error?: string) => void) => boolean;
 };
-export type Snapshot = {
+export type Snapshot = ReviewAccess & {
   wiki?: Wiki;
   rowSeq?: number;
   columnSeq?: number;
@@ -180,6 +181,7 @@ export function mountEditor(
   pages?: {
     pageId?: string;
     update: (controls: PageControls) => void;
+    clearReview: () => void;
     redact: (seq: number, rowSeq: number, verified?: Snapshot) => void;
     reopen: () => void;
     warn: (reason: 'conflict' | 'pending') => void;
@@ -206,6 +208,9 @@ export function mountEditor(
   let refresh = false;
   let expiryTimer: number | undefined;
   let checkExpiry = false;
+  // 본문 순번이 그대로인 보기 권한 변경도 재조회한다. 이전 조회 중 도착한 신호는 남긴다.
+  let reviewVersion = 0;
+  let reviewed = 0;
   let watchingWiki = false;
   document.addEventListener('visibilitychange', () => {
     if (watchingWiki && !document.hidden) {
@@ -877,8 +882,10 @@ export function mountEditor(
         edit.receipt = await response.json();
         if (edit.operation.action === 'attach') attachments.clear();
       }
-      if (op || edit || head < target || refresh || checkExpiry) {
+      if (op || edit || head < target || refresh || checkExpiry || reviewVersion !== reviewed) {
+        const version = reviewVersion;
         const snapshot = await read(head);
+        if (version !== reviewVersion) return;
         // 원본이 잠기거나 회수된 뒤 늦게 도착한 예전 조회 결과를 다시 표시하지 않는다.
         if (snapshot.headSeq < target && snapshot.blocks.some((b) => b.synced)) return;
         if (stopped || drafts().some((d) => d.composing) || blocks.some((p) => p.composing)) return;
@@ -994,6 +1001,7 @@ export function mountEditor(
         if (edit) task = queued.shift();
         head = snapshot.headSeq;
         publishPages(snapshot);
+        reviewed = version;
         edit?.done?.();
         history = { undo: snapshot.undo, redo: snapshot.redo };
         const replaced = edit?.operation.action === 'replace';
@@ -1183,7 +1191,7 @@ export function mountEditor(
       publishHistory();
       if (
         !stopped &&
-        (refresh || checkExpiry || task || pending || head < target || ordered().some((p) => p.dirty))
+        (refresh || checkExpiry || reviewVersion !== reviewed || task || pending || head < target || ordered().some((p) => p.dirty))
       )
         schedule(delay);
     }
@@ -1215,6 +1223,7 @@ export function mountEditor(
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(url);
     socket = ws;
+    let received = false;
     ws.onmessage = (event) => {
       if (stopped || ws !== socket) return;
       const update = JSON.parse(event.data);
@@ -1225,6 +1234,12 @@ export function mountEditor(
         void verifyAccess(Math.max(rowSeq, columnSeq));
       }
       const seq = update.headSeq;
+      // 같은 순번이 다시 오면 본문 조회가 끝나기 전이라도 앞선 권한 응답을 폐기한다.
+      if (!canManagePages && seq === target) {
+        reviewVersion++;
+        if (received) pages?.clearReview();
+      }
+      received = true;
       if(seq>head)redactSynced();
       target = Math.max(target, seq);
       onRemote?.(target);
@@ -1304,6 +1319,8 @@ export function mountEditor(
       rowSeq,
       columnSeq,
       isOwner: snapshot.isOwner,
+      canComment: snapshot.canComment,
+      canSuggest: snapshot.canSuggest,
       canManagePages,
       pageState: snapshot.pageState ?? 'active',
       inactivePages: snapshot.inactivePages ?? [],

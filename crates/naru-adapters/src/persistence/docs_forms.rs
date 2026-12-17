@@ -434,6 +434,7 @@ impl Published {
             .ok_or_else(invalid)?;
         // 새 행에만 한정한다. 허용한 질문의 열 제한은 validate에서 재검사했다.
         let head = DocumentHead {
+            review: Default::default(),
             is_owner: false,
             can_edit: false,
             head_seq,

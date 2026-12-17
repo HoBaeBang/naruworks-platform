@@ -163,6 +163,10 @@ pub struct Snapshot {
     row_seq: i64,
     column_seq: i64,
     can_manage_pages: bool,
+    /// 현재 페이지에서 보기 회원에게 별도로 허용한 댓글 권한
+    can_comment: bool,
+    /// 현재 페이지에서 보기 회원에게 별도로 허용한 제안 권한
+    can_suggest: bool,
     #[schema(value_type = String)]
     page_state: PageState,
     inactive_pages: Vec<PageInfo>,
@@ -669,6 +673,10 @@ pub async fn get_document(
         )
         .await
         .map_err(|e| ApiError::from_domain(e, request_id))?;
+    let active = doc.page_state == PageState::Active
+        && !query
+            .page_id
+            .is_some_and(|id| doc.head.rows.read_only.contains(&id));
     let page_info = |p: naru_core::application::docs::Page| PageInfo {
         my_task: p.my_task,
         automations: p.automations,
@@ -766,11 +774,9 @@ pub async fn get_document(
         is_owner: doc.head.is_owner,
         schema_version: 1,
         row_seq: doc.head.rows.seq,
-        can_edit: doc.head.can_edit
-            && doc.page_state == PageState::Active
-            && !query
-                .page_id
-                .is_some_and(|id| doc.head.rows.read_only.contains(&id)),
+        can_edit: doc.head.can_edit && active,
+        can_comment: active && doc.head.review.comment,
+        can_suggest: active && doc.head.review.suggestion,
         column_seq: doc.head.column_seq,
         head_seq: doc.head.head_seq,
         blocks: doc.blocks.into_iter().map(Block::from).collect(),
@@ -815,7 +821,7 @@ pub async fn apply_change(
 
 #[utoipa::path(get, path="/api/v1/docs/documents/{id}/live", tag="docs",
     params(("id" = Uuid, Path, description = "문서 ID")),
-    responses((status=101,description="접속 시점과 변경 후 최신 headSeq를 전송하는 읽기 전용 WebSocket"),
+    responses((status=101,description="접속·변경 시 headSeq 전송. 보기 회원의 댓글·제안 권한 변경 시 동일 순번으로도 재조회"),
               (status=403,description="허용되지 않은 출처"),(status=404,description="열 수 없는 문서")))]
 pub async fn live_document(
     State(state): State<AppState>,
@@ -870,7 +876,8 @@ async fn subscribe(
             _ = ticker.tick() => {
                 let Ok(head) = repo.head(access).await else { break };
                 if can_edit != head.can_edit { break; }
-                if sent == Some(head.head_seq) { continue; }
+                let current = (head.head_seq, head.review);
+                if sent == Some(current) { continue; }
                 let mut update = serde_json::json!({"headSeq":head.head_seq});
                 if head.rows.seq>0 {update["rowSeq"]=serde_json::json!(head.rows.seq);}
                 if head.column_seq>0 {
@@ -880,7 +887,7 @@ async fn subscribe(
                 if !matches!(timeout(Duration::from_secs(2), socket.send(Message::Text(event.into()))).await, Ok(Ok(()))) {
                     break;
                 }
-                sent = Some(head.head_seq);
+                sent = Some(current);
             }
         }
     }

@@ -49,6 +49,17 @@ async fn verify_visibility(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::Visibility).await;
 }
 
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_review_access() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    super::isolated(verify_review_access).await;
+}
+
+async fn verify_review_access(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::ReviewAccess).await;
+}
+
 pub(super) async fn verify_member_sharing(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::MemberSharing).await;
 }
@@ -632,6 +643,7 @@ enum Suite {
     DatabaseColumns,
     PublicLinks,
     MemberSharing,
+    ReviewAccess,
     Visibility,
     Live,
     Editor,
@@ -664,7 +676,13 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     let public_links = matches!(suite, Suite::PublicLinks);
     let recipient = if public_links {
         None
-    } else if matches!(suite, Suite::MemberSharing) {
+    } else if matches!(suite, Suite::MemberSharing | Suite::ReviewAccess) {
+        if matches!(suite, Suite::ReviewAccess) {
+            sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs'")
+                .execute(pool)
+                .await
+                .unwrap();
+        }
         // 실제 회원 검색이 가능한 합성 주소만 만들고 공유 권한은 화면에서 부여한다.
         let address = format!("{}@example.invalid", guest.member);
         sqlx::query("UPDATE members SET google_email=$1 WHERE id=$2")
@@ -872,6 +890,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     config["syncedSuite"] = json!(matches!(suite, Suite::Synced));
     config["layoutSuite"] = json!(matches!(suite, Suite::Layout));
     config["wikiSuite"] = json!(matches!(suite, Suite::Wiki));
+    config["reviewAccess"] = json!(matches!(suite, Suite::ReviewAccess));
     config["databaseNoticesSuite"] = json!(matches!(suite, Suite::DatabaseNotices));
     config["databaseScheduledSuite"] = json!(matches!(suite, Suite::DatabaseScheduled));
     config["databaseAutomationsSuite"] = json!(matches!(suite, Suite::DatabaseAutomations));
@@ -927,7 +946,12 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         std::fs::remove_dir_all(root).unwrap();
     }
     assert!(status.success(), "브라우저 통합 검사 실패");
-    if public_links || matches!(suite, Suite::MemberSharing | Suite::GettingStarted) {
+    if public_links
+        || matches!(
+            suite,
+            Suite::MemberSharing | Suite::ReviewAccess | Suite::GettingStarted
+        )
+    {
         return;
     }
     if matches!(suite, Suite::KoreanIme) {

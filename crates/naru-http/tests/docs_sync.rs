@@ -325,6 +325,9 @@ async fn verify_document_activity(pool: &PgPool, fixture: Fixture) {
     handle.abort();
 }
 
+#[path = "docs/review_access.rs"]
+mod review_access;
+
 #[tokio::test]
 async fn docs_sync_and_access() {
     isolated(verify).await;

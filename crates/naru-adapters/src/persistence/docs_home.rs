@@ -100,7 +100,7 @@ pub(super) async fn load(
        FROM docs_visits v JOIN docs_documents d ON d.id=v.document_id
        JOIN drive_items i ON i.id=d.file_id JOIN members m ON m.id=i.owner_id
        WHERE v.member_id=$1 AND d.schema_version=1 AND i.kind='file' AND i.trashed_at IS NULL
-       AND m.withdrawn_at IS NULL AND (i.owner_id=$1 OR EXISTS (
+       AND m.withdrawn_at IS NULL AND NOT m.suspended AND (i.owner_id=$1 OR EXISTS (
             SELECT FROM member_file_shares s WHERE s.file_id=i.id AND s.grantee_member_id=$1
               AND (s.role='edit' OR s.download_allowed)))
        AND NOT EXISTS (

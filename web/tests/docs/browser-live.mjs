@@ -339,6 +339,9 @@ try {
     await publicLinks(await open(input.owner), await visitor.newPage(), (label) => {
       stage = label;
     });
+  } else if (input.reviewAccess) {
+    const { reviewAccess } = await import('./review-access.mjs');
+    await reviewAccess(await open(input.owner), await open(input.guest), await open(input.guest), address, input.recipient, step);
   } else if (input.recipient) {
     const { memberSharing } = await import('../member-sharing-live.mjs');
     await memberSharing(await open(input.owner), await open(input.guest), input.recipient, (label) => {
@@ -559,7 +562,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:public-forms|database-forms|getting-started|visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|database-notices|database-scheduled|database-automations|database-row-repeat|database-options|database-fields|database-locations|database-files|database-sources|database-relations|database-dashboard|chart-creator|wiki|database-feed|database-map|database-charts|database-calendar|database-cards|database-groups|database-views|database-actions|database-calculations|database-inline|database-order|database-records|database-assignees|database-rows|database-columns|database-access|database-copy|properties|structure|synced|layout|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
+      /(?:review-access|public-forms|database-forms|getting-started|visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|database-notices|database-scheduled|database-automations|database-row-repeat|database-options|database-fields|database-locations|database-files|database-sources|database-relations|database-dashboard|chart-creator|wiki|database-feed|database-map|database-charts|database-calendar|database-cards|database-groups|database-views|database-actions|database-calculations|database-inline|database-order|database-records|database-assignees|database-rows|database-columns|database-access|database-copy|properties|structure|synced|layout|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

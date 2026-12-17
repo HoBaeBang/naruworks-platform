@@ -51,6 +51,17 @@ async fn verify_visibility(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_access_requests() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    super::isolated(verify_access_requests).await;
+}
+
+async fn verify_access_requests(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::AccessRequests).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_review_access() {
     assert!(std::env::var("DATABASE_URL").is_ok());
     super::isolated(verify_review_access).await;
@@ -644,6 +655,7 @@ enum Suite {
     PublicLinks,
     MemberSharing,
     ReviewAccess,
+    AccessRequests,
     Visibility,
     Live,
     Editor,
@@ -675,6 +687,22 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     let mut service: Option<Uuid> = None;
     let public_links = matches!(suite, Suite::PublicLinks);
     let recipient = if public_links {
+        None
+    } else if matches!(suite, Suite::AccessRequests) {
+        sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs'")
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE members SET google_name='서윤' WHERE id=$1")
+            .bind(guest.member)
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE drive_items SET name='겨울 전시 기획안' WHERE id=$1")
+            .bind(file)
+            .execute(pool)
+            .await
+            .unwrap();
         None
     } else if matches!(suite, Suite::MemberSharing | Suite::ReviewAccess) {
         if matches!(suite, Suite::ReviewAccess) {
@@ -890,6 +918,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     config["syncedSuite"] = json!(matches!(suite, Suite::Synced));
     config["layoutSuite"] = json!(matches!(suite, Suite::Layout));
     config["wikiSuite"] = json!(matches!(suite, Suite::Wiki));
+    config["accessRequests"] = json!(matches!(suite, Suite::AccessRequests));
     config["reviewAccess"] = json!(matches!(suite, Suite::ReviewAccess));
     config["databaseNoticesSuite"] = json!(matches!(suite, Suite::DatabaseNotices));
     config["databaseScheduledSuite"] = json!(matches!(suite, Suite::DatabaseScheduled));
@@ -949,7 +978,10 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     if public_links
         || matches!(
             suite,
-            Suite::MemberSharing | Suite::ReviewAccess | Suite::GettingStarted
+            Suite::MemberSharing
+                | Suite::ReviewAccess
+                | Suite::AccessRequests
+                | Suite::GettingStarted
         )
     {
         return;

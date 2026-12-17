@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ApiError, change, get } from '../api';
 import { Feedback } from '../Common';
+import { Applicant } from './AccessRequests';
 import { ShareDialog } from '../drive/ShareDialog';
 import { createPortal } from 'react-dom';
 import { type Scope, useDriveError, useFolder } from '../drive/model';
@@ -643,6 +644,10 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
             pages.canSuggest && label('제안 허용', 'Suggestions allowed')].filter(Boolean).join(' · ')}</strong>
           {label('댓글과 제안 작성은 아직 지원하지 않습니다.', 'Writing comments and suggestions is not available yet.')}
         </div>
+      )}
+      {(state === '연결 종료' || (state === '보기 전용' && pages && !pages.checkingColumns && !pages.canManagePages)) && (
+        <Applicant key={id} scope={scope} id={id} viewer={state === '보기 전용'}
+          comment={pages?.canComment} suggestion={pages?.canSuggest} />
       )}
       {warning && (
         <p role="alert">

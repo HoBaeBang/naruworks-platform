@@ -325,6 +325,8 @@ async fn verify_document_activity(pool: &PgPool, fixture: Fixture) {
     handle.abort();
 }
 
+#[path = "docs/access_requests.rs"]
+mod access_requests;
 #[path = "docs/review_access.rs"]
 mod review_access;
 

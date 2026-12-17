@@ -122,6 +122,23 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::docs::read_form).post(routes::docs::submit_form),
         )
         .route(
+            "/api/v1/docs/documents/{id}/access-request",
+            get(routes::docs::requests::my_access_request)
+                .post(routes::docs::requests::submit_access_request),
+        )
+        .route(
+            "/api/v1/docs/documents/{id}/access-request/{request}",
+            delete(routes::docs::requests::cancel_access_request),
+        )
+        .route(
+            "/api/v1/docs/documents/{id}/access-requests",
+            get(routes::docs::requests::pending_access_requests),
+        )
+        .route(
+            "/api/v1/docs/documents/{id}/access-requests/{request}",
+            put(routes::docs::requests::decide_access_request),
+        )
+        .route(
             "/api/v1/docs/documents/{id}/notifications",
             get(routes::docs::notices),
         )

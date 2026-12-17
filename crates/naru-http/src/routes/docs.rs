@@ -1,4 +1,6 @@
 use std::sync::Arc;
+#[path = "docs_access_requests.rs"]
+pub mod requests;
 use std::time::Duration;
 
 use axum::Json;

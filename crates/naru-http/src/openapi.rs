@@ -32,7 +32,7 @@ use crate::routes::docs::requests::{
 };
 use crate::routes::docs::threads::{
     __path_change_thread, __path_list_threads, CommentReaction, Discussion, PageComment,
-    ThreadCommand, Threads,
+    ThreadAnchor, ThreadCommand, ThreadSelection, Threads,
 };
 use crate::routes::docs::{
     __path_apply_change, __path_assignees, __path_change_form_link, __path_column_access,
@@ -139,7 +139,7 @@ use crate::routes::trash::{
         list_admin_audit_logs
     ),
     components(schemas(
-        DocsHome,HomeDocument,StartGuide,SubmitAccess,DecideAccess,ThreadCommand,Threads,Discussion,PageComment,CommentReaction,MyRequest,AccessResult,PendingAccess,PendingList,Inbox,NoticeItem,NoticePageLink,Favorite,FolderChoice, SelectFolder, DocumentTemplate, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, AssigneeQuery, AssigneeItem, ColumnMemberInfo, HistoryTarget, Block, AttachmentInfo, ImageInfo, MediaInfo, MentionItem, Mark, BlockCommand,BatchCommand,EditBlock,EditedBlock,Change, EditRange, FormatRange, Approval,
+        DocsHome,HomeDocument,StartGuide,SubmitAccess,DecideAccess,ThreadAnchor,ThreadSelection,ThreadCommand,Threads,Discussion,PageComment,CommentReaction,MyRequest,AccessResult,PendingAccess,PendingList,Inbox,NoticeItem,NoticePageLink,Favorite,FolderChoice, SelectFolder, DocumentTemplate, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, AssigneeQuery, AssigneeItem, ColumnMemberInfo, HistoryTarget, Block, AttachmentInfo, ImageInfo, MediaInfo, MentionItem, Mark, BlockCommand,BatchCommand,EditBlock,EditedBlock,Change, EditRange, FormatRange, Approval,
         HealthResponse,
         ErrorBody,
         SessionResponse,

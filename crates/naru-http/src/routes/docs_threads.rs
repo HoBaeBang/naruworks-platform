@@ -1,5 +1,44 @@
 use super::*;
-use naru_core::application::docs::threads::{Action, ThreadPage};
+use naru_core::application::docs::threads::{Action, Anchor, Selection, ThreadPage};
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThreadSelection {
+    /// 같은 페이지에서 선택한 일반 본문 블록
+    block_id: Uuid,
+    /// 선택 당시 문서 순번. 응답에서는 현재 문서 순번이다.
+    base_seq: i64,
+    /// UTF-16 기준 시작 위치 (포함)
+    start: i32,
+    /// UTF-16 기준 끝 위치 (제외)
+    end: i32,
+    /// 현재 범위와 같은 내용이어야 하며 별도 보존하지 않는다.
+    quote: String,
+}
+#[derive(Serialize, ToSchema)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum ThreadAnchor {
+    Active { range: ThreadSelection },
+    Changed,
+    Deleted,
+}
+impl From<Anchor> for ThreadAnchor {
+    fn from(anchor: Anchor) -> Self {
+        match anchor {
+            Anchor::Changed => Self::Changed,
+            Anchor::Deleted => Self::Deleted,
+            Anchor::Active(a) => Self::Active {
+                range: ThreadSelection {
+                    block_id: a.block_id,
+                    base_seq: a.base_seq,
+                    start: a.start,
+                    end: a.end,
+                    quote: a.quote,
+                },
+            },
+        }
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -11,6 +50,7 @@ pub struct Target {
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ThreadCommand {
     Create {
+        anchor: Option<ThreadSelection>,
         #[serde(rename = "changeId")]
         change_id: Uuid,
         text: String,
@@ -43,7 +83,23 @@ pub enum ThreadCommand {
 impl ThreadCommand {
     fn command(self) -> (Uuid, Action) {
         match self {
-            Self::Create { change_id, text } => (change_id, Action::Create { text }),
+            Self::Create {
+                change_id,
+                text,
+                anchor,
+            } => (
+                change_id,
+                Action::Create {
+                    text,
+                    anchor: anchor.map(|a| Selection {
+                        block_id: a.block_id,
+                        base_seq: a.base_seq,
+                        start: a.start,
+                        end: a.end,
+                        quote: a.quote,
+                    }),
+                },
+            ),
             Self::Reply {
                 change_id,
                 thread_id,
@@ -95,6 +151,8 @@ pub struct Threads {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Discussion {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    anchor: Option<ThreadAnchor>,
     id: Uuid,
     resolved: bool,
     version: i64,
@@ -123,6 +181,7 @@ fn render(session_id: Uuid, page: ThreadPage) -> Response {
         .threads
         .into_iter()
         .map(|t| Discussion {
+            anchor: t.anchor.map(ThreadAnchor::from),
             id: t.id,
             resolved: t.resolved,
             version: t.version,
@@ -187,8 +246,8 @@ pub async fn list_threads(
         (status=200,body=Threads,description="댓글 작성·답글·반응·해결·재개 후 현재 상태"),
         (status=401,description="로그인 필요"),(status=403,description="댓글 작성·해결 권한 또는 위조 방지 확인 실패"),
         (status=404,description="원문을 열 수 없거나 다른 페이지의 대상"),
-        (status=409,description="변경 번호 재사용, 처리 상태 또는 버전 충돌"),
-        (status=422,description="댓글 내용·길이 또는 반응 오류")
+        (status=409,description="변경 번호 재사용, 처리 상태, 선택문 또는 버전 충돌"),
+        (status=422,description="댓글 내용·길이, 선택 범위 또는 반응 오류")
     )
 )]
 pub async fn change_thread(

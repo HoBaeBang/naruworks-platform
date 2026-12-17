@@ -144,3 +144,25 @@ dialog:has(.doc-threads) {
     font-size: 16px;
   }
 }
+.thread-anchor {
+  background: var(--nw-bg-accent-soft);
+  color: var(--nw-accent-text);
+  padding: 10px 12px;
+  border-inline-start: 3px solid var(--nw-accent-primary);
+  border-radius: 4px 10px 10px 4px;
+}
+.thread-anchor blockquote {
+  white-space: pre-wrap;
+  color: var(--nw-text-primary);
+  margin: 4px 0;
+  max-height: 6em;
+  overflow: auto;
+}
+.doc-threads .thread-anchor button {
+  padding: 4px 0;
+  color: inherit;
+}
+::highlight(docs-thread) {
+  background: #ffe28a;
+  color: #292318;
+}

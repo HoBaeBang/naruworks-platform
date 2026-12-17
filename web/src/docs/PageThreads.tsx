@@ -5,9 +5,15 @@ import { useTranslation } from 'react-i18next';
 import { CheckCircle2, Heart, MessageSquare, PartyPopper, RotateCcw, ThumbsUp } from 'lucide-react';
 import { Modal } from '../Common';
 import { ApiError, change, get } from '../api';
+import { useThreadTarget, matchAnchor, type ThreadView, type TextAnchor } from './threadSelection';
 import './page-threads.css';
 
-type Target = { documentId: string; pageId?: string; title: string; sessionId: string };
+type Target = ThreadView & {
+  documentId: string;
+  pageId?: string;
+  title: string;
+  sessionId: string;
+};
 type Entry = {
   id: string;
   author: string | null;
@@ -21,11 +27,12 @@ type Discussion = {
   version: number;
   resolved: boolean;
   canResolve: boolean;
+  anchor?: { state: 'active'; range: TextAnchor } | { state: 'deleted' | 'changed' };
   comments: Entry[];
 };
 type Result = { sessionId: string; canWrite: boolean; threads: Discussion[] };
 type Command =
-  | { action: 'create'; text: string }
+  | { action: 'create'; text: string; anchor?: TextAnchor }
   | { action: 'reply'; threadId: string; text: string }
   | { action: 'react'; commentId: string; kind: string; active: boolean }
   | { action: 'resolve'; threadId: string; version: number; resolved: boolean };
@@ -37,8 +44,14 @@ const reactions = [
 
 export function ThreadButton(props: Target & { feed?: boolean }) {
   const en = useTranslation().i18n.language === 'en';
-  const [open, setOpen] = useState(false);
-  const label = en ? 'Comments' : '댓글';
+  const { draft, panel, show, clear, close, jump } = useThreadTarget(props);
+  const label = draft
+    ? en
+      ? 'Comment on selection'
+      : '선택 영역에 댓글'
+    : en
+      ? 'Comments'
+      : '댓글';
   return (
     <>
       <button
@@ -46,15 +59,20 @@ export function ThreadButton(props: Target & { feed?: boolean }) {
         className="thread-open"
         aria-haspopup="dialog"
         aria-label={props.feed ? props.title + ' · ' + label : label}
-        onClick={() => setOpen(true)}
+        aria-keyshortcuts={draft ? 'Control+Alt+M Meta+Alt+M' : undefined}
+        title={draft ? label + ' (Ctrl/⌘ + Alt + M)' : undefined}
+        onMouseDown={(e) => {
+          if (draft) e.preventDefault();
+        }}
+        onClick={show}
       >
         <MessageSquare aria-hidden size={16} />
         {label}
       </button>
-      {open &&
+      {panel &&
         createPortal(
-          <Modal title={label} close={() => setOpen(false)}>
-            <Panel {...props} />
+          <Modal title={en ? 'Comments' : '댓글'} close={close}>
+            <Panel {...props} draft={panel.draft} clear={clear} jump={jump} />
           </Modal>,
           document.body,
         )}
@@ -62,7 +80,11 @@ export function ThreadButton(props: Target & { feed?: boolean }) {
   );
 }
 
-function Panel({ documentId, pageId, sessionId, title }: Target) {
+function Panel(
+  props: Target & { draft?: TextAnchor; clear: () => void; jump: (range: TextAnchor) => void },
+) {
+  const { documentId, pageId, sessionId, title, draft, clear, jump } = props;
+  const stale = draft && !matchAnchor(props, draft);
   const en = useTranslation().i18n.language === 'en';
   const l = (ko: string, english: string) => (en ? english : ko);
   const path = '/docs/documents/' + documentId + '/threads' + (pageId ? '?pageId=' + pageId : '');
@@ -97,6 +119,7 @@ function Panel({ documentId, pageId, sessionId, title }: Target) {
     onSettled: () => cache.invalidateQueries({ queryKey }),
     onSuccess: (_, body) => {
       previous.current = undefined;
+      if (body.action === 'create') clear();
       if (body.action === 'reply') reply(undefined);
       if (body.action === 'resolve') filter(body.resolved);
     },
@@ -144,10 +167,32 @@ function Panel({ documentId, pageId, sessionId, title }: Target) {
         <p>{l('읽기 전용', 'Read only')}</p>
       ) : (
         !showClosed && (
-          <Compose
-            disabled={disabled}
-            submit={(text, done) => send({ action: 'create', text }, done)}
-          />
+          <>
+            {draft && (
+              <aside className="thread-anchor">
+                {stale ? (
+                  <span role="status">
+                    {l(
+                      '본문이 바뀌었습니다. 닫고 다시 선택하세요.',
+                      'Text changed. Close and select again.',
+                    )}
+                  </span>
+                ) : (
+                  <>
+                    <strong>{l('선택한 본문', 'Selected text')}</strong>
+                    <blockquote>{draft.quote}</blockquote>
+                  </>
+                )}
+                <button disabled={disabled} onClick={clear}>
+                  {l('페이지 댓글로 전환', 'Switch to page comment')}
+                </button>
+              </aside>
+            )}
+            <Compose
+              disabled={disabled || !!stale}
+              submit={(text, done) => send({ action: 'create', text, anchor: draft }, done)}
+            />
+          </>
         )
       )}
       {update.isError && (
@@ -167,6 +212,34 @@ function Panel({ documentId, pageId, sessionId, title }: Target) {
       )}
       {grouped.map((t) => (
         <article className="thread" key={t.id}>
+          {t.anchor && (
+            <aside className="thread-anchor">
+              {t.anchor.state === 'active' ? (
+                props.view && !matchAnchor(props, t.anchor.range) ? (
+                  <span>{l('본문 위치 확인 중…', 'Checking text position…')}</span>
+                ) : (
+                  <>
+                    <blockquote>{t.anchor.range.quote}</blockquote>
+                    {props.view && (
+                      <button
+                        onClick={() => {
+                          if (t.anchor?.state === 'active') jump(t.anchor.range);
+                        }}
+                      >
+                        {l('원문으로 이동', 'Go to text')}
+                      </button>
+                    )}
+                  </>
+                )
+              ) : (
+                <span>
+                  {t.anchor.state === 'deleted'
+                    ? l('원문 삭제됨 · 기록', 'Text deleted · History')
+                    : l('원문 변경됨 · 기록', 'Text changed · History')}
+                </span>
+              )}
+            </aside>
+          )}
           {t.comments.map((c) => {
             const name = c.author ?? l('회원', 'Member');
             return (

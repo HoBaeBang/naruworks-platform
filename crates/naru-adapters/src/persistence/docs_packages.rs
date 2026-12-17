@@ -421,7 +421,12 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
                     ) ORDER BY c.id<>t.id,c.created_at,c.id)
                     FROM docs_thread_comments c WHERE c.document_id=t.document_id AND c.thread_id=t.id
                 )
-             ) FROM docs_threads t WHERE t.document_id=$1 ORDER BY t.created_at,t.id"
+             ) || CASE WHEN to_jsonb(t)->>'anchor_state' IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('anchor',jsonb_strip_nulls(jsonb_build_object(
+                    'blockId',to_jsonb(t)->'anchor_block_id','baseSeq',to_jsonb(t)->'anchor_base_seq',
+                    'state',to_jsonb(t)->'anchor_state','start',to_jsonb(t)->'anchor_start',
+                    'end',to_jsonb(t)->'anchor_end'))) END
+             FROM docs_threads t WHERE t.document_id=$1 ORDER BY t.created_at,t.id"
         ).bind(id).fetch_all(&mut *tx).await.map_err(failed)?
     } else {
         Vec::new()

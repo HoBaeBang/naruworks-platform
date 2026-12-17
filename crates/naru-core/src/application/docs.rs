@@ -1029,7 +1029,7 @@ impl TextRange {
         Ok(())
     }
 
-    pub fn splice(&self, mut current: String, insert: &str) -> Result<String, DomainError> {
+    fn byte_range(&self, current: &str) -> Result<std::ops::Range<usize>, DomainError> {
         let offset = |target: i32| {
             let mut units = 0;
             for (index, c) in current.char_indices() {
@@ -1044,10 +1044,22 @@ impl TextRange {
         };
         let start = offset(self.start)?;
         let end = offset(self.end)?;
-        if end < start || current.len() - (end - start) + insert.len() > 65536 {
+        if end < start {
             return Err(invalid());
         }
-        current.replace_range(start..end, insert);
+        Ok(start..end)
+    }
+
+    pub fn selected<'a>(&self, current: &'a str) -> Result<&'a str, DomainError> {
+        Ok(&current[self.byte_range(current)?])
+    }
+
+    pub fn splice(&self, mut current: String, insert: &str) -> Result<String, DomainError> {
+        let range = self.byte_range(&current)?;
+        if current.len() - range.len() + insert.len() > 65536 {
+            return Err(invalid());
+        }
+        current.replace_range(range, insert);
         Ok(current)
     }
 }

@@ -6,6 +6,8 @@ pub mod forms;
 use uuid::Uuid;
 #[path = "docs_access_requests.rs"]
 pub mod requests;
+#[path = "docs_threads.rs"]
+pub mod threads;
 use requests::{ApplicantAction, PendingRequest, Permission, RequestStatus};
 
 #[derive(Clone, Copy)]
@@ -1062,6 +1064,11 @@ pub struct AssigneeChoice {
 
 #[async_trait]
 pub trait DocsRepository: Send + Sync {
+    async fn threads(
+        &self,
+        access: DocumentAccess,
+        change: Option<(Uuid, threads::Action)>,
+    ) -> Result<threads::ThreadPage, DomainError>;
     async fn applicant_request(
         &self,
         access: DocumentAccess,

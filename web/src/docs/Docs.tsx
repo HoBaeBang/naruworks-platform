@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ApiError, change, get } from '../api';
 import { Feedback } from '../Common';
+import { ThreadButton } from './PageThreads';
 import { Applicant } from './AccessRequests';
 import { ShareDialog } from '../drive/ShareDialog';
 import { createPortal } from 'react-dom';
@@ -619,6 +620,10 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
             disabled={draft.trim() !== doc.title || state !== '저장됨'}
           />
         )}
+        {doc && pages && !inactive && !pages.checkingColumns && (
+          <ThreadButton key={'threads-' + (pageId ?? id)} documentId={id} pageId={pageId}
+            title={current?.title ?? doc.title} sessionId={scope.sessionId} />
+        )}
         {doc?.isOwner && (
           <button className="doc-share" type="button" onClick={() => share(true)}>
             <Users aria-hidden size={16} />{t('share.title')}
@@ -642,7 +647,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         <div className="doc-review" role="status">
           <strong>{[pages.canComment && label('댓글 허용', 'Comments allowed'),
             pages.canSuggest && label('제안 허용', 'Suggestions allowed')].filter(Boolean).join(' · ')}</strong>
-          {label('댓글과 제안 작성은 아직 지원하지 않습니다.', 'Writing comments and suggestions is not available yet.')}
+          {pages.canSuggest && label('제안 작성은 아직 지원하지 않습니다.', 'Writing suggestions is not available yet.')}
         </div>
       )}
       {(state === '연결 종료' || (state === '보기 전용' && pages && !pages.checkingColumns && !pages.canManagePages)) && (

@@ -1,0 +1,277 @@
+use super::*;
+use threads::{Action, Comment, Thread, ThreadPage};
+
+fn forbidden() -> DomainError {
+    DomainError::Forbidden {
+        code: "COMMENT_FORBIDDEN",
+        message: "현재 댓글 권한을 확인하세요.".into(),
+    }
+}
+fn conflict() -> DomainError {
+    DomainError::Conflict {
+        code: "THREAD_CHANGED",
+        message: "최신 댓글과 해결 상태를 확인하세요.".into(),
+    }
+}
+
+impl PgDocsRepository {
+    pub(super) async fn page_threads(
+        &self,
+        a: DocumentAccess,
+        change: Option<(Uuid, Action)>,
+    ) -> Result<ThreadPage, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let (file, owner, seq) = self.lock_document(&mut tx, a, change.is_some()).await?;
+        // 댓글 권한으로 본문 쓰기 검사를 통과시키지 않는다. 원문 읽기와 상위 행 범위를 먼저 판정한다.
+        let (_, head) = Self::authorize_locked(&mut tx, a, false, file, owner, seq).await?;
+        let mut can_write = head.can_edit || head.review.comment;
+        if let Some(page) = a.page_id {
+            let (unavailable_page,locked)=sqlx::query_as::<_,(bool,bool)>(
+                "WITH RECURSIVE path(id,parent_id,state) AS (
+                  SELECT id,parent_id,state FROM docs_pages WHERE document_id=$1 AND id=$2
+                  UNION
+                  SELECT p.id,p.parent_id,p.state FROM docs_pages p JOIN path c ON c.parent_id=p.id
+                  WHERE p.document_id=$1
+                ) SELECT bool_or(state IN ('archived','trashed')),bool_or(state<>'active') FROM path",
+            ).bind(a.document_id).bind(page).fetch_one(&mut *tx).await.map_err(db_error)?;
+            if unavailable_page {
+                return Err(unavailable());
+            }
+            can_write &= !locked && !head.rows.read_only.contains(&page);
+        }
+        if let Some((id, action)) = change {
+            if !can_write {
+                return Err(forbidden());
+            }
+            action.validate()?;
+            apply(&mut tx, a, id, action, head.can_edit).await?;
+        }
+        let threads = load(&mut tx, a, can_write, head.can_edit).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(ThreadPage { can_write, threads })
+    }
+}
+
+async fn apply(
+    tx: &mut Transaction<'_, Postgres>,
+    a: DocumentAccess,
+    id: Uuid,
+    action: Action,
+    editor: bool,
+) -> Result<(), DomainError> {
+    let doc = a.document_id;
+    let encoded = serde_json::to_vec(&(a.page_id, &action)).map_err(|_| conflict())?;
+    let fingerprint = Sha256::digest(encoded).to_vec();
+    // 같은 사용자의 동일 명령은 저장 후 응답을 잃었더라도 한 번만 실행한다.
+    let saved: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT fingerprint FROM docs_thread_changes
+         WHERE document_id=$1 AND member_id=$2 AND change_id=$3",
+    )
+    .bind(doc)
+    .bind(a.member_id)
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    let replay = saved.is_some();
+    if let Some(saved) = saved {
+        if saved != fingerprint {
+            return Err(conflict());
+        }
+        // 편집자에서 댓글만 허용된 회원으로 바뀌었다면 타인의 글을 해결할 수 없다.
+        if !matches!(action, Action::Resolve { .. }) {
+            return Ok(());
+        }
+    }
+    let target = match &action {
+        Action::Create { .. } => None,
+        Action::Reply { thread, .. } | Action::Resolve { thread, .. } => Some(*thread),
+        Action::React { comment, .. } => Some(
+            sqlx::query_scalar(
+                "SELECT thread_id FROM docs_thread_comments WHERE document_id=$1 AND id=$2",
+            )
+            .bind(doc)
+            .bind(comment)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(unavailable)?,
+        ),
+    };
+    let thread = if let Some(thread) = target {
+        let row = sqlx::query(
+            "SELECT t.version,t.resolved,c.author_id FROM docs_threads t
+             JOIN docs_thread_comments c ON c.document_id=t.document_id AND c.id=t.id
+             WHERE t.document_id=$1 AND t.id=$2 AND t.page_id IS NOT DISTINCT FROM $3",
+        )
+        .bind(doc)
+        .bind(thread)
+        .bind(a.page_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(unavailable)?;
+        let closed = row.get::<bool, _>("resolved");
+        let next = match &action {
+            Action::Resolve {
+                version, resolved, ..
+            } => {
+                if !editor && row.get::<Option<Uuid>, _>("author_id") != Some(a.member_id) {
+                    return Err(forbidden());
+                }
+                if replay {
+                    return Ok(());
+                }
+                if *version != row.get::<i64, _>("version") || *resolved == closed {
+                    return Err(conflict());
+                }
+                *resolved
+            }
+            _ if closed => return Err(conflict()),
+            _ => false,
+        };
+        sqlx::query(
+            "UPDATE docs_threads SET version=version+1,resolved=$3 WHERE document_id=$1 AND id=$2",
+        )
+        .bind(doc)
+        .bind(thread)
+        .bind(next)
+        .execute(&mut **tx)
+        .await
+        .map_err(db_error)?;
+        thread
+    } else {
+        let thread = Uuid::new_v4();
+        sqlx::query("INSERT INTO docs_threads(document_id,id,page_id) VALUES ($1,$2,$3)")
+            .bind(doc)
+            .bind(thread)
+            .bind(a.page_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(db_error)?;
+        thread
+    };
+    match action {
+        Action::Create { text } | Action::Reply { text, .. } => {
+            sqlx::query(
+                "INSERT INTO docs_thread_comments(document_id,thread_id,id,author_id,body)
+                 VALUES ($1,$2,$3,$4,$5)",
+            )
+            .bind(doc)
+            .bind(thread)
+            .bind(if target.is_some() {
+                Uuid::new_v4()
+            } else {
+                thread
+            })
+            .bind(a.member_id)
+            .bind(text)
+            .execute(&mut **tx)
+            .await
+            .map_err(db_error)?;
+        }
+        Action::React {
+            comment,
+            kind,
+            active,
+        } => {
+            let sql = if active {
+                "INSERT INTO docs_thread_reactions(document_id,comment_id,member_id,kind)
+                 VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING"
+            } else {
+                "DELETE FROM docs_thread_reactions
+                 WHERE document_id=$1 AND comment_id=$2 AND member_id=$3 AND kind=$4"
+            };
+            sqlx::query(sql)
+                .bind(doc)
+                .bind(comment)
+                .bind(a.member_id)
+                .bind(kind)
+                .execute(&mut **tx)
+                .await
+                .map_err(db_error)?;
+        }
+        Action::Resolve { .. } => {}
+    }
+    sqlx::query(
+        "INSERT INTO docs_thread_changes(document_id,member_id,change_id,fingerprint)
+                 VALUES ($1,$2,$3,$4)",
+    )
+    .bind(doc)
+    .bind(a.member_id)
+    .bind(id)
+    .bind(fingerprint)
+    .execute(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    sqlx::query("UPDATE docs_documents SET thread_seq=thread_seq+1 WHERE id=$1")
+        .bind(doc)
+        .execute(&mut **tx)
+        .await
+        .map_err(db_error)?;
+    Ok(())
+}
+
+async fn load(
+    tx: &mut Transaction<'_, Postgres>,
+    a: DocumentAccess,
+    can_write: bool,
+    editor: bool,
+) -> Result<Vec<Thread>, DomainError> {
+    let rows = sqlx::query(
+        "SELECT t.id,t.version,t.resolved,c.id AS comment_id,c.body,
+                COALESCE(ms.display_name,m.google_name) AS author,
+                COALESCE(c.author_id=$3,false) AS mine,
+                EXTRACT(EPOCH FROM c.created_at)::bigint AS created_at,
+                COALESCE((
+                    SELECT jsonb_agg(stats ORDER BY stats.kind) FROM (
+                        SELECT kind,count(*) AS count,bool_or(member_id=$3) AS mine
+                        FROM docs_thread_reactions r
+                        WHERE r.document_id=c.document_id AND r.comment_id=c.id
+                        GROUP BY kind
+                    ) stats
+                ),'[]'::jsonb) AS reactions
+         FROM docs_threads t
+         JOIN docs_thread_comments c ON c.document_id=t.document_id AND c.thread_id=t.id
+         LEFT JOIN members m ON m.id=c.author_id AND m.withdrawn_at IS NULL AND NOT m.suspended
+         LEFT JOIN member_settings ms ON ms.member_id=m.id
+         WHERE t.document_id=$1 AND t.page_id IS NOT DISTINCT FROM $2
+         ORDER BY t.created_at DESC,t.id,c.id<>t.id,c.created_at,c.id",
+    )
+    .bind(a.document_id)
+    .bind(a.page_id)
+    .bind(a.member_id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    let mut threads: Vec<Thread> = Vec::new();
+    for row in rows {
+        let id = row.get("id");
+        let mine = row.get("mine");
+        let comment_id = row.get("comment_id");
+        if comment_id == id {
+            threads.push(Thread {
+                id,
+                version: row.get("version"),
+                resolved: row.get("resolved"),
+                can_resolve: can_write && (editor || mine),
+                comments: Vec::new(),
+            });
+        }
+        let thread = threads
+            .last_mut()
+            .filter(|t| t.id == id)
+            .ok_or_else(unavailable)?;
+        thread.comments.push(Comment {
+            id: comment_id,
+            mine,
+            text: row.get("body"),
+            author: row
+                .get::<Option<String>, _>("author")
+                .filter(|name| !name.contains('@') && !name.trim().is_empty()),
+            created_at: row.get("created_at"),
+            reactions: row.get::<Json<Vec<threads::Reaction>>, _>("reactions").0,
+        });
+    }
+    Ok(threads)
+}

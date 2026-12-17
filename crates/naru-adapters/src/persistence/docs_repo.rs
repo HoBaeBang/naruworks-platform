@@ -16,9 +16,12 @@ use naru_core::application::ports::{Clock, ObjectStore};
 mod attachments;
 #[path = "docs_access_requests.rs"]
 mod requests;
+#[path = "docs_threads.rs"]
+mod thread_store;
 use naru_core::application::docs::requests::{
     ApplicantAction, PendingRequest, Permission, RequestStatus,
 };
+use naru_core::application::docs::threads;
 #[path = "docs_columns.rs"]
 mod columns;
 #[path = "docs_repeat.rs"]
@@ -397,6 +400,13 @@ impl PgDocsRepository {
 
 #[async_trait]
 impl DocsRepository for PgDocsRepository {
+    async fn threads(
+        &self,
+        access: DocumentAccess,
+        change: Option<(Uuid, threads::Action)>,
+    ) -> Result<threads::ThreadPage, DomainError> {
+        self.page_threads(access, change).await
+    }
     async fn applicant_request(
         &self,
         access: DocumentAccess,

@@ -729,6 +729,7 @@ impl DriveRepository for PgDriveRepository {
                 ON mfs.file_id = di.id AND mfs.grantee_member_id = $2
             WHERE di.id = $1 AND di.kind = 'file'
               AND (d.id IS NULL OR (di.owner_id=$2 AND p.snapshot_seq=d.head_seq AND p.title=di.name
+                  AND (to_jsonb(p)->>'thread_seq') IS NOT DISTINCT FROM (to_jsonb(d)->>'thread_seq')
                   AND EXISTS(SELECT 1 FROM services WHERE slug='naru-docs' AND kind='native' AND visible)))
             "#,
         )

@@ -56,6 +56,10 @@ struct Document {
     drive_file_id: Uuid,
     title: String,
     snapshot_seq: i64,
+    #[serde(default)]
+    thread_seq: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    threads: Vec<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pages: Vec<naru_core::application::docs::Page>,
     blocks: Vec<Block>,
@@ -348,11 +352,11 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
         );
     }
     zip.start_file("manifest.json", opts).map_err(failed)?;
-    serde_json::to_writer(&mut zip,&serde_json::json!({"formatVersion":1,"documentId":doc.document_id,"snapshotSeq":doc.snapshot_seq,"files":files})).map_err(failed)?;
+    serde_json::to_writer(&mut zip,&serde_json::json!({"formatVersion":1,"documentId":doc.document_id,"snapshotSeq":doc.snapshot_seq,"threadSeq":doc.thread_seq,"files":files})).map_err(failed)?;
     Ok(zip.finish().map_err(failed)?.into_inner().into())
 }
 
-// 제목과 본문이 모두 같은 리비전만 완료 상태다. 실패한 항목이 다른 문서를 가로막지 않게 순환한다.
+// 제목과 본문, 댓글 버전이 모두 같은 리비전만 완료 상태다. 실패한 항목이 다른 문서를 가로막지 않게 순환한다.
 pub async fn pending(pool: &PgPool) -> Result<Vec<Uuid>, DomainError> {
     sqlx::query_scalar("WITH selected AS (
         SELECT d.id FROM docs_documents d
@@ -360,7 +364,8 @@ pub async fn pending(pool: &PgPool) -> Result<Vec<Uuid>, DomainError> {
         JOIN drive_files f ON f.item_id=i.id
         LEFT JOIN docs_packages p ON p.revision_id=f.current_revision_id
         WHERE d.schema_version=1 AND i.trashed_at IS NULL
-          AND (p.snapshot_seq IS DISTINCT FROM d.head_seq OR p.title IS DISTINCT FROM i.name)
+          AND (p.snapshot_seq IS DISTINCT FROM d.head_seq OR p.title IS DISTINCT FROM i.name
+               OR (to_jsonb(p)->>'thread_seq') IS DISTINCT FROM (to_jsonb(d)->>'thread_seq'))
         ORDER BY d.package_attempt_at NULLS FIRST,d.id LIMIT 32 FOR UPDATE OF d SKIP LOCKED
     ) UPDATE docs_documents d SET package_attempt_at=now() FROM selected s WHERE s.id=d.id RETURNING d.id")
         .fetch_all(pool).await.map_err(failed)
@@ -369,11 +374,13 @@ pub async fn pending(pool: &PgPool) -> Result<Vec<Uuid>, DomainError> {
 pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, DomainError> {
     let mut tx = pool.begin().await.map_err(failed)?;
     let Some(row) = sqlx::query(
-        "SELECT d.file_id,d.head_seq,i.name,f.current_revision_id FROM docs_documents d
+        "SELECT d.file_id,d.head_seq,i.name,f.current_revision_id,
+            COALESCE((to_jsonb(d)->>'thread_seq')::bigint,0) AS thread_seq FROM docs_documents d
         JOIN drive_items i ON i.id=d.file_id JOIN drive_files f ON f.item_id=i.id
         LEFT JOIN docs_packages p ON p.revision_id=f.current_revision_id
         WHERE d.id=$1 AND d.schema_version=1 AND i.trashed_at IS NULL
-          AND (p.snapshot_seq IS DISTINCT FROM d.head_seq OR p.title IS DISTINCT FROM i.name)
+          AND (p.snapshot_seq IS DISTINCT FROM d.head_seq OR p.title IS DISTINCT FROM i.name
+               OR (to_jsonb(p)->>'thread_seq') IS DISTINCT FROM (to_jsonb(d)->>'thread_seq'))
         FOR SHARE OF d,i,f",
     )
     .bind(id)
@@ -395,6 +402,30 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
         super::docs_repo::properties::Scope::Package,
     )
     .await?;
+    let thread_seq = row.get("thread_seq");
+    let threads = if thread_seq > 0 {
+        // 계정 ID와 이름을 내보내지 않고 문서 안에서 작성자와 반응자를 구별한다.
+        sqlx::query_scalar::<_,serde_json::Value>(
+            "SELECT jsonb_build_object(
+                'id',t.id,'pageId',t.page_id,'version',t.version,'resolved',t.resolved,
+                'comments',(
+                    SELECT jsonb_agg(jsonb_build_object(
+                        'id',c.id,'text',c.body,'createdAt',c.created_at,
+                        'authorKey',encode(sha256(uuid_send(t.document_id)||uuid_send(c.author_id)),'hex'),
+                        'reactions',COALESCE((
+                            SELECT jsonb_agg(jsonb_build_object(
+                                'kind',r.kind,'actorKey',encode(sha256(uuid_send(t.document_id)||uuid_send(r.member_id)),'hex')
+                            ) ORDER BY r.kind,r.member_id)
+                            FROM docs_thread_reactions r WHERE r.document_id=c.document_id AND r.comment_id=c.id
+                        ),'[]'::jsonb)
+                    ) ORDER BY c.id<>t.id,c.created_at,c.id)
+                    FROM docs_thread_comments c WHERE c.document_id=t.document_id AND c.thread_id=t.id
+                )
+             ) FROM docs_threads t WHERE t.document_id=$1 ORDER BY t.created_at,t.id"
+        ).bind(id).fetch_all(&mut *tx).await.map_err(failed)?
+    } else {
+        Vec::new()
+    };
     let blocks = sqlx::query(
         "SELECT page_id,id,attachment_id,image,media,parent_id,kind,language,checked,marks,cells,position,last_seq,body FROM docs_blocks
          LEFT JOIN unnest($2::uuid[]) WITH ORDINALITY AS tree(page,rank) ON page_id=tree.page
@@ -433,6 +464,8 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
             drive_file_id: file,
             title: row.get("name"),
             snapshot_seq: row.get("head_seq"),
+            thread_seq,
+            threads,
             pages,
             blocks,
             attachments,
@@ -477,8 +510,9 @@ impl Candidate {
                 .rows_affected();
         let current=sqlx::query("SELECT 1 FROM docs_documents d JOIN drive_items i ON i.id=d.file_id JOIN drive_files f ON f.item_id=i.id
          WHERE d.id=$1 AND d.file_id=$2 AND d.head_seq=$3 AND i.name=$4 AND i.trashed_at IS NULL AND d.schema_version=1
-         AND f.current_revision_id IS NOT DISTINCT FROM $5 FOR UPDATE OF d,i,f")
-         .bind(doc.document_id).bind(doc.drive_file_id).bind(doc.snapshot_seq).bind(&doc.title).bind(self.previous)
+         AND f.current_revision_id IS NOT DISTINCT FROM $5
+         AND COALESCE((to_jsonb(d)->>'thread_seq')::bigint,0)=$6 FOR UPDATE OF d,i,f")
+         .bind(doc.document_id).bind(doc.drive_file_id).bind(doc.snapshot_seq).bind(&doc.title).bind(self.previous).bind(doc.thread_seq)
          .fetch_optional(&mut *tx).await.map_err(failed)?;
         if claimed != 1
             || current.is_none()
@@ -492,6 +526,14 @@ impl Candidate {
            .bind(rev).bind(doc.drive_file_id).bind(key).bind(data.len() as i64).bind(digest).execute(&mut *tx).await.map_err(failed)?;
         sqlx::query("INSERT INTO docs_packages(revision_id,document_id,snapshot_seq,title) VALUES ($1,$2,$3,$4)")
            .bind(rev).bind(doc.document_id).bind(doc.snapshot_seq).bind(doc.title).execute(&mut *tx).await.map_err(failed)?;
+        if doc.thread_seq > 0 {
+            sqlx::query("UPDATE docs_packages SET thread_seq=$2 WHERE revision_id=$1")
+                .bind(rev)
+                .bind(doc.thread_seq)
+                .execute(&mut *tx)
+                .await
+                .map_err(failed)?;
+        }
         sqlx::query("UPDATE drive_files SET current_revision_id=$1 WHERE item_id=$2")
             .bind(rev)
             .bind(doc.drive_file_id)

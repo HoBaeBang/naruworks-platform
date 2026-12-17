@@ -568,3 +568,6 @@ async fn insertion_conflicts(pool: &PgPool, fixture: Fixture) {
     assert_eq!(read().await["suggestions"][0]["state"], "pending");
     assert_eq!(post(&decide(&id, 4, false)).await, 204);
 }
+
+#[path = "format_suggestions.rs"]
+mod format_suggestions;

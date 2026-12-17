@@ -126,7 +126,7 @@ export async function textSuggestions(owner, guest, address, step) {
   await click(guest, 'Suggest an edit');
   await panel.getByLabel('Text to insert').fill('회수 전 초안');
   let release;
-  await guest.route('**/suggestions', async (route) => {
+  await guest.route('**/suggestions?includeFormatting=true', async (route) => {
     const response = await route.fetch();
     const result = await response.json();
     if (result.canPropose && !release) {
@@ -141,7 +141,7 @@ export async function textSuggestions(owner, guest, address, step) {
   await expect(panel.getByText('Read only', { exact: true })).toBeVisible();
   await expect(panel.locator('textarea')).toHaveCount(0);
   await release();
-  await guest.unroute('**/suggestions');
+  await guest.unroute('**/suggestions?includeFormatting=true');
   await expect(panel.getByText('Read only', { exact: true })).toBeVisible();
   await click(review, '변경');
   await review.getByRole('checkbox', { name: '제안 허용' }).check();

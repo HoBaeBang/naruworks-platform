@@ -769,6 +769,13 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 4. [제안 저장소](../crates/naru-adapters/src/persistence/docs_suggestions.rs)는 대기 중인 제안만 한 번 처리한다. 수락은 같은 트랜잭션에서 문단 저장 경로의 범위 편집·서식 보정, 이력, 위키 검증 해제, 본문 순번과 댓글 위치 갱신을 거친다. 실시간 문서 갱신은 기존 본문 순번을 사용한다. 등록·거절은 본문 순번을 유지한다.
 5. [제안 이행](../crates/naru-adapters/migrations/20261218000005_docs_text_suggestions.sql)의 `docs_suggestions`는 원문을 저장하지 않고 등록 순번, 페이지·블록, 현재 범위와 삽입 내용, 상태, 수락 순번을 둔다. 승인 이력의 실제 편집 위치로 범위를 보정한다. 겹침·같은 지점 입력·이력 누락·블록 제거는 적용할 수 없는 기록으로 바꾼다. `docs_thread_changes`에서 같은 회원의 변경 번호와 명령 지문을 확인한다. 제안 변경·작성자 익명화 시 `thread_seq`를 올려 이전 ZIP과 늦게 완료된 작업을 차단한다. 소유자 전용 복원 ZIP의 `document.json`에 제안과 문서별 작성자 키를 포함하며 공유 권한과 재전송 정보는 넣지 않는다.
 
+**4.6 본문 서식 제안**
+
+1. [제안 API](../crates/naru-http/src/routes/docs_suggestions.rs)의 `GET /api/v1/docs/documents/{id}/suggestions?includeFormatting=true`는 서식 제안도 반환한다. 하위·행 페이지는 `pageId`를 함께 지정한다. 기존 화면이 삭제 제안으로 표시하지 않도록 새 옵션을 생략하면 삽입·삭제만 반환한다. 서식 제안은 `format` 객체가 있고, 검토 중일 때만 현재 선택문과 위치가 있다.
+2. 같은 경로에 `POST`로 `action=format`, `changeId`, 삭제 제안과 같은 `anchor`, `format`을 보낸다. `format.kind`는 `bold`, `italic`, `underline`, `strike`, `code`, `color`, `highlight` 중 하나다. `remove`는 해제 여부이고, 색을 지정할 때만 `value`에 `blue`, `red`, `green`, `amber` 중 하나를 보낸다. 권한과 `decide` 처리 방식은 삽입·삭제와 같다. 잘못된 범위·서식은 422, 실제 변화가 없거나 오래된 요청은 409다.
+3. [서식 이행](../crates/naru-adapters/migrations/20261218000006_docs_format_suggestions.sql)은 `docs_suggestions.format`에 종류·동작과 필요한 색상만 JSONB로 보관한다. 기존 제안은 NULL이다. 본문 변화는 기존 위치 보정을 거친다. 서식만 바뀌면 같은 종류를 선택 경계에서 잘라 비교한다. 일부라도 달라지면 위치를 비우고 `changed`로 옮긴다. 다른 종류 또는 선택 바깥 변화는 새 문서 순번으로 다시 확인한 뒤 수락할 수 있다.
+4. [서식 지정·해제](../crates/naru-core/src/application/docs_inline.rs)로 등록 전과 수락 직전에 검증한다. 수락은 제안 트랜잭션 안의 저장점에서 [기존 블록 명령](../crates/naru-adapters/src/persistence/docs_blocks.rs)을 실행한다. 권한·문서 순번 재확인, 구조 순번과 변경 이력, 위키 검증 해제, 제안 처리와 재전송 기록이 함께 확정된다. 거절은 본문과 적용된 서식을 그대로 둔다. 소유자 전용 복원 ZIP은 기존 제안 형식을 유지하며 서식 제안에만 `format`을 추가한다.
+
 **4.6 문서 권한 요청**
 
 1. 로그인한 신청자가 `/api/v1/docs/documents/{id}` 아래 `POST /access-request`에 `kind`를 보낸다. 열람(`view`)은 문서 유무와 무관하게 200과 임의 요청 ID를 반환한다. 원문을 여는 보기 회원만 `comment`, `suggestion`, `edit` 중 하나를 추가로 신청할 수 있다. 요청에 자유 입력을 받지 않는다.

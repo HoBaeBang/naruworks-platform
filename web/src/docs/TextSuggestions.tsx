@@ -6,6 +6,13 @@ import { Check, FilePenLine, X } from 'lucide-react';
 import { Modal } from '../Common';
 import { ApiError, change, get } from '../api';
 import { useThreadTarget, matchAnchor, type ThreadView, type TextAnchor } from './threadSelection';
+import {
+  type SuggestedFormat,
+  FormatEditor,
+  FormatPreview,
+  formatLabel,
+  changesFormat,
+} from './FormatSuggestion';
 import './page-threads.css';
 
 type Props = ThreadView & {
@@ -18,6 +25,7 @@ type Props = ThreadView & {
 type Suggestion = {
   id: string;
   insertion: boolean;
+  format?: SuggestedFormat;
   state: 'pending' | 'accepted' | 'rejected' | 'changed' | 'deleted';
   text: string | null;
   anchor: TextAnchor | null;
@@ -34,6 +42,7 @@ type Result = {
 };
 type Command =
   | { action: 'insert'; anchor: TextAnchor; text: string }
+  | { action: 'format'; anchor: TextAnchor; format: SuggestedFormat }
   | { action: 'delete'; anchor: TextAnchor }
   | { action: 'decide'; suggestionId: string; baseSeq: number; accept: boolean };
 
@@ -81,6 +90,7 @@ function Panel(
   const l = useLabel();
   const path =
     '/docs/documents/' + documentId + '/suggestions' + (pageId ? '?pageId=' + pageId : '');
+  const listPath = path + (pageId ? '&' : '?') + 'includeFormatting=true';
   const [history, setHistory] = useState(false);
   const queryKey = ['docs-suggestions', sessionId, path, seq, !!props.selectable, props.editor];
   const client = useQueryClient();
@@ -91,7 +101,10 @@ function Panel(
     refetchInterval: 2000,
     enabled: seq !== undefined,
     queryFn: async ({ signal }) => {
-      const result = await get<Result>(path, AbortSignal.any([signal, AbortSignal.timeout(7000)]));
+      const result = await get<Result>(
+        listPath,
+        AbortSignal.any([signal, AbortSignal.timeout(7000)]),
+      );
       if (result.sessionId !== sessionId) throw new ApiError(401, 'SESSION_CHANGED');
       return result;
     },
@@ -223,13 +236,25 @@ function Panel(
               </time>
             </div>
             <strong>
-              {item.insertion ? l('삽입 제안', 'Insertion') : l('삭제 제안', 'Deletion')}
+              {item.format
+                ? formatLabel(item.format, l)
+                : item.insertion
+                  ? l('삽입 제안', 'Insertion')
+                  : l('삭제 제안', 'Deletion')}
             </strong>
             {item.state !== 'pending' ? (
-              <span>{states[item.state]}</span>
+              <span>
+                {item.format && item.state === 'changed'
+                  ? l('본문 또는 서식 변경됨', 'Text or formatting changed')
+                  : states[item.state]}
+              </span>
             ) : current && anchor ? (
               <>
-                <Preview view={props} anchor={anchor} text={item.text} />
+                {item.format ? (
+                  <FormatPreview anchor={anchor} marks={current.marks} format={item.format} />
+                ) : (
+                  <Preview view={props} anchor={anchor} text={item.text} />
+                )}
                 <div className="thread-actions">
                   <button onClick={() => jump(anchor)}>{l('원문으로 이동', 'Go to text')}</button>
                   {decide &&
@@ -301,17 +326,28 @@ function Compose({
   const [mode, choose] = useState(draft.quote ? 'after' : 'before');
   const [text, set] = useState('');
   const remove = mode === 'delete';
+  const [format, setFormat] = useState<SuggestedFormat>({ kind: 'bold', remove: false });
+  const formatting = mode === 'format';
+  const marks = matchAnchor(view, draft)?.marks ?? [];
+  const unchanged = formatting && !changesFormat(draft, marks, format);
   const at = mode === 'before' ? draft.start : draft.end;
   const anchor = remove ? draft : { ...draft, start: at, end: at, quote: '' };
   const size = Array.from(text).length;
-  const blocked = disabled || (!remove && (!text.trim() || size > 2000));
+  const blocked =
+    disabled || unchanged || (!formatting && !remove && (!text.trim() || size > 2000));
   return (
     <form
       className="thread-compose suggestion"
       onSubmit={(e) => {
         e.preventDefault();
         if (!blocked)
-          send(remove ? { action: 'delete', anchor } : { action: 'insert', anchor, text });
+          send(
+            formatting
+              ? { action: 'format', anchor: draft, format }
+              : remove
+                ? { action: 'delete', anchor }
+                : { action: 'insert', anchor, text },
+          );
       }}
     >
       {draft.quote ? (
@@ -320,6 +356,7 @@ function Compose({
             ['before', l('앞에 삽입', 'Insert before')],
             ['after', l('뒤에 삽입', 'Insert after')],
             ['delete', l('선택 삭제', 'Delete selection')],
+            ['format', l('서식', 'Format')],
           ].map(([key, label]) => (
             <button
               key={key}
@@ -335,7 +372,8 @@ function Compose({
       ) : (
         <strong>{l('커서에 삽입', 'Insert at cursor')}</strong>
       )}
-      {!remove && (
+      {formatting && <FormatEditor format={format} set={setFormat} disabled={disabled} />}
+      {!formatting && !remove && (
         <textarea
           aria-label={l('삽입할 내용', 'Text to insert')}
           placeholder={l('삽입할 내용', 'Text to insert')}
@@ -345,9 +383,21 @@ function Compose({
           disabled={disabled}
         />
       )}
-      <Preview view={view} anchor={anchor} text={remove ? null : text} />
+      {formatting ? (
+        <FormatPreview anchor={draft} marks={marks} format={format} />
+      ) : (
+        <Preview view={view} anchor={anchor} text={remove ? null : text} />
+      )}
+      {unchanged && (
+        <small role="status">
+          {l(
+            '현재 서식과 같습니다. 다른 서식이나 동작을 선택하세요.',
+            'No change. Choose another format or action.',
+          )}
+        </small>
+      )}
       <div>
-        {!remove && <small>{size} / 2,000</small>}
+        {!formatting && !remove && <small>{size} / 2,000</small>}
         <button type="submit" disabled={blocked}>
           {l('제안 등록', 'Submit suggestion')}
         </button>

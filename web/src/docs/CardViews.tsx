@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowRightLeft, FileText, GripVertical, LockKeyhole } from 'lucide-react';
 import { Modal } from '../Common';
 import { sourceActive } from './SourceLinks';
+import { ThreadButton } from './PageThreads';
 import { FeedReactions } from './FeedReactions';
 import { ColorMark, SummaryContent } from './TableSummary';
 import type { DatabaseChange, ViewSettings } from './commands';
@@ -75,6 +76,8 @@ export function CardViews({ documentId, source, view, ready, settings, groups, o
       </details>}
       {feed && <FeedReactions row={row} view={view} ready={ready}
         editable={react && !row.rowReadOnly && row.state === 'active'} />}
+      {feed && !view.checkingColumns && <ThreadButton feed documentId={documentId}
+        pageId={row.id} title={row.title} sessionId={view.sessionId} />}
       {movable(row) && <button className="db-card-move" draggable={ready} data-move-row={row.rowId}
         disabled={!ready} aria-label={row.title + (en ? ' · Move card' : ' · 카드 이동')}
         onDragStart={e => {

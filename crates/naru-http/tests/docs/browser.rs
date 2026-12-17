@@ -51,6 +51,17 @@ async fn verify_visibility(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_page_threads() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    super::isolated(verify_page_threads).await;
+}
+
+async fn verify_page_threads(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::PageThreads).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_access_requests() {
     assert!(std::env::var("DATABASE_URL").is_ok());
     super::isolated(verify_access_requests).await;
@@ -656,6 +667,7 @@ enum Suite {
     MemberSharing,
     ReviewAccess,
     AccessRequests,
+    PageThreads,
     Visibility,
     Live,
     Editor,
@@ -688,7 +700,15 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     let public_links = matches!(suite, Suite::PublicLinks);
     let recipient = if public_links {
         None
-    } else if matches!(suite, Suite::AccessRequests) {
+    } else if matches!(suite, Suite::AccessRequests | Suite::PageThreads) {
+        if matches!(suite, Suite::PageThreads) {
+            sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role,download_allowed,comment_allowed) VALUES ($1,$2,'view',true,true)").bind(file).bind(guest.member).execute(pool).await.unwrap();
+            sqlx::query("UPDATE members SET google_name='지민' WHERE id=$1")
+                .bind(owner.member)
+                .execute(pool)
+                .await
+                .unwrap();
+        }
         sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs'")
             .execute(pool)
             .await
@@ -918,6 +938,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     config["syncedSuite"] = json!(matches!(suite, Suite::Synced));
     config["layoutSuite"] = json!(matches!(suite, Suite::Layout));
     config["wikiSuite"] = json!(matches!(suite, Suite::Wiki));
+    config["pageThreads"] = json!(matches!(suite, Suite::PageThreads));
     config["accessRequests"] = json!(matches!(suite, Suite::AccessRequests));
     config["reviewAccess"] = json!(matches!(suite, Suite::ReviewAccess));
     config["databaseNoticesSuite"] = json!(matches!(suite, Suite::DatabaseNotices));
@@ -981,6 +1002,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             Suite::MemberSharing
                 | Suite::ReviewAccess
                 | Suite::AccessRequests
+                | Suite::PageThreads
                 | Suite::GettingStarted
         )
     {

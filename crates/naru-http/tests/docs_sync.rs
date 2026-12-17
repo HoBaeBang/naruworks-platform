@@ -329,6 +329,8 @@ async fn verify_document_activity(pool: &PgPool, fixture: Fixture) {
 mod access_requests;
 #[path = "docs/review_access.rs"]
 mod review_access;
+#[path = "docs/threads.rs"]
+mod threads;
 
 #[tokio::test]
 async fn docs_sync_and_access() {

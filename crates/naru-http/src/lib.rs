@@ -122,6 +122,10 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::docs::read_form).post(routes::docs::submit_form),
         )
         .route(
+            "/api/v1/docs/documents/{id}/threads",
+            get(routes::docs::threads::list_threads).post(routes::docs::threads::change_thread),
+        )
+        .route(
             "/api/v1/docs/documents/{id}/access-request",
             get(routes::docs::requests::my_access_request)
                 .post(routes::docs::requests::submit_access_request),

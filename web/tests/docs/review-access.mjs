@@ -24,6 +24,8 @@ export async function reviewAccess(owner, first, second, address, recipient, ste
     for (const tab of viewers) {
       await expect(tab.locator('output')).toHaveText('보기 전용');
       await expect(button(tab, '회원 공유')).toHaveCount(0);
+      await expect(button(tab, '댓글')).toBeVisible();
+      await expect(tab.locator('.doc-paper')).not.toContainText('댓글과 제안 작성은 아직 지원하지 않습니다.');
       if (text) await expect(tab.locator('.doc-review strong')).toHaveText(text);
       else await expect(tab.locator('.doc-review')).toHaveCount(0);
       await expect(tab.locator('[contenteditable=true]')).toHaveCount(0);

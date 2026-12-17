@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { viewControls, whileCheckingAccess } from './database-views.mjs';
 
 export async function databaseNotices(page, mobile, second, address, step) {
-  const { source, saved, dialog, panel, table, press, submit, add, open, shot } = viewControls(page);
+  const { source, saved, dialog, panel, table, views, settings, search, links, press, submit, add, open, shot } = viewControls(page);
   const fill = (name, value) => dialog().getByLabel(name, { exact: true }).fill(value);
   const select = (name, label) => dialog().getByRole('combobox', { name, exact: true }).selectOption({ label });
   const rules = () => press('자동화', page, panel());
@@ -12,14 +12,25 @@ export async function databaseNotices(page, mobile, second, address, step) {
   await page.setViewportSize({ width: 1360, height: 1040 });
   await mobile.setViewportSize({ width: 390, height: 844 });
   await second.setViewportSize({ width: 1280, height: 920 });
-  step('인라인 표에 새 행이 추가되면 규칙 저장자에게 알림');
+  step('인라인 표에서 버튼으로 만든 행을 규칙 저장자에게 알림');
   await page.goto(address);
   await saved();
   await add(source);
-  for (const [kind, name] of [['assignee', '보존 담당'], ['text', '상태'], ['date', '반입일']]) {
+  for (const [kind, name] of [['assignee', '보존 담당'], ['text', '상태'], ['date', '반입일'], ['number', '포장비']]) {
     await press('속성 추가', page, panel());
     await dialog().getByLabel('속성 유형').selectOption(kind);
     await fill('속성 이름', name);
+    await submit('저장');
+  }
+  await press('행 추가', page, panel());
+  await fill('행 제목', '접수대');
+  await submit('행 추가');
+  for (const [name, action, value] of [['접수', '새 행 만들기', row], ['포장', '상태', '포장 완료']]) {
+    await press('속성 추가', page, panel());
+    await dialog().getByLabel('속성 유형').selectOption('button');
+    await fill('속성 이름', name);
+    await select('버튼 동작', action);
+    await fill(action === '상태' ? '변경할 값' : '새 행 제목', value);
     await submit('저장');
   }
   await rules();
@@ -27,9 +38,9 @@ export async function databaseNotices(page, mobile, second, address, step) {
   await select('작업 선택', '내부 알림');
   await expect(dialog()).toContainText('저장하면 나에게');
   await submit('규칙 저장');
-  await press('행 추가', page, panel());
-  await fill('행 제목', row);
-  await submit('행 추가');
+  await press('접수대 · 접수 · 실행', page, table());
+  await submit('실행 확인');
+  await expect(links()).toHaveText(['접수대', row]);
   await expect(notices()).toContainText('1');
   await press('알림함');
   await expect(dialog()).toContainText('행 추가');
@@ -42,7 +53,7 @@ export async function databaseNotices(page, mobile, second, address, step) {
   await press('나에게 지정', mobile, dialog(mobile));
   await expect(dialog(mobile).getByRole('radio')).toBeChecked();
   await submit('저장', mobile);
-  await expect(table().getByRole('button', { name: /보존 담당 · 비어 있음/ })).toHaveCount(0);
+  await expect(table().getByRole('button', { name: row + ' · 보존 담당 · 비어 있음', exact: true })).toHaveCount(0);
   step('속성 변경과 날짜 도래 시 해당 행의 담당자에게만 전달');
   for (const [name, trigger] of [['상태 변경 알림', '상태 · 속성 변경'], ['반입 당일 알림', '반입일 · 날짜 도래']]) {
     await rules();
@@ -55,11 +66,19 @@ export async function databaseNotices(page, mobile, second, address, step) {
     if (trigger.includes('날짜')) await shot(page, 'rule');
     await submit('규칙 저장');
   }
-  for (const [name, value] of [['상태', '포장 완료'], ['반입일', today]]) {
-    await press(row + ' · ' + name + ' · 비어 있음', page, table());
-    await fill(name, value);
-    await submit('저장');
-  }
+  await rules();
+  await press('새 규칙', page, dialog());
+  await fill('규칙 이름', '포장비 기록');
+  await select('실행 시점', '상태 · 속성 변경');
+  await select('변경할 속성', '포장비');
+  await fill('변경할 값', '3729');
+  await submit('규칙 저장');
+  await press(row + ' · 포장 · 실행', page, table());
+  await submit('실행 확인');
+  await expect(table(mobile)).toContainText('3729');
+  await press(row + ' · 반입일 · 비어 있음', page, table());
+  await fill('반입일', today);
+  await submit('저장');
   await press('페이지 트리', mobile);
   await expect(notices(mobile)).toContainText('2', { timeout: 15000 });
   await expect(notices()).toContainText('1');
@@ -75,9 +94,9 @@ export async function databaseNotices(page, mobile, second, address, step) {
   await expect(dialog(mobile)).toContainText('미확인 알림 · 1', { timeout: 10000 });
   await shot(second, 'inbox');
   step('열 제한을 재확인하는 동안 알림과 미확인 수 숨김');
-  const limit = async mode => {
+  const limit = async (mode, name = '보존 담당') => {
     await press('열 권한');
-    await dialog().getByLabel('대상 열').selectOption({ label: '보존 담당' });
+    await dialog().getByLabel('대상 열').selectOption({ label: name });
     await dialog().getByLabel('열 접근 범위').selectOption(mode);
     await submit('열 권한 저장');
   };
@@ -90,6 +109,53 @@ export async function databaseNotices(page, mobile, second, address, step) {
   await expect(dialog(mobile)).toContainText('표시할 알림이 없습니다.');
   await mobile.keyboard.press('Escape');
   await limit('inherit');
+  await expect(notices(mobile)).toContainText('1');
+  step('버튼과 자동화로 기록한 값이 다른 기기의 검색·집계·이력에서 사라지는지 확인');
+  await expect(dialog(second)).toHaveCount(0);
+  const total = panel(second).locator('.db-total');
+  const aggregate = async () => {
+    await settings(second);
+    await press('집계 추가', second, views(second));
+  };
+  const noMatch = async text => {
+    await search(second).fill(text);
+    await expect(links(second)).toHaveCount(0);
+    await expect(panel(second).getByText('조건에 맞는 행이 없습니다.')).toBeVisible();
+    await search(second).fill('');
+  };
+  await aggregate();
+  await expect(total).toContainText('포장비 합계 3729');
+  await search(second).fill('3729');
+  await expect(links(second)).toHaveText([row]);
+  await search(second).fill('');
+  await views(second).getByRole('button', { name: /^보기 설정/ }).press('Enter');
+  await total.scrollIntoViewIfNeeded();
+  await shot(second, 'combined');
+  await limit('hidden', '포장비');
+  await expect(panel(second)).not.toContainText(/포장비|3729/);
+  await expect(total).toHaveCount(0);
+  await expect(panel(second).getByRole('button', { name: '자동화' })).toHaveCount(0);
+  await noMatch('3729');
+  await limit('inherit', '포장비');
+  await expect(table(second)).toContainText('3729');
+  const rowLimit = async mode => {
+    await press('행 권한');
+    await dialog().getByLabel('대상 행').selectOption({ label: '2 · ' + row });
+    await dialog().getByLabel('행 접근 범위').selectOption(mode);
+    await submit('행 권한 저장');
+  };
+  await rowLimit('hidden');
+  await expect(links(second)).toHaveText(['접수대']);
+  await expect(notices(second)).toContainText('0');
+  await expect(table(second)).not.toContainText(/실행 완료|포장 완료|3729/);
+  await aggregate();
+  await expect(total).toContainText('합계 —');
+  await noMatch(row);
+  await noMatch('포장 완료');
+  await views(second).getByRole('button', { name: /^보기 설정/ }).press('Enter');
+  await total.scrollIntoViewIfNeeded();
+  await shot(second, 'hidden');
+  await rowLimit('inherit');
   await expect(notices(mobile)).toContainText('1');
   step('영문 모바일 다크 모드에서 행 열기와 읽음 동기화');
   await press('회원 메뉴', mobile);
@@ -114,4 +180,16 @@ export async function databaseNotices(page, mobile, second, address, step) {
   await expect(mobile.locator('.doc-page-title')).toHaveText(row);
   await expect(notices(second)).toContainText('0', { timeout: 15000 });
   await expect(notices()).toContainText('1');
+  step('같은 표에서 직접 수정과 직접 추가도 각각 한 번 알림');
+  await press(row + ' · 상태 · 포장 완료', page, table());
+  await fill('상태', '운반 중');
+  await submit('저장');
+  await expect(notices(second)).toContainText('1', { timeout: 15000 });
+  await press('행 추가');
+  await fill('행 제목', '민화');
+  await submit('행 추가');
+  await expect(notices()).toContainText('2');
+  await press('알림함');
+  await expect(dialog()).toContainText('민화');
+  await expect(notices(second)).toContainText('1');
 }

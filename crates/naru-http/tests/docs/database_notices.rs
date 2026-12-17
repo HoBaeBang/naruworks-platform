@@ -405,3 +405,186 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     assert_eq!(count().await, 0);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn docs_database_notices_buttons_and_schedule() {
+    isolated(buttons_and_schedule).await;
+}
+
+async fn buttons_and_schedule(pool: &PgPool, fixture: Fixture) {
+    let Fixture {
+        owner,
+        guest,
+        key,
+        doc,
+        file,
+        ..
+    } = fixture;
+    sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs'")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role,download_allowed) VALUES ($1,$2,'edit',true)")
+        .bind(file).bind(guest.member).execute(pool).await.unwrap();
+    let [_, db, origin, ..] = database_copy::seed(pool, doc).await;
+    let app = router(pool, &key);
+    let path = format!("/api/v1/docs/documents/{doc}");
+    let read = async |user: &Client| {
+        let (status, data) = user
+            .request(&app, &format!("{path}?pageId={db}"), None)
+            .await;
+        assert_eq!(status, 200);
+        data
+    };
+    let inbox = async || {
+        let (status, data) = guest
+            .request(&app, &format!("{path}/notifications"), None)
+            .await;
+        assert_eq!(status, 200);
+        data
+    };
+    let before = read(&owner).await;
+    let source = &page(&before, db)["sourceId"];
+    let request = async |change: Value| {
+        let current = read(&owner).await;
+        json!({"pageId":db,"blockId":current["blocks"][0]["blockId"],"changeId":Uuid::new_v4(),
+            "baseSeq":current["headSeq"],"operation":{"action":"database","sourceId":source,"change":change}})
+    };
+    let send = async |user: &Client, input: &Value| {
+        user.request(&app, &format!("{path}/blocks"), Some(input))
+            .await
+            .0
+            .as_u16()
+    };
+    let save = async |user: &Client, change: Value| {
+        assert_eq!(send(user, &request(change).await).await, 200)
+    };
+    save(&owner, json!({"action":"setStructureLock","locked":false})).await;
+    let properties = &page(&before, db)["properties"];
+    let place = &properties[0]["id"];
+    let note = &properties[3]["id"];
+    save(
+        &owner,
+        json!({"action":"createProperty","kind":"date","name":"반입일"}),
+    )
+    .await;
+    for (name, field, arg) in [
+        ("접수", &page(&before, db)["titlePropertyId"], "수묵화"),
+        ("배치", place, "전시실"),
+    ] {
+        save(&owner,json!({"action":"saveButton","name":name,"fieldId":field,"argument":arg,"paused":false})).await;
+    }
+    let setup = read(&owner).await;
+    let properties = &page(&setup, db)["properties"];
+    let day = &properties[4]["id"];
+    let add = &properties[5]["id"];
+    let edit = &properties[6]["id"];
+    for rule in [
+        json!({"action":"saveAutomation","name":"접수 알림","notify":"creator"}),
+        json!({"action":"saveAutomation","name":"배치 알림","notify":"creator","watchId":place}),
+        json!({"action":"saveAutomation","name":"반입 알림","notify":"creator","watchId":day,"dueMinute":0}),
+    ] {
+        save(&guest, rule).await;
+    }
+    // 행 추가와 날짜 도래가 장소를 바꾸고 장소와 비고가 서로를 가리켜도 직접 입력만 발동한다.
+    for rule in [
+        json!({"action":"saveAutomation","name":"임시 배치","fieldId":place,"argument":"창고"}),
+        json!({"action":"saveAutomation","name":"운반","watchId":place,"fieldId":note,"argument":"운반 요청"}),
+        json!({"action":"saveAutomation","name":"회송","watchId":note,"fieldId":place,"argument":"회송"}),
+        json!({"action":"saveAutomation","name":"도착","watchId":day,"dueMinute":0,"fieldId":place,"argument":"도착"}),
+    ] {
+        save(&owner, rule).await;
+    }
+    let rules = async || page(&read(&owner).await, db)["automations"].clone();
+    let run = |button: &Value, row: &Value| json!({"action":"runButton","propertyId":button,"rowId":row,"confirm":true});
+    let create = request(run(add, &page(&before, origin)["rowId"])).await;
+    assert_eq!(
+        tokio::join!(send(&guest, &create), send(&guest, &create)),
+        (200, 200)
+    );
+    let first = inbox().await;
+    assert_eq!(first["unread"], 1);
+    assert_eq!(first["items"][0]["kind"], "rowAdded");
+    let id: Uuid = serde_json::from_value(first["items"][0]["pageId"].clone()).unwrap();
+    let item = page(&read(&owner).await, id).clone();
+    let row = &item["rowId"];
+    assert_eq!(item["values"][place.as_str().unwrap()], "창고");
+    let hide_row = |mode: &str| json!({"action":"setRowAccess","rowId":row,"memberId":guest.member,"mode":mode});
+    save(&owner, hide_row("hidden")).await;
+    let hidden = read(&guest).await;
+    assert!(page(&hidden, origin)["buttonRuns"].is_null());
+    assert!(page(&hidden, db)["automations"].is_null());
+    assert!(!hidden.to_string().contains(&id.to_string()));
+    assert_eq!(inbox().await["unread"], 0);
+    assert_eq!(send(&guest, &create).await, 403);
+    save(&owner, hide_row("inherit")).await;
+
+    let limit = |mode: &str| json!({"action":"setColumnAccess","propertyId":place,"memberId":guest.member,"mode":mode});
+    save(&owner, limit("hidden")).await;
+    let command = request(run(edit, row)).await;
+    assert_eq!(
+        tokio::join!(send(&owner, &command), send(&owner, &command)),
+        (200, 200)
+    );
+    let hidden = read(&guest).await;
+    assert!(page(&hidden, id)["buttonRuns"].is_null());
+    assert!(page(&hidden, db)["automations"].is_null());
+    assert!(!hidden.to_string().contains("전시실"));
+    assert_eq!(inbox().await["unread"], 1);
+    let failed = rules().await;
+    let attempt = &failed[1]["runs"][0];
+    assert_eq!(attempt["failure"], "access");
+    assert_eq!(attempt["retryable"], true);
+    assert_eq!(failed[4]["runs"][0]["eventSeq"], attempt["eventSeq"]);
+    let now = read(&owner).await;
+    assert_eq!(
+        page(&now, id)["values"][note.as_str().unwrap()],
+        "운반 요청"
+    );
+    assert_eq!(page(&now, id)["values"][place.as_str().unwrap()], "전시실");
+    save(&owner, limit("inherit")).await;
+    let retry = json!({"action":"changeAutomation","transition":"retry","ruleId":failed[1]["id"],"attemptSeq":attempt["attemptSeq"]});
+    let repeat = request(retry.clone()).await;
+    assert_eq!(
+        tokio::join!(send(&owner, &repeat), send(&owner, &repeat)),
+        (200, 200)
+    );
+    assert_eq!(send(&owner, &request(retry).await).await, 422);
+    save(&owner, run(edit, row)).await;
+    assert_eq!(inbox().await["unread"], 2);
+    let timer = |transition: &str| json!({"action":"changeAutomation","ruleId":failed[2]["id"],"transition":transition});
+    save(&owner, timer("pause")).await;
+    let today: String = sqlx::query_scalar("SELECT (now() AT TIME ZONE 'Asia/Seoul')::date::text")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    save(
+        &owner,
+        json!({"action":"setValue","rowId":row,"propertyId":day,"value":today}),
+    )
+    .await;
+    tick(pool).await.unwrap();
+    assert_eq!(
+        page(&read(&owner).await, id)["values"][place.as_str().unwrap()],
+        "도착"
+    );
+    assert_eq!(inbox().await["unread"], 2);
+    save(&owner, timer("resume")).await;
+    let (a, b) = tokio::join!(tick(pool), tick(pool));
+    a.unwrap();
+    b.unwrap();
+    tick(pool).await.unwrap();
+    let all = inbox().await;
+    assert_eq!(all["unread"], 3);
+    assert_eq!(all["items"][0]["kind"], "dateReached");
+    assert_eq!(all["items"][1]["kind"], "valueChanged");
+    let history = rules().await;
+    for (i, count) in [1, 2, 1, 1, 1, 0, 1].into_iter().enumerate() {
+        assert_eq!(history[i]["runs"].as_array().unwrap().len(), count, "{i}");
+    }
+    assert_eq!(history[1]["runs"][0]["eventSeq"], attempt["eventSeq"]);
+    assert!(history[1]["runs"][0]["failure"].is_null());
+    assert_eq!(history[1]["runs"][1]["retryable"], false);
+    save(&owner, hide_row("hidden")).await;
+    assert_eq!(inbox().await["items"], json!([]));
+}

@@ -1,5 +1,6 @@
 use super::*;
-use suggestions::{Action, Page, Suggestion};
+use sqlx::Acquire;
+use suggestions::{Action, Format, Page, Suggestion};
 use threads::Selection;
 
 fn conflict() -> DomainError {
@@ -43,7 +44,7 @@ impl PgDocsRepository {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         let rights = self.suggestion_access(&mut tx, a, false).await?;
         let rows=sqlx::query(
-            "SELECT s.id,s.state,s.insertion,s.block_id,s.anchor_start,s.anchor_end,b.body,
+            "SELECT s.id,s.state,s.insertion,s.format,s.block_id,s.anchor_start,s.anchor_end,b.body,
                 COALESCE(ms.display_name,m.google_name) AS author,
                 COALESCE(s.author_id=$3,false) AS mine,
                 EXTRACT(EPOCH FROM s.created_at)::bigint AS created_at
@@ -78,6 +79,7 @@ impl PgDocsRepository {
             suggestions.push(Suggestion {
                 id: r.get("id"),
                 insertion: text.is_some(),
+                format: r.get::<Option<Json<Format>>, _>("format").map(|v| v.0),
                 text: text.filter(|_| anchor.is_some()),
                 anchor,
                 state,
@@ -118,9 +120,14 @@ impl PgDocsRepository {
         if !thread_store::is_replay(&mut tx, a, id, &fingerprint, conflict).await? {
             match action {
                 Action::Insert { anchor, text } => {
-                    create(&mut tx, a, rights.head, anchor, Some(text)).await?
+                    create(&mut tx, a, rights.head, anchor, Some(text), None).await?
                 }
-                Action::Delete { anchor } => create(&mut tx, a, rights.head, anchor, None).await?,
+                Action::Delete { anchor } => {
+                    create(&mut tx, a, rights.head, anchor, None, None).await?
+                }
+                Action::Format { anchor, format } => {
+                    create(&mut tx, a, rights.head, anchor, None, Some(format)).await?
+                }
                 Action::Decide {
                     suggestion,
                     base_seq,
@@ -129,7 +136,7 @@ impl PgDocsRepository {
                     if rights.head != base_seq {
                         return Err(conflict());
                     }
-                    decide(&mut tx, a, rights, suggestion, accept).await?;
+                    decide(self, &mut tx, a, rights, suggestion, accept).await?;
                 }
             }
             thread_store::record_review(&mut tx, a, id, &fingerprint).await?;
@@ -138,39 +145,53 @@ impl PgDocsRepository {
     }
 }
 
+async fn selected_block(
+    tx: &mut Transaction<'_, Postgres>,
+    a: DocumentAccess,
+    block: Uuid,
+) -> Result<(String, Json<Vec<InlineMark>>), DomainError> {
+    sqlx::query_as(
+        "SELECT body,marks FROM docs_blocks WHERE document_id=$1 AND id=$2
+         AND page_id IS NOT DISTINCT FROM $3 AND docs_thread_text_kind(kind)",
+    )
+    .bind(a.document_id)
+    .bind(block)
+    .bind(a.page_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_error)?
+    .ok_or_else(unavailable)
+}
+
 async fn create(
     tx: &mut Transaction<'_, Postgres>,
     a: DocumentAccess,
     seq: i64,
     anchor: Selection,
     text: Option<String>,
+    format: Option<Format>,
 ) -> Result<(), DomainError> {
-    let body: String = sqlx::query_scalar(
-        "SELECT body FROM docs_blocks WHERE document_id=$1 AND id=$2
-         AND page_id IS NOT DISTINCT FROM $3 AND docs_thread_text_kind(kind)",
-    )
-    .bind(a.document_id)
-    .bind(anchor.block_id)
-    .bind(a.page_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(db_error)?
-    .ok_or_else(unavailable)?;
+    let (body, marks) = selected_block(tx, a, anchor.block_id).await?;
     if anchor.base_seq != seq || anchor.range().selected(&body)? != anchor.quote {
         return Err(conflict());
     }
-    anchor
-        .range()
-        .splice(body, text.as_deref().unwrap_or_default())?;
+    if let Some(f) = &format {
+        f.check(&body, marks.0, anchor.range())?;
+    } else {
+        anchor
+            .range()
+            .splice(body, text.as_deref().unwrap_or_default())?;
+    }
     sqlx::query(
-        "INSERT INTO docs_suggestions(document_id,id,page_id,author_id,block_id,base_seq,anchor_start,anchor_end,insertion)
-         VALUES ($1,gen_random_uuid(),$2,$3,$4,$5,$6,$7,$8)"
+        "INSERT INTO docs_suggestions(document_id,id,page_id,author_id,block_id,base_seq,anchor_start,anchor_end,insertion,format)
+         VALUES ($1,gen_random_uuid(),$2,$3,$4,$5,$6,$7,$8,$9)"
     ).bind(a.document_id).bind(a.page_id).bind(a.member_id).bind(anchor.block_id).bind(seq)
-    .bind(anchor.start).bind(anchor.end).bind(text).execute(&mut **tx).await.map_err(db_error)?;
+    .bind(anchor.start).bind(anchor.end).bind(text).bind(format.map(Json)).execute(&mut **tx).await.map_err(db_error)?;
     Ok(())
 }
 
 async fn decide(
+    repo: &PgDocsRepository,
     tx: &mut Transaction<'_, Postgres>,
     a: DocumentAccess,
     rights: Access,
@@ -178,7 +199,7 @@ async fn decide(
     accept: bool,
 ) -> Result<(), DomainError> {
     let row = sqlx::query(
-        "SELECT state,block_id,anchor_start,anchor_end,insertion FROM docs_suggestions
+        "SELECT state,block_id,anchor_start,anchor_end,insertion,format FROM docs_suggestions
          WHERE document_id=$1 AND id=$2 AND page_id IS NOT DISTINCT FROM $3 FOR UPDATE",
     )
     .bind(a.document_id)
@@ -191,18 +212,36 @@ async fn decide(
     if row.get::<&str, _>("state") != "pending" {
         return Err(conflict());
     }
-    let accepted = if accept {
+    let block_id = row.get("block_id");
+    let range = TextRange {
+        start: row.get("anchor_start"),
+        end: row.get("anchor_end"),
+    };
+    let accepted = if !accept {
+        None
+    } else if let Some(Json(format)) = row.get::<Option<Json<Format>>, _>("format") {
+        let (body, marks) = selected_block(tx, a, block_id).await?;
+        format.check(&body, marks.0, range)?;
+        let change = BlockChange {
+            change_id: Uuid::new_v4(),
+            base_seq: rights.head,
+            block_id,
+            operation: BlockOperation::Format {
+                mark: format.mark(range),
+                remove: format.remove,
+            },
+        };
+        let nested = tx.begin().await.map_err(db_error)?;
+        Some(repo.apply_structure_tx(nested, a, change).await?.seq)
+    } else {
         let change = ParagraphChange {
             change_id: Uuid::new_v4(),
-            block_id: row.get("block_id"),
+            block_id,
             base_seq: rights.head,
             text: row
                 .get::<Option<String>, _>("insertion")
                 .unwrap_or_default(),
-            range: Some(TextRange {
-                start: row.get("anchor_start"),
-                end: row.get("anchor_end"),
-            }),
+            range: Some(range),
         };
         change.validate()?;
         let digest = Sha256::digest(change.text.as_bytes()).to_vec();
@@ -210,8 +249,6 @@ async fn decide(
             PgDocsRepository::save_paragraph(tx, a, rights.file, rights.head, change, digest)
                 .await?,
         )
-    } else {
-        None
     };
     sqlx::query(
         "UPDATE docs_suggestions SET state=$3,accepted_seq=$4,anchor_start=NULL,anchor_end=NULL

@@ -19,7 +19,17 @@ impl PgDocsRepository {
         access: DocumentAccess,
         change: BlockChange,
     ) -> Result<BlockApproval, DomainError> {
-        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let tx = self.pool.begin().await.map_err(db_error)?;
+        self.apply_structure_tx(tx, access, change).await
+    }
+
+    // 제안 수락 시에는 바깥 트랜잭션의 저장점을 사용해 서식과 제안 상태를 함께 확정한다.
+    pub(super) async fn apply_structure_tx(
+        &self,
+        mut tx: Transaction<'_, Postgres>,
+        access: DocumentAccess,
+        change: BlockChange,
+    ) -> Result<BlockApproval, DomainError> {
         let (file, mut head) = self.authorize(&mut tx, access, true).await?;
         if !head.is_owner
             && matches!(

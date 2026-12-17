@@ -250,3 +250,78 @@ dialog:has(.doc-threads) {
 .thread-compose.suggestion button[type='submit'] {
   margin-inline-start: auto;
 }
+.format-options {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.format-options legend {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.format-options label,
+.format-options > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.format-options label {
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.format-options select {
+  border: 1px solid var(--nw-border-strong);
+  color: var(--nw-text-primary);
+  background: var(--nw-bg-surface);
+  padding: 6px 10px;
+  border-radius: 8px;
+  min-height: 40px;
+  max-width: 100%;
+  font-size: 16px;
+}
+.format-options .format-comparison button {
+  font-size: 13px;
+  padding-inline: 8px;
+}
+section.format-comparison {
+  border-radius: 12px;
+  border: 1px solid var(--nw-border-subtle);
+  overflow: hidden;
+}
+.format-comparison > div {
+  background: var(--nw-bg-surface);
+  padding: 10px 12px;
+}
+.format-comparison > div + div {
+  border-top: 1px solid var(--nw-border-subtle);
+  border-inline-start: 3px solid var(--nw-accent-primary);
+}
+.format-comparison blockquote {
+  white-space: pre-wrap;
+  line-height: 1.65;
+  max-height: 8em;
+  overflow: auto;
+  margin: 4px 0 0;
+  color: var(--nw-text-primary);
+}
+.format-comparison strong {
+  font-weight: 800;
+}
+.format-comparison em {
+  font-style: italic;
+}
+.format-comparison code {
+  font-family: monospace;
+  padding: 2px 4px;
+  background: var(--nw-bg-hover);
+  border-radius: 4px;
+}
+.format-comparison small {
+  color: var(--nw-text-secondary);
+}
+.format-comparison > div + div small {
+  color: var(--nw-accent-text);
+  font-weight: 600;
+}

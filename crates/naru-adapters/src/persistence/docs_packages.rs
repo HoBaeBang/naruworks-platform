@@ -449,9 +449,9 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
             "SELECT jsonb_strip_nulls(jsonb_build_object(
                 'id',id,'pageId',page_id,'blockId',block_id,'baseSeq',base_seq,
                 'state',state,'start',anchor_start,'end',anchor_end,'insertion',insertion,
-                'createdAt',created_at,'acceptedSeq',accepted_seq,
+                'createdAt',created_at,'acceptedSeq',accepted_seq,'format',to_jsonb(s)->'format',
                 'authorKey',encode(sha256(uuid_send(document_id)||uuid_send(author_id)),'hex')))
-             FROM docs_suggestions WHERE document_id=$1 ORDER BY created_at,id",
+             FROM docs_suggestions s WHERE document_id=$1 ORDER BY created_at,id",
         )
         .bind(id)
         .fetch_all(&mut *tx)

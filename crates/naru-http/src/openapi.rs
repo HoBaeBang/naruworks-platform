@@ -31,7 +31,8 @@ use crate::routes::docs::requests::{
     MyRequest, PendingAccess, PendingList, SubmitAccess,
 };
 use crate::routes::docs::suggestions::{
-    __path_change_suggestion, __path_list_suggestions, Suggestion, SuggestionCommand, Suggestions,
+    __path_change_suggestion, __path_list_suggestions, SuggestedFormat, Suggestion,
+    SuggestionCommand, Suggestions,
 };
 use crate::routes::docs::threads::{
     __path_change_thread, __path_list_threads, CommentReaction, Discussion, PageComment,
@@ -142,7 +143,7 @@ use crate::routes::trash::{
         list_admin_audit_logs
     ),
     components(schemas(
-        DocsHome,HomeDocument,StartGuide,SubmitAccess,DecideAccess,ThreadAnchor,ThreadSelection,ThreadCommand,Threads,Discussion,SuggestionCommand,Suggestion,Suggestions,PageComment,CommentReaction,MyRequest,AccessResult,PendingAccess,PendingList,Inbox,NoticeItem,NoticePageLink,Favorite,FolderChoice, SelectFolder, DocumentTemplate, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, AssigneeQuery, AssigneeItem, ColumnMemberInfo, HistoryTarget, Block, AttachmentInfo, ImageInfo, MediaInfo, MentionItem, Mark, BlockCommand,BatchCommand,EditBlock,EditedBlock,Change, EditRange, FormatRange, Approval,
+        DocsHome,HomeDocument,StartGuide,SubmitAccess,DecideAccess,ThreadAnchor,ThreadSelection,ThreadCommand,Threads,Discussion,SuggestionCommand,Suggestion,Suggestions,SuggestedFormat,PageComment,CommentReaction,MyRequest,AccessResult,PendingAccess,PendingList,Inbox,NoticeItem,NoticePageLink,Favorite,FolderChoice, SelectFolder, DocumentTemplate, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, AssigneeQuery, AssigneeItem, ColumnMemberInfo, HistoryTarget, Block, AttachmentInfo, ImageInfo, MediaInfo, MentionItem, Mark, BlockCommand,BatchCommand,EditBlock,EditedBlock,Change, EditRange, FormatRange, Approval,
         HealthResponse,
         ErrorBody,
         SessionResponse,

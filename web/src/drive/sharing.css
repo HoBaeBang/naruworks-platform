@@ -171,6 +171,7 @@ dialog:has(.text-edit, .shared-view) {
   }
   .grant-row > span {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
   }
@@ -191,4 +192,28 @@ dialog:has(.text-edit, .shared-view) {
     font-size: 13px;
     min-height: 44px;
   }
+}
+
+.grant-review {
+  min-width: 0;
+  padding: 12px 0 0;
+  border: none;
+  border-top: 1px solid var(--nw-border-subtle);
+}
+.grant-review legend {
+  padding: 0 8px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.grant-review small {
+  display: block;
+  color: var(--nw-text-secondary);
+  line-height: 1.5;
+}
+.grant-review .grant-options {
+  column-gap: 24px;
+}
+
+[data-theme='dark'] .grant-edit .grant-revoke {
+  color: #ffafb5;
 }

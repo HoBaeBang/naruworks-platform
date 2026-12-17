@@ -296,7 +296,7 @@ impl PgDocsRepository {
              JOIN services svc ON svc.slug = 'naru-docs' AND svc.kind = 'native'
              WHERE d.id = $1 AND d.schema_version = 1 AND svc.visible
                 AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM docs_pages WHERE document_id=d.id AND id=$4))
-                AND m.withdrawn_at IS NULL AND NOT m.suspended AND owner.withdrawn_at IS NULL
+                AND m.withdrawn_at IS NULL AND NOT m.suspended AND owner.withdrawn_at IS NULL AND NOT owner.suspended
                 AND i.trashed_at IS NULL AND i.kind = 'file'
              {lock} FOR SHARE OF s, m, owner, svc"
         ))
@@ -340,14 +340,17 @@ impl PgDocsRepository {
         head_seq: i64,
     ) -> Result<(Uuid, DocumentHead), DomainError> {
         let is_owner = owner == access.member_id;
-        let (can_edit, limited_sources, column_seq, row_seq) = if is_owner {
-            (true, Vec::new(), 0, 0)
+        let (can_edit, limited_sources, column_seq, row_seq, comment, suggestion) = if is_owner {
+            (true, Vec::new(), 0, 0, false, false)
         } else {
             // 드라이브 허가가 있어야만 회원별 제한을 적용한다. 제한은 공유 권한을 부여하지 않는다.
-            sqlx::query_as::<_,(bool, Vec<Uuid>, i64,i64)>(
+            // 이행 전 공유에는 추가 권한이 없다.
+            sqlx::query_as::<_,(bool, Vec<Uuid>, i64,i64,bool,bool)>(
                 "SELECT s.role='edit', c.sources, c.changed_seq,
                   (SELECT COALESCE(max(changed_seq),0) FROM docs_row_limits
-                   WHERE document_id=$3 AND member_id=s.grantee_member_id)
+                   WHERE document_id=$3 AND member_id=s.grantee_member_id),
+                  COALESCE((to_jsonb(s)->>'comment_allowed')::bool,false),
+                  COALESCE((to_jsonb(s)->>'suggestion_allowed')::bool,false)
                  FROM member_file_shares s
                  CROSS JOIN LATERAL (
                      SELECT COALESCE(array_agg(DISTINCT source_id),'{}') AS sources,
@@ -368,6 +371,10 @@ impl PgDocsRepository {
         Ok((
             file_id,
             DocumentHead {
+                review: naru_core::domain::sharing::ReviewAccess {
+                    comment,
+                    suggestion,
+                },
                 hidden_calculations: Vec::new(),
                 rows: naru_core::application::docs::RowLimits {
                     seq: row_seq,

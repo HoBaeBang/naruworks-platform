@@ -6,9 +6,10 @@ import { Modal, Feedback } from '../Common';
 import { change, get, ApiError } from '../api';
 import { useDriveError, type Scope, type Item } from './model';
 import { Icon } from './Details';
+import './sharing.css';
 
 type Person = { memberId: string; effectiveName: string; email: string };
-type Grant = Person & { role: 'view' | 'edit'; downloadAllowed: boolean };
+type Grant = Person & { role: 'view' | 'edit'; downloadAllowed: boolean; commentAllowed?: boolean; suggestionAllowed?: boolean };
 type Action = { member: Grant; revoke: boolean };
 
 function PersonName({ person }: { person: Person }) {
@@ -29,10 +30,15 @@ export function ShareDialog({
   close,
 }: {
   scope: Scope;
-  item: Item;
+  item: Pick<Item, 'id' | 'name' | 'kind' | 'mimeType' | 'documentId'>;
   close: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const en = i18n.language === 'en';
+  const permissions = [
+    ['commentAllowed', en ? 'Allow comments' : '댓글 허용'],
+    ['suggestionAllowed', en ? 'Allow suggestions' : '제안 허용'],
+  ] as const;
   const cache = useQueryClient();
   const [email, setEmail] = useState('');
   const [draft, setDraft] = useState<Grant | null>(null);
@@ -81,6 +87,10 @@ export function ShareDialog({
               body: JSON.stringify({
                 role: member.role,
                 downloadAllowed: member.role === 'edit' || member.downloadAllowed,
+                ...(item.documentId && member.role === 'view' && member.downloadAllowed && {
+                  commentAllowed: !!member.commentAllowed,
+                  suggestionAllowed: !!member.suggestionAllowed,
+                }),
               }),
             },
       ),
@@ -180,6 +190,8 @@ export function ShareDialog({
                             ...draft,
                             role: e.target.value === 'edit' ? 'edit' : 'view',
                             downloadAllowed: false,
+                            commentAllowed: false,
+                            suggestionAllowed: false,
                           })
                         }
                       >
@@ -192,12 +204,32 @@ export function ShareDialog({
                           disabled={busy || draft.role === 'edit'}
                           checked={draft.role === 'edit' || draft.downloadAllowed}
                           onChange={(e) =>
-                            setDraft({ ...draft, downloadAllowed: e.target.checked })
+                            setDraft({ ...draft, downloadAllowed: e.target.checked,
+                              commentAllowed: false, suggestionAllowed: false })
                           }
                         />
                         {t('share.download')}
                       </label>
                     </div>
+                    {item.documentId && draft.role === 'view' && (
+                      <fieldset className="grant-review">
+                        <legend>{en ? 'Viewer permissions' : '보기 회원의 추가 권한'}</legend>
+                        <div className="grant-options">
+                          {permissions.map(([key, title]) => (
+                            <label key={key}>
+                              <input type="checkbox" disabled={busy || !draft.downloadAllowed}
+                                checked={!!draft[key] && draft.downloadAllowed}
+                                onChange={e => setDraft({ ...draft, [key]: e.target.checked })} />
+                              {title}
+                            </label>
+                          ))}
+                        </div>
+                        <small>{!draft.downloadAllowed
+                          ? en ? 'Allow download first to enable these options.' : '다운로드를 허용하면 선택할 수 있습니다.'
+                          : en ? 'This saves permissions only. Writing comments and suggestions is not available yet.'
+                            : '권한만 저장합니다. 댓글과 제안 작성은 아직 지원하지 않습니다.'}</small>
+                      </fieldset>
+                    )}
                   </>
                 )}
                 <div className="grant-buttons">
@@ -254,6 +286,8 @@ export function ShareDialog({
                 <span>
                   {t('share.' + m.role)}
                   <small>{t(m.downloadAllowed ? 'share.allowed' : 'files.restricted')}</small>
+                  {item.documentId && m.role === 'view' && permissions.map(([key, title]) =>
+                    m[key] && <small key={key}>{title}</small>)}
                 </span>
                 <button
                   className="drive-btn"

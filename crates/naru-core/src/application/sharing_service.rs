@@ -11,9 +11,9 @@ use crate::domain::error::DomainError;
 use crate::domain::session::MAX_UPLOAD_BYTES;
 use crate::domain::sharing::{
     EditableFileContent, FileRevisionSummary, MAX_SCREEN_TEXT_PREVIEW_BYTES, MemberFileShareRecord,
-    PublicLinkAccessInfo, PublicLinkConfig, RasterSource, SaveRevisionOutcome, ScreenPreview,
-    ScreenViewPayload, ShareRecipientInfo, ShareRole, SharedWithMePage, normalize_lookup_email,
-    open_link_key, seal_link_key, text_preview,
+    MemberGrant, PublicLinkAccessInfo, PublicLinkConfig, RasterSource, ReviewAccess,
+    SaveRevisionOutcome, ScreenPreview, ScreenViewPayload, ShareRecipientInfo, ShareRole,
+    SharedWithMePage, normalize_lookup_email, open_link_key, seal_link_key, text_preview,
 };
 
 pub struct SharingService {
@@ -79,11 +79,22 @@ impl SharingService {
         grantee_member_id: Uuid,
         role: ShareRole,
         download_allowed: Option<bool>,
+        review: ReviewAccess,
     ) -> Result<MemberFileShareRecord, DomainError> {
         if owner_id == grantee_member_id {
             return Err(DomainError::Unprocessable {
                 code: "CANNOT_SHARE_WITH_SELF",
                 message: "본인에게는 파일을 공유할 수 없습니다.".to_string(),
+            });
+        }
+        if review != ReviewAccess::default()
+            && (role != ShareRole::View || download_allowed != Some(true))
+        {
+            return Err(DomainError::Unprocessable {
+                code: "INVALID_REVIEW_ACCESS",
+                message:
+                    "댓글·제안은 다운로드를 허용한 나루닥스 보기 회원에게만 설정할 수 있습니다."
+                        .into(),
             });
         }
         // 편집 권한은 항상 다운로드 허용, 보기 권한은 명시값(기본 false) 적용
@@ -93,12 +104,15 @@ impl SharingService {
         };
         let now = self.clock.now();
         self.sharing_repo
-            .upsert_file_share(
+            .set_file_share(
                 owner_id,
                 file_id,
                 grantee_member_id,
-                role,
-                effective_download,
+                MemberGrant {
+                    role,
+                    download_allowed: effective_download,
+                    review,
+                },
                 now,
             )
             .await

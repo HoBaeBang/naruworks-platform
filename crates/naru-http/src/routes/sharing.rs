@@ -79,6 +79,10 @@ pub struct MemberShareDto {
     pub photo_url: Option<String>,
     pub role: String,
     pub download_allowed: bool,
+    /// 나루닥스 보기 회원에게 따로 부여한 댓글 권한
+    pub comment_allowed: bool,
+    /// 나루닥스 보기 회원에게 따로 부여한 제안 권한
+    pub suggestion_allowed: bool,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -92,6 +96,8 @@ impl From<MemberFileShareRecord> for MemberShareDto {
             photo_url: r.photo_url,
             role: r.role.as_str().to_string(),
             download_allowed: r.download_allowed,
+            comment_allowed: r.review.comment,
+            suggestion_allowed: r.review.suggestion,
             updated_at: r.updated_at,
         }
     }
@@ -108,6 +114,12 @@ pub struct MemberShareListResponse {
 pub struct UpsertShareRequest {
     pub role: String,
     pub download_allowed: Option<bool>,
+    /// 나루닥스 보기·다운로드 허용 시에만 설정할 수 있다. 생략하면 해제한다.
+    #[serde(default)]
+    pub comment_allowed: bool,
+    /// 댓글과 독립적이다. 생략하면 해제한다.
+    #[serde(default)]
+    pub suggestion_allowed: bool,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -340,7 +352,7 @@ impl PublicLinkConfigDto {
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpsertPublicLinkRequest {
     pub enabled: bool,
     pub download_allowed: bool,
@@ -439,7 +451,7 @@ pub async fn list_file_shares(
         (status = 200, description = "회원 공유 부여 또는 권한 수정 완료", body = MemberShareDto),
         (status = 403, description = "CSRF 거부", body = crate::error::ErrorBody),
         (status = 404, description = "파일 또는 대상 회원 없음", body = crate::error::ErrorBody),
-        (status = 422, description = "권한 값 오류 또는 본인 공유 시도", body = crate::error::ErrorBody)
+        (status = 422, description = "권한 값 오류, 본인 공유 또는 허용되지 않는 댓글·제안 권한", body = crate::error::ErrorBody)
     )
 )]
 pub async fn upsert_file_share(
@@ -459,6 +471,10 @@ pub async fn upsert_file_share(
             member_id,
             role,
             req.download_allowed,
+            naru_core::domain::sharing::ReviewAccess {
+                comment: req.comment_allowed,
+                suggestion: req.suggestion_allowed,
+            },
         )
         .await
         .map_err(|e| ApiError::from_domain(e, &session.request_id))?;

@@ -11,9 +11,13 @@ use naru_core::domain::error::DomainError;
 use naru_core::domain::retention::is_retention_expired;
 use naru_core::domain::sharing::{
     EditableFileMeta, FILE_REVISION_RETENTION_DAYS, FileRevisionSummary, MAX_FILE_REVISIONS,
-    MemberFileShareRecord, PublicLinkAccessInfo, SaveRevisionOutcome, ShareRecipientInfo,
-    ShareRole, SharedWithMeItem, SharedWithMePage, resolve_conflict_copy_name,
+    MemberFileShareRecord, MemberGrant, PublicLinkAccessInfo, ReviewAccess, SaveRevisionOutcome,
+    ShareRecipientInfo, ShareRole, SharedWithMeItem, SharedWithMePage, resolve_conflict_copy_name,
 };
+
+fn share_error(_: sqlx::Error) -> DomainError {
+    DomainError::Internal("회원 공유를 저장하지 못했습니다.".into())
+}
 
 pub struct PgSharingRepository {
     pool: PgPool,
@@ -217,7 +221,7 @@ impl SharingRepository for PgSharingRepository {
                 mfs.file_id,
                 mfs.grantee_member_id,
                 mfs.role,
-                mfs.download_allowed,
+                mfs.download_allowed, mfs.comment_allowed, mfs.suggestion_allowed,
                 mfs.updated_at,
                 COALESCE(ms.display_name, m.google_name) AS effective_name,
                 m.google_email,
@@ -246,22 +250,63 @@ impl SharingRepository for PgSharingRepository {
                 photo_url: row.get("photo_url"),
                 role: ShareRole::parse(&role_str)?,
                 download_allowed: row.get("download_allowed"),
+                review: ReviewAccess {
+                    comment: row.get("comment_allowed"),
+                    suggestion: row.get("suggestion_allowed"),
+                },
                 updated_at: row.get("updated_at"),
             });
         }
         Ok(out)
     }
 
-    async fn upsert_file_share(
+    async fn set_file_share(
         &self,
         owner_id: Uuid,
         file_id: Uuid,
         grantee_member_id: Uuid,
-        role: ShareRole,
-        download_allowed: bool,
+        grant: MemberGrant,
         now: DateTime<Utc>,
     ) -> Result<MemberFileShareRecord, DomainError> {
-        self.verify_owned_active_file(owner_id, file_id).await?;
+        let MemberGrant {
+            role,
+            download_allowed,
+            review,
+        } = grant;
+        let mut tx = self.pool.begin().await.map_err(share_error)?;
+        let file = sqlx::query(
+            "SELECT i.id FROM drive_items i JOIN members m ON m.id=i.owner_id
+            WHERE i.id=$1 AND i.owner_id=$2 AND i.kind='file' AND i.trashed_at IS NULL
+            AND NOT m.suspended AND m.withdrawn_at IS NULL FOR SHARE OF i,m",
+        )
+        .bind(file_id)
+        .bind(owner_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(share_error)?;
+        if file.is_none() || !Self::is_item_active_chain_tx(&mut tx, file_id).await? {
+            return Err(DomainError::NotFound {
+                code: "FILE_NOT_FOUND",
+                message: "요청한 파일을 찾을 수 없습니다.".into(),
+            });
+        }
+        if review != ReviewAccess::default() {
+            // 드라이브의 일반 공유·회수는 문서 서비스 노출과 독립적으로 동작한다.
+            sqlx::query(
+                "SELECT d.id FROM docs_documents d
+                JOIN services svc ON svc.slug='naru-docs' AND svc.kind='native' AND svc.visible
+                WHERE d.file_id=$1 AND d.schema_version=1 FOR SHARE OF svc",
+            )
+            .bind(file_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(share_error)?
+            .ok_or_else(|| DomainError::Unprocessable {
+                code: "INVALID_REVIEW_ACCESS",
+                message: "열 수 있는 나루닥스 문서에서만 댓글·제안 권한을 설정할 수 있습니다."
+                    .into(),
+            })?;
+        }
 
         let grantee = sqlx::query(
             r#"
@@ -272,11 +317,11 @@ impl SharingRepository for PgSharingRepository {
                 m.photo_url
             FROM members m
             LEFT JOIN member_settings ms ON ms.member_id = m.id
-            WHERE m.id = $1 AND m.withdrawn_at IS NULL AND m.suspended = FALSE
+            WHERE m.id = $1 AND m.withdrawn_at IS NULL AND m.suspended = FALSE FOR SHARE OF m
             "#,
         )
         .bind(grantee_member_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(|e| DomainError::Internal(format!("공유 대상 확인 실패: {e}")))?;
 
@@ -289,12 +334,14 @@ impl SharingRepository for PgSharingRepository {
 
         sqlx::query(
             r#"
-            INSERT INTO member_file_shares (file_id, grantee_member_id, role, download_allowed, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $5)
+            INSERT INTO member_file_shares (file_id, grantee_member_id, role, download_allowed, created_at, updated_at, comment_allowed, suggestion_allowed)
+            VALUES ($1, $2, $3, $4, $5, $5, $6, $7)
             ON CONFLICT (file_id, grantee_member_id)
             DO UPDATE SET
                 role = EXCLUDED.role,
                 download_allowed = EXCLUDED.download_allowed,
+                comment_allowed = EXCLUDED.comment_allowed,
+                suggestion_allowed = EXCLUDED.suggestion_allowed,
                 updated_at = EXCLUDED.updated_at
             "#,
         )
@@ -302,11 +349,12 @@ impl SharingRepository for PgSharingRepository {
         .bind(grantee_member_id)
         .bind(role.as_str())
         .bind(download_allowed)
-        .bind(now)
-        .execute(&self.pool)
+        .bind(now).bind(review.comment).bind(review.suggestion)
+        .execute(&mut *tx)
         .await
         .map_err(|e| DomainError::Internal(format!("회원 공유 저장 실패: {e}")))?;
 
+        tx.commit().await.map_err(share_error)?;
         Ok(MemberFileShareRecord {
             file_id,
             grantee_member_id,
@@ -315,6 +363,7 @@ impl SharingRepository for PgSharingRepository {
             photo_url: grantee.get("photo_url"),
             role,
             download_allowed,
+            review,
             updated_at: now,
         })
     }

@@ -23,6 +23,7 @@ pub struct RowLimits {
 
 #[derive(Clone)]
 pub struct DocumentHead {
+    pub review: crate::domain::sharing::ReviewAccess,
     pub hidden_calculations: Vec<Uuid>,
     pub rows: RowLimits,
     pub limited_sources: Vec<Uuid>,

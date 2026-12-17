@@ -21,9 +21,9 @@ use crate::domain::drive::{
 };
 use crate::domain::error::DomainError;
 use crate::domain::sharing::{
-    EditableFileMeta, FileRevisionSummary, MemberFileShareRecord, PublicLinkAccessInfo,
-    RasterSource, SaveRevisionOutcome, ScreenPreview, ShareRecipientInfo, ShareRole,
-    SharedWithMePage,
+    EditableFileMeta, FileRevisionSummary, MemberFileShareRecord, MemberGrant,
+    PublicLinkAccessInfo, RasterSource, SaveRevisionOutcome, ScreenPreview, ShareRecipientInfo,
+    ShareRole, SharedWithMePage,
 };
 
 pub type InputByteStream<'a> = Pin<Box<dyn Stream<Item = Result<Bytes, DomainError>> + Send + 'a>>;
@@ -420,6 +420,28 @@ pub trait SharingRepository: Send + Sync {
         grantee_member_id: Uuid,
         role: ShareRole,
         download_allowed: bool,
+        now: DateTime<Utc>,
+    ) -> Result<MemberFileShareRecord, DomainError> {
+        self.set_file_share(
+            owner_id,
+            file_id,
+            grantee_member_id,
+            MemberGrant {
+                role,
+                download_allowed,
+                review: Default::default(),
+            },
+            now,
+        )
+        .await
+    }
+
+    async fn set_file_share(
+        &self,
+        owner_id: Uuid,
+        file_id: Uuid,
+        grantee_member_id: Uuid,
+        grant: MemberGrant,
         now: DateTime<Utc>,
     ) -> Result<MemberFileShareRecord, DomainError>;
 

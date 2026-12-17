@@ -108,10 +108,21 @@ export async function databaseNotices(page, mobile, second, address, step) {
   await press('알림함', mobile);
   await expect(dialog(mobile)).toContainText('표시할 알림이 없습니다.');
   await mobile.keyboard.press('Escape');
+  const restricted = panel(second).getByText(/^열 권한이 적용되어 있습니다/);
+  const assignee = table(second).getByRole('columnheader', { name: '보존 담당' });
+  await expect(restricted).toBeVisible();
+  await expect(assignee).toHaveCount(0);
+  await expect(dialog(second)).toHaveCount(0);
+  await expect(notices(second)).toContainText('0');
+
+  // 권한이 바뀌면 저장 전 집계가 초기화된다. 모바일이 먼저 복원돼도 집계할 기기의 표를 기다린다.
   await limit('inherit');
   await expect(notices(mobile)).toContainText('1');
-  step('버튼과 자동화로 기록한 값이 다른 기기의 검색·집계·이력에서 사라지는지 확인');
+  await expect(assignee).toBeVisible();
+  await expect(restricted).toHaveCount(0);
+  await expect(notices(second)).toContainText('1');
   await expect(dialog(second)).toHaveCount(0);
+  step('버튼과 자동화로 기록한 값이 다른 기기의 검색·집계·이력에서 사라지는지 확인');
   const total = panel(second).locator('.db-total');
   const aggregate = async () => {
     await settings(second);
@@ -129,9 +140,12 @@ export async function databaseNotices(page, mobile, second, address, step) {
   await expect(links(second)).toHaveText([row]);
   await search(second).fill('');
   await views(second).getByRole('button', { name: /^보기 설정/ }).press('Enter');
+  await expect(links(second)).toHaveText(['접수대', row]);
+  await expect(total).toContainText('포장비 합계 3729');
   await total.scrollIntoViewIfNeeded();
   await shot(second, 'combined');
   await limit('hidden', '포장비');
+  await expect(restricted).toBeVisible();
   await expect(panel(second)).not.toContainText(/포장비|3729/);
   await expect(total).toHaveCount(0);
   await expect(panel(second).getByRole('button', { name: '자동화' })).toHaveCount(0);
@@ -153,9 +167,13 @@ export async function databaseNotices(page, mobile, second, address, step) {
   await noMatch(row);
   await noMatch('포장 완료');
   await views(second).getByRole('button', { name: /^보기 설정/ }).press('Enter');
+  await expect(links(second)).toHaveText(['접수대']);
+  await expect(total).toContainText('합계 —');
   await total.scrollIntoViewIfNeeded();
   await shot(second, 'hidden');
   await rowLimit('inherit');
+  await expect(links(second)).toHaveText(['접수대', row]);
+  await expect(notices(second)).toContainText('1');
   await expect(notices(mobile)).toContainText('1');
   step('영문 모바일 다크 모드에서 행 열기와 읽음 동기화');
   await press('회원 메뉴', mobile);

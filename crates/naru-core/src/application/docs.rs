@@ -4,6 +4,9 @@ use async_trait::async_trait;
 #[path = "docs_forms.rs"]
 pub mod forms;
 use uuid::Uuid;
+#[path = "docs_access_requests.rs"]
+pub mod requests;
+use requests::{ApplicantAction, PendingRequest, Permission, RequestStatus};
 
 #[derive(Clone, Copy)]
 pub struct DocumentAccess {
@@ -1059,6 +1062,23 @@ pub struct AssigneeChoice {
 
 #[async_trait]
 pub trait DocsRepository: Send + Sync {
+    async fn applicant_request(
+        &self,
+        access: DocumentAccess,
+        action: ApplicantAction,
+    ) -> Result<Option<RequestStatus>, DomainError>;
+    async fn pending_requests(
+        &self,
+        access: DocumentAccess,
+    ) -> Result<Vec<PendingRequest>, DomainError>;
+    async fn decide_request(
+        &self,
+        access: DocumentAccess,
+        request: Uuid,
+        kind: Permission,
+        approve: bool,
+        download_allowed: bool,
+    ) -> Result<(), DomainError>;
     async fn change_form_link(
         &self,
         access: DocumentAccess,

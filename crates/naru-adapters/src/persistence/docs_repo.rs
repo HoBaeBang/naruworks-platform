@@ -14,6 +14,11 @@ use naru_core::application::docs::{is_source, validate_source};
 use naru_core::application::ports::{Clock, ObjectStore};
 #[path = "docs_attachments.rs"]
 mod attachments;
+#[path = "docs_access_requests.rs"]
+mod requests;
+use naru_core::application::docs::requests::{
+    ApplicantAction, PendingRequest, Permission, RequestStatus,
+};
 #[path = "docs_columns.rs"]
 mod columns;
 #[path = "docs_repeat.rs"]
@@ -392,6 +397,30 @@ impl PgDocsRepository {
 
 #[async_trait]
 impl DocsRepository for PgDocsRepository {
+    async fn applicant_request(
+        &self,
+        access: DocumentAccess,
+        action: ApplicantAction,
+    ) -> Result<Option<RequestStatus>, DomainError> {
+        self.do_applicant_request(access, action).await
+    }
+    async fn pending_requests(
+        &self,
+        access: DocumentAccess,
+    ) -> Result<Vec<PendingRequest>, DomainError> {
+        self.do_pending_requests(access).await
+    }
+    async fn decide_request(
+        &self,
+        access: DocumentAccess,
+        request: Uuid,
+        kind: Permission,
+        approve: bool,
+        download_allowed: bool,
+    ) -> Result<(), DomainError> {
+        self.do_decide_request(access, request, kind, approve, download_allowed)
+            .await
+    }
     async fn change_form_link(
         &self,
         access: DocumentAccess,

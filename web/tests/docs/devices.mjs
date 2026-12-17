@@ -39,6 +39,7 @@ export async function devices(browser, url, input, sockets, step) {
     await expect(page.locator('.ProseMirror')).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: '문서 제목' })).toHaveCount(0);
     await expect(page.getByText('복원 ZIP')).toHaveCount(0);
+    await expect(page.locator('.doc-applicant')).toHaveCount(0);
   }
   async function save(page, text) {
     const stored = page.waitForResponse((res) => res.url() === document + '/changes');

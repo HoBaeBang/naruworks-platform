@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Modal, Feedback } from '../Common';
 import { change, get, ApiError } from '../api';
 import { useDriveError, type Scope, type Item } from './model';
+import { PendingRequests } from '../docs/AccessRequests';
 import { Icon } from './Details';
 import './sharing.css';
 
@@ -144,6 +145,7 @@ export function ShareDialog({
           <Feedback text={t('failed')} retry={() => void list.refetch()} />
         ) : (
           <>
+            {item.documentId && !draft && <PendingRequests key={item.id} scope={scope} id={item.documentId} file={item.id} />}
             {!draft ? (
               <form
                 className="grant-search"

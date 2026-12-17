@@ -1,0 +1,51 @@
+.doc-applicant,
+.doc-ticket,
+.doc-ticket > div,
+.doc-ticket label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.doc-applicant,
+.doc-ticket {
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--nw-bg-sidebar);
+  color: var(--nw-text-primary);
+  font-size: 14px;
+}
+.doc-applicant {
+  margin-top: 14px;
+}
+.doc-applicant button {
+  min-height: 40px;
+  padding: 8px 12px;
+  background: var(--nw-bg-accent-soft);
+  color: var(--nw-accent-text);
+  border-radius: 10px;
+  font-weight: 600;
+}
+.doc-applicant button:is(:hover, :focus-visible) {
+  background: var(--nw-bg-selected);
+}
+.doc-ticket small {
+  color: var(--nw-text-secondary);
+}
+.doc-applicant code,
+.doc-ticket code {
+  color: var(--nw-accent-text);
+  font-size: 13px;
+  margin-left: 4px;
+}
+.doc-pending {
+  display: grid;
+  gap: 10px;
+}
+.doc-ticket > div {
+  margin-left: auto;
+}
+.doc-ticket input {
+  width: 18px;
+  height: 18px;
+}

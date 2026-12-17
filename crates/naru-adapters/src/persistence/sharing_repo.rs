@@ -28,6 +28,42 @@ impl PgSharingRepository {
         Self { pool }
     }
 
+    pub(super) async fn store_grant(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        file_id: Uuid,
+        grantee_member_id: Uuid,
+        grant: MemberGrant,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        let MemberGrant {
+            role,
+            download_allowed,
+            review,
+        } = grant;
+        sqlx::query(
+            r#"
+            INSERT INTO member_file_shares (file_id, grantee_member_id, role, download_allowed, created_at, updated_at, comment_allowed, suggestion_allowed)
+            VALUES ($1, $2, $3, $4, $5, $5, $6, $7)
+            ON CONFLICT (file_id, grantee_member_id)
+            DO UPDATE SET
+                role = EXCLUDED.role,
+                download_allowed = EXCLUDED.download_allowed,
+                comment_allowed = EXCLUDED.comment_allowed,
+                suggestion_allowed = EXCLUDED.suggestion_allowed,
+                updated_at = EXCLUDED.updated_at
+            "#,
+        )
+        .bind(file_id)
+        .bind(grantee_member_id)
+        .bind(role.as_str())
+        .bind(download_allowed)
+        .bind(now).bind(review.comment).bind(review.suggestion)
+        .execute(&mut **tx)
+        .await
+        .map_err(share_error)?;
+        Ok(())
+    }
+
     async fn is_item_active_chain(&self, item_id: Uuid) -> Result<bool, DomainError> {
         let active: Option<bool> = sqlx::query_scalar(
             r#"
@@ -332,28 +368,7 @@ impl SharingRepository for PgSharingRepository {
             });
         };
 
-        sqlx::query(
-            r#"
-            INSERT INTO member_file_shares (file_id, grantee_member_id, role, download_allowed, created_at, updated_at, comment_allowed, suggestion_allowed)
-            VALUES ($1, $2, $3, $4, $5, $5, $6, $7)
-            ON CONFLICT (file_id, grantee_member_id)
-            DO UPDATE SET
-                role = EXCLUDED.role,
-                download_allowed = EXCLUDED.download_allowed,
-                comment_allowed = EXCLUDED.comment_allowed,
-                suggestion_allowed = EXCLUDED.suggestion_allowed,
-                updated_at = EXCLUDED.updated_at
-            "#,
-        )
-        .bind(file_id)
-        .bind(grantee_member_id)
-        .bind(role.as_str())
-        .bind(download_allowed)
-        .bind(now).bind(review.comment).bind(review.suggestion)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| DomainError::Internal(format!("회원 공유 저장 실패: {e}")))?;
-
+        Self::store_grant(&mut tx, file_id, grantee_member_id, grant, now).await?;
         tx.commit().await.map_err(share_error)?;
         Ok(MemberFileShareRecord {
             file_id,

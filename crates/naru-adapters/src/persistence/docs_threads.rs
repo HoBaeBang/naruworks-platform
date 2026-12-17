@@ -93,21 +93,8 @@ impl PgDocsRepository {
         let (file, owner, seq) = self.lock_document(&mut tx, a, change.is_some()).await?;
         // 댓글 권한으로 본문 쓰기 검사를 통과시키지 않는다. 원문 읽기와 상위 행 범위를 먼저 판정한다.
         let (_, mut head) = Self::authorize_locked(&mut tx, a, false, file, owner, seq).await?;
-        let mut can_write = head.can_edit || head.review.comment;
-        if let Some(page) = a.page_id {
-            let (unavailable_page,locked)=sqlx::query_as::<_,(bool,bool)>(
-                "WITH RECURSIVE path(id,parent_id,state) AS (
-                  SELECT id,parent_id,state FROM docs_pages WHERE document_id=$1 AND id=$2
-                  UNION
-                  SELECT p.id,p.parent_id,p.state FROM docs_pages p JOIN path c ON c.parent_id=p.id
-                  WHERE p.document_id=$1
-                ) SELECT bool_or(state IN ('archived','trashed')),bool_or(state<>'active') FROM path",
-            ).bind(a.document_id).bind(page).fetch_one(&mut *tx).await.map_err(db_error)?;
-            if unavailable_page {
-                return Err(unavailable());
-            }
-            can_write &= !locked && !head.rows.read_only.contains(&page);
-        }
+        let can_write =
+            review_active(&mut tx, a, &head).await? && (head.can_edit || head.review.comment);
         let mut policy = Policy {
             owner: head.is_owner,
             editor: head.can_edit,
@@ -153,10 +140,7 @@ async fn attach(
     .await
     .map_err(db_error)?
     .ok_or_else(unavailable)?;
-    let range = TextRange {
-        start: selection.start,
-        end: selection.end,
-    };
+    let range = selection.range();
     if selection.base_seq != seq || range.selected(&body)? != selection.quote {
         return Err(DomainError::Conflict {
             code: "STALE_THREAD_SELECTION",
@@ -221,21 +205,7 @@ async fn apply(
     let doc = a.document_id;
     let encoded = serde_json::to_vec(&(a.page_id, &action)).map_err(|_| conflict())?;
     let fingerprint = Sha256::digest(encoded).to_vec();
-    // 같은 사용자의 동일 명령은 저장 후 응답을 잃었더라도 한 번만 실행한다.
-    let saved: Option<Vec<u8>> = sqlx::query_scalar(
-        "SELECT fingerprint FROM docs_thread_changes
-         WHERE document_id=$1 AND member_id=$2 AND change_id=$3",
-    )
-    .bind(doc)
-    .bind(a.member_id)
-    .bind(id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(db_error)?;
-    let replay = saved.is_some();
-    if saved.is_some_and(|value| value != fingerprint) {
-        return Err(conflict());
-    }
+    let replay = is_replay(tx, a, id, &fingerprint, conflict).await?;
     let target = match &action {
         Action::Create { .. } => None,
         Action::Reply { thread, .. } | Action::Resolve { thread, .. } => Some(*thread),
@@ -368,6 +338,42 @@ async fn apply(
         }
         Action::Resolve { .. } => {}
     }
+    record_review(tx, a, id, &fingerprint).await
+}
+
+pub(super) async fn is_replay(
+    tx: &mut Transaction<'_, Postgres>,
+    a: DocumentAccess,
+    id: Uuid,
+    fingerprint: &[u8],
+    on_collision: fn() -> DomainError,
+) -> Result<bool, DomainError> {
+    let doc = a.document_id;
+    // 같은 사용자의 동일 명령은 저장 후 응답을 잃었더라도 한 번만 실행한다.
+    let saved: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT fingerprint FROM docs_thread_changes
+         WHERE document_id=$1 AND member_id=$2 AND change_id=$3",
+    )
+    .bind(doc)
+    .bind(a.member_id)
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    let replay = saved.is_some();
+    if saved.is_some_and(|value| value != fingerprint) {
+        return Err(on_collision());
+    }
+    Ok(replay)
+}
+
+pub(super) async fn record_review(
+    tx: &mut Transaction<'_, Postgres>,
+    a: DocumentAccess,
+    id: Uuid,
+    fingerprint: &[u8],
+) -> Result<(), DomainError> {
+    let doc = a.document_id;
     sqlx::query(
         "INSERT INTO docs_thread_changes(document_id,member_id,change_id,fingerprint)
                  VALUES ($1,$2,$3,$4)",
@@ -463,4 +469,32 @@ async fn load(
         });
     }
     Ok(threads)
+}
+
+// 댓글과 제안은 페이지 자신뿐 아니라 잠긴 상위 페이지와 제한된 상위 행도 따른다.
+pub(super) async fn review_active(
+    tx: &mut Transaction<'_, Postgres>,
+    a: DocumentAccess,
+    head: &DocumentHead,
+) -> Result<bool, DomainError> {
+    let Some(page) = a.page_id else {
+        return Ok(true);
+    };
+    let (unavailable_page, locked) = sqlx::query_as::<_, (bool, bool)>(
+        "WITH RECURSIVE path(id,parent_id,state) AS (
+            SELECT id,parent_id,state FROM docs_pages WHERE document_id=$1 AND id=$2
+            UNION
+            SELECT p.id,p.parent_id,p.state FROM docs_pages p JOIN path c ON c.parent_id=p.id
+            WHERE p.document_id=$1
+        ) SELECT bool_or(state IN ('archived','trashed')),bool_or(state<>'active') FROM path",
+    )
+    .bind(a.document_id)
+    .bind(page)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    if unavailable_page {
+        return Err(unavailable());
+    }
+    Ok(!locked && !head.rows.read_only.contains(&page))
 }

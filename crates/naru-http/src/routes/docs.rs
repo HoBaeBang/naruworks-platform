@@ -1,6 +1,8 @@
 use std::sync::Arc;
 #[path = "docs_access_requests.rs"]
 pub mod requests;
+#[path = "docs_suggestions.rs"]
+pub mod suggestions;
 #[path = "docs_threads.rs"]
 pub mod threads;
 use std::time::Duration;

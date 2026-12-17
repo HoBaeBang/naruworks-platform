@@ -205,3 +205,48 @@ dialog:has(.doc-threads) {
   padding: 8px 0;
   text-decoration: underline;
 }
+.suggestion {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.suggestion-preview {
+  margin: 0;
+  line-height: 1.75;
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--nw-bg-sidebar);
+  padding: 10px;
+  border-radius: 10px;
+}
+.suggestion-preview ins,
+.suggestion-preview del {
+  font-weight: 650;
+  background: var(--nw-bg-accent-soft);
+  color: var(--nw-accent-text);
+  text-decoration-thickness: 2px;
+}
+.suggestion-preview del {
+  background: color-mix(in srgb, var(--nw-status-danger) 10%, var(--nw-bg-sidebar));
+  color: color-mix(in srgb, var(--nw-status-danger) 45%, var(--nw-text-primary));
+}
+.doc-threads .suggestion button[aria-pressed='true'] {
+  background: var(--nw-bg-accent-soft);
+  color: var(--nw-accent-text);
+}
+.suggestion-target {
+  outline: 2px solid var(--nw-accent-primary);
+  outline-offset: 4px;
+}
+.doc-threads .suggestion button[aria-pressed='false'] {
+  color: var(--nw-text-secondary);
+  background: transparent;
+}
+.thread-compose.suggestion > div {
+  margin-top: 0;
+  justify-content: flex-start;
+}
+.thread-compose.suggestion button[type='submit'] {
+  margin-inline-start: auto;
+}

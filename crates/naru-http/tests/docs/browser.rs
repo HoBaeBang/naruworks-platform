@@ -62,6 +62,17 @@ async fn verify_property_threads(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_text_suggestions() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    super::isolated(verify_text_suggestions).await;
+}
+
+async fn verify_text_suggestions(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::TextSuggestions).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_range_threads() {
     assert!(std::env::var("DATABASE_URL").is_ok());
     super::isolated(verify_range_threads).await;
@@ -692,6 +703,7 @@ enum Suite {
     PageThreads,
     PropertyThreads,
     RangeThreads,
+    TextSuggestions,
     Visibility,
     Live,
     Editor,
@@ -726,8 +738,15 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         None
     } else if matches!(
         suite,
-        Suite::AccessRequests | Suite::PageThreads | Suite::RangeThreads | Suite::PropertyThreads
+        Suite::AccessRequests
+            | Suite::TextSuggestions
+            | Suite::PageThreads
+            | Suite::RangeThreads
+            | Suite::PropertyThreads
     ) {
+        if matches!(suite, Suite::TextSuggestions) {
+            sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role,download_allowed,suggestion_allowed) VALUES ($1,$2,'view',true,true)").bind(file).bind(guest.member).execute(pool).await.unwrap();
+        }
         if matches!(
             suite,
             Suite::PageThreads | Suite::RangeThreads | Suite::PropertyThreads
@@ -969,6 +988,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     config["layoutSuite"] = json!(matches!(suite, Suite::Layout));
     config["wikiSuite"] = json!(matches!(suite, Suite::Wiki));
     config["propertyThreads"] = json!(matches!(suite, Suite::PropertyThreads));
+    config["textSuggestions"] = json!(matches!(suite, Suite::TextSuggestions));
     config["rangeThreads"] = json!(matches!(suite, Suite::RangeThreads));
     config["pageThreads"] = json!(matches!(suite, Suite::PageThreads));
     config["accessRequests"] = json!(matches!(suite, Suite::AccessRequests));
@@ -1035,6 +1055,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 | Suite::ReviewAccess
                 | Suite::AccessRequests
                 | Suite::PageThreads
+                | Suite::TextSuggestions
                 | Suite::RangeThreads
                 | Suite::PropertyThreads
                 | Suite::GettingStarted

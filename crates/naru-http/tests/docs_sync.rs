@@ -91,6 +91,10 @@ impl Client {
         let resp = app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
         let status = resp.status();
         let bytes = to_bytes(resp.into_body(), 256 * 1024).await.unwrap();
+        if status == StatusCode::NO_CONTENT {
+            assert!(bytes.is_empty());
+            return (status, Value::Null);
+        }
         (status, serde_json::from_slice(&bytes).unwrap())
     }
 
@@ -333,6 +337,8 @@ mod property_threads;
 mod range_threads;
 #[path = "docs/review_access.rs"]
 mod review_access;
+#[path = "docs/suggestions.rs"]
+mod suggestions;
 #[path = "docs/threads.rs"]
 mod threads;
 

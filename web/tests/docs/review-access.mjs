@@ -25,7 +25,8 @@ export async function reviewAccess(owner, first, second, address, recipient, ste
       await expect(tab.locator('output')).toHaveText('보기 전용');
       await expect(button(tab, '회원 공유')).toHaveCount(0);
       await expect(button(tab, '댓글')).toBeVisible();
-      await expect(tab.locator('.doc-paper')).not.toContainText('댓글과 제안 작성은 아직 지원하지 않습니다.');
+      await expect(button(tab, '제안')).toBeVisible();
+      await expect(tab.locator('.doc-paper')).not.toContainText('제안 작성은 아직 지원하지 않습니다.');
       if (text) await expect(tab.locator('.doc-review strong')).toHaveText(text);
       else await expect(tab.locator('.doc-review')).toHaveCount(0);
       await expect(tab.locator('[contenteditable=true]')).toHaveCount(0);
@@ -56,6 +57,9 @@ export async function reviewAccess(owner, first, second, address, recipient, ste
   await expect(checkbox('다운로드 허용')).not.toBeChecked();
   await checkbox('다운로드 허용').press('Space');
   await checkbox('댓글 허용').press('Space');
+  await expect(dialog.locator('.grant-review small')).toHaveText(
+    '댓글·제안 작성을 따로 허용할 수 있습니다. 본문 수정과 제안 수락·거절에는 편집 권한이 필요합니다.',
+  );
   await capture(owner, 'desktop');
   await press('공유하기');
   await expect(dialog.locator('.grant-row')).toContainText('댓글 허용');
@@ -77,6 +81,7 @@ export async function reviewAccess(owner, first, second, address, recipient, ste
   await checkbox('댓글 허용').press('Space');
   await save();
   await check('댓글 허용 · 제안 허용');
+  await expect(second.locator('.doc-review')).toContainText('본문을 선택한 뒤 제안을 열어 보세요.');
   await capture(second, 'viewer');
   step('본문 변경 조회 중 같은 순번으로 두 권한을 회수하고 늦은 응답 폐기');
   const changes = url => url.searchParams.has('afterSeq') && url.pathname.includes('/docs/documents/');
@@ -129,6 +134,9 @@ export async function reviewAccess(owner, first, second, address, recipient, ste
   await checkbox('Allow suggestions').check();
   await expect(checkbox('Allow comments')).not.toBeChecked();
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(dialog.locator('.grant-review small')).toHaveText(
+    'Viewers can write comments or suggest edits when allowed. Editing text and accepting or rejecting suggestions require edit access.',
+  );
   await capture(owner, 'mobile');
   await press('Save');
   await check('제안 허용');

@@ -10,10 +10,32 @@ pub struct ThreadSelection {
     base_seq: i64,
     /// UTF-16 기준 시작 위치 (포함)
     start: i32,
-    /// UTF-16 기준 끝 위치 (제외)
+    /// UTF-16 기준 끝 위치 (제외). 삽입 제안은 시작 위치와 같고 quote는 빈 문자열이다.
     end: i32,
     /// 현재 범위와 같은 내용이어야 하며 별도 보존하지 않는다.
     quote: String,
+}
+impl From<ThreadSelection> for Selection {
+    fn from(a: ThreadSelection) -> Self {
+        Self {
+            block_id: a.block_id,
+            base_seq: a.base_seq,
+            start: a.start,
+            end: a.end,
+            quote: a.quote,
+        }
+    }
+}
+impl From<Selection> for ThreadSelection {
+    fn from(a: Selection) -> Self {
+        Self {
+            block_id: a.block_id,
+            base_seq: a.base_seq,
+            start: a.start,
+            end: a.end,
+            quote: a.quote,
+        }
+    }
 }
 #[derive(Serialize, ToSchema)]
 #[serde(tag = "state", rename_all = "camelCase")]
@@ -36,15 +58,7 @@ impl From<Anchor> for ThreadAnchor {
             Anchor::DeletedProperty => Self::DeletedProperty,
             Anchor::Changed => Self::Changed,
             Anchor::Deleted => Self::Deleted,
-            Anchor::Active(a) => Self::Active {
-                range: ThreadSelection {
-                    block_id: a.block_id,
-                    base_seq: a.base_seq,
-                    start: a.start,
-                    end: a.end,
-                    quote: a.quote,
-                },
-            },
+            Anchor::Active(a) => Self::Active { range: a.into() },
         }
     }
 }
@@ -52,7 +66,7 @@ impl From<Anchor> for ThreadAnchor {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Target {
-    page_id: Option<Uuid>,
+    pub(super) page_id: Option<Uuid>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -105,13 +119,7 @@ impl ThreadCommand {
                 Action::Create {
                     property_id,
                     text,
-                    anchor: anchor.map(|a| Selection {
-                        block_id: a.block_id,
-                        base_seq: a.base_seq,
-                        start: a.start,
-                        end: a.end,
-                        quote: a.quote,
-                    }),
+                    anchor: anchor.map(Into::into),
                 },
             ),
             Self::Reply {

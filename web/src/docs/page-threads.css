@@ -166,3 +166,42 @@ dialog:has(.doc-threads) {
   background: #ffe28a;
   color: #292318;
 }
+.db-panel .doc-property:focus {
+  background: var(--nw-bg-accent-soft);
+  outline: 2px solid var(--nw-accent-primary);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.db-panel .thread-property-open {
+  padding: 6px;
+  min-width: 32px;
+  min-height: 32px;
+  margin: 4px;
+  vertical-align: middle;
+}
+.db-panel .thread-property-open svg {
+  margin: 0;
+}
+.thread-scope {
+  display: grid;
+  gap: 6px;
+  color: var(--nw-text-secondary);
+}
+.thread-scope select {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--nw-border-subtle);
+  border-radius: 9px;
+  background: var(--nw-bg-sidebar);
+  color: var(--nw-text-primary);
+  min-height: 40px;
+  padding: 6px 10px;
+}
+.thread-anchor > strong {
+  display: block;
+}
+.thread-anchor > a {
+  display: inline-block;
+  padding: 8px 0;
+  text-decoration: underline;
+}

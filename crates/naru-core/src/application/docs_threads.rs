@@ -29,6 +29,8 @@ impl Selection {
 }
 
 pub enum Anchor {
+    Property(Uuid),
+    DeletedProperty,
     Active(Selection),
     Changed,
     Deleted,
@@ -41,6 +43,8 @@ pub enum Action {
         // 이전 페이지 댓글의 재전송 해시를 보존한다.
         #[serde(skip_serializing_if = "Option::is_none")]
         anchor: Option<Selection>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        property_id: Option<Uuid>,
     },
     Reply {
         thread: Uuid,
@@ -68,6 +72,16 @@ impl Action {
             selection.validate()?
         }
         let valid = match self {
+            Self::Create {
+                anchor: Some(_),
+                property_id: Some(_),
+                ..
+            } => {
+                return Err(DomainError::Unprocessable {
+                    code: "INVALID_THREAD_TARGET",
+                    message: "본문과 속성 중 한 곳에 댓글을 작성하세요.".into(),
+                });
+            }
             Self::Create { text, .. } | Self::Reply { text, .. } => {
                 !text.trim().is_empty() && !text.contains('\0') && text.chars().count() <= 2000
             }
@@ -83,10 +97,13 @@ impl Action {
 }
 
 pub struct ThreadPage {
+    pub writable_properties: Vec<Uuid>,
+    pub head_seq: i64,
     pub can_write: bool,
     pub threads: Vec<Thread>,
 }
 pub struct Thread {
+    pub can_write: bool,
     pub anchor: Option<Anchor>,
     pub id: Uuid,
     pub resolved: bool,

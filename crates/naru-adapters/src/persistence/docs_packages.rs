@@ -421,7 +421,12 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
                     ) ORDER BY c.id<>t.id,c.created_at,c.id)
                     FROM docs_thread_comments c WHERE c.document_id=t.document_id AND c.thread_id=t.id
                 )
-             ) || CASE WHEN to_jsonb(t)->>'anchor_state' IS NULL THEN '{}'::jsonb
+             ) || CASE
+                WHEN to_jsonb(t)->>'property_deleted'='true'
+                  THEN jsonb_build_object('anchor',jsonb_build_object('state','deletedProperty'))
+                WHEN to_jsonb(t)->>'property_id' IS NOT NULL
+                  THEN jsonb_build_object('anchor',jsonb_build_object('state','property','propertyId',to_jsonb(t)->'property_id'))
+                WHEN to_jsonb(t)->>'anchor_state' IS NULL THEN '{}'::jsonb
                 ELSE jsonb_build_object('anchor',jsonb_strip_nulls(jsonb_build_object(
                     'blockId',to_jsonb(t)->'anchor_block_id','baseSeq',to_jsonb(t)->'anchor_base_seq',
                     'state',to_jsonb(t)->'anchor_state','start',to_jsonb(t)->'anchor_start',

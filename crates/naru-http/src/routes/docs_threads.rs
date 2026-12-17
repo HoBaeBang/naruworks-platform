@@ -18,13 +18,22 @@ pub struct ThreadSelection {
 #[derive(Serialize, ToSchema)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum ThreadAnchor {
-    Active { range: ThreadSelection },
+    Property {
+        #[serde(rename = "propertyId")]
+        property_id: Uuid,
+    },
+    DeletedProperty,
+    Active {
+        range: ThreadSelection,
+    },
     Changed,
     Deleted,
 }
 impl From<Anchor> for ThreadAnchor {
     fn from(anchor: Anchor) -> Self {
         match anchor {
+            Anchor::Property(property_id) => Self::Property { property_id },
+            Anchor::DeletedProperty => Self::DeletedProperty,
             Anchor::Changed => Self::Changed,
             Anchor::Deleted => Self::Deleted,
             Anchor::Active(a) => Self::Active {
@@ -51,6 +60,9 @@ pub struct Target {
 pub enum ThreadCommand {
     Create {
         anchor: Option<ThreadSelection>,
+        /// 행의 현재 속성. 본문 선택과 동시에 지정할 수 없다.
+        #[serde(rename = "propertyId")]
+        property_id: Option<Uuid>,
         #[serde(rename = "changeId")]
         change_id: Uuid,
         text: String,
@@ -86,10 +98,12 @@ impl ThreadCommand {
             Self::Create {
                 change_id,
                 text,
+                property_id,
                 anchor,
             } => (
                 change_id,
                 Action::Create {
+                    property_id,
                     text,
                     anchor: anchor.map(|a| Selection {
                         block_id: a.block_id,
@@ -144,6 +158,8 @@ impl ThreadCommand {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Threads {
+    writable_properties: Vec<Uuid>,
+    head_seq: i64,
     session_id: Uuid,
     can_write: bool,
     threads: Vec<Discussion>,
@@ -151,6 +167,7 @@ pub struct Threads {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Discussion {
+    can_write: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     anchor: Option<ThreadAnchor>,
     id: Uuid,
@@ -181,6 +198,7 @@ fn render(session_id: Uuid, page: ThreadPage) -> Response {
         .threads
         .into_iter()
         .map(|t| Discussion {
+            can_write: t.can_write,
             anchor: t.anchor.map(ThreadAnchor::from),
             id: t.id,
             resolved: t.resolved,
@@ -211,6 +229,8 @@ fn render(session_id: Uuid, page: ThreadPage) -> Response {
     (
         [(header::CACHE_CONTROL, "no-store")],
         Json(Threads {
+            writable_properties: page.writable_properties,
+            head_seq: page.head_seq,
             session_id,
             can_write: page.can_write,
             threads,
@@ -245,9 +265,9 @@ pub async fn list_threads(
     params(("id"=Uuid,Path),("pageId"=Option<Uuid>,Query)),request_body=ThreadCommand,responses(
         (status=200,body=Threads,description="댓글 작성·답글·반응·해결·재개 후 현재 상태"),
         (status=401,description="로그인 필요"),(status=403,description="댓글 작성·해결 권한 또는 위조 방지 확인 실패"),
-        (status=404,description="원문을 열 수 없거나 다른 페이지의 대상"),
+        (status=404,description="원문을 열 수 없거나 다른 페이지·숨긴 열·삭제한 속성의 대상"),
         (status=409,description="변경 번호 재사용, 처리 상태, 선택문 또는 버전 충돌"),
-        (status=422,description="댓글 내용·길이, 선택 범위 또는 반응 오류")
+        (status=422,description="댓글 내용·길이, 선택 범위, 속성과 선택 중복 또는 반응 오류")
     )
 )]
 pub async fn change_thread(

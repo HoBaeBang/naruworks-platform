@@ -83,10 +83,6 @@ pub(crate) async fn load(
     pages: &mut [Page],
     scope: Scope<'_>,
 ) -> Result<(), DomainError> {
-    let reader = match scope {
-        Scope::Package => None,
-        Scope::Page(_, actor, head) => (!head.is_owner).then_some(actor),
-    };
     links::load(tx, doc, pages, &scope).await?;
     let (sources, rows): (Vec<Uuid>, Vec<Uuid>) = match scope {
         Scope::Package => (
@@ -123,6 +119,33 @@ pub(crate) async fn load(
         }
     };
     sprints::load(tx, doc, pages, &scope, &sources).await?;
+    load_fields(tx, doc, pages, scope, sources, rows, false).await
+}
+
+// 댓글 갱신은 같은 속성 접근 판정을 쓰되 행 값·첨부·자동화·보기는 읽지 않는다.
+pub(super) async fn thread_fields(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    pages: &mut [Page],
+    scope: Scope<'_>,
+    source: Uuid,
+) -> Result<(), DomainError> {
+    load_fields(tx, doc, pages, scope, vec![source], Vec::new(), true).await
+}
+
+async fn load_fields(
+    tx: &mut Transaction<'_, Postgres>,
+    doc: Uuid,
+    pages: &mut [Page],
+    scope: Scope<'_>,
+    sources: Vec<Uuid>,
+    rows: Vec<Uuid>,
+    definitions_only: bool,
+) -> Result<(), DomainError> {
+    let reader = match scope {
+        Scope::Package => None,
+        Scope::Page(_, actor, head) => (!head.is_owner).then_some(actor),
+    };
     if sources.is_empty() {
         return Ok(());
     }
@@ -199,6 +222,9 @@ pub(crate) async fn load(
             .any(|prop| matches!(prop.kind.as_str(), "verification" | "button"))
     }) {
         actions::load(tx, doc, &scope, &rows, &mut index, &visible).await?;
+    }
+    if definitions_only {
+        return Ok(());
     }
     row_templates::load(tx, doc, &sources, &visible, &mut index).await?;
     if let Scope::Page(_, actor, head) = &scope {

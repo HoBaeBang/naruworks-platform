@@ -6,9 +6,14 @@ import { CheckCircle2, Heart, MessageSquare, PartyPopper, RotateCcw, ThumbsUp } 
 import { Modal } from '../Common';
 import { ApiError, change, get } from '../api';
 import { useThreadTarget, matchAnchor, type ThreadView, type TextAnchor } from './threadSelection';
+import type { Property } from './editor';
+import { type threadRow, focusProperty } from './threadProperty';
 import './page-threads.css';
 
 type Target = ThreadView & {
+  row?: ReturnType<typeof threadRow>;
+  property?: Property;
+  feed?: boolean;
   documentId: string;
   pageId?: string;
   title: string;
@@ -27,12 +32,22 @@ type Discussion = {
   version: number;
   resolved: boolean;
   canResolve: boolean;
-  anchor?: { state: 'active'; range: TextAnchor } | { state: 'deleted' | 'changed' };
+  canWrite: boolean;
+  anchor?:
+    | { state: 'active'; range: TextAnchor }
+    | { state: 'property'; propertyId: string }
+    | { state: 'deleted' | 'changed' | 'deletedProperty' };
   comments: Entry[];
 };
-type Result = { sessionId: string; canWrite: boolean; threads: Discussion[] };
+type Result = {
+  sessionId: string;
+  headSeq: number;
+  writableProperties: string[];
+  canWrite: boolean;
+  threads: Discussion[];
+};
 type Command =
-  | { action: 'create'; text: string; anchor?: TextAnchor }
+  | { action: 'create'; text: string; propertyId?: string; anchor?: TextAnchor }
   | { action: 'reply'; threadId: string; text: string }
   | { action: 'react'; commentId: string; kind: string; active: boolean }
   | { action: 'resolve'; threadId: string; version: number; resolved: boolean };
@@ -42,37 +57,46 @@ const reactions = [
   ['celebrate', PartyPopper, '축하해요', 'Celebrate'],
 ] as const;
 
-export function ThreadButton(props: Target & { feed?: boolean }) {
+export function ThreadButton(props: Target) {
   const en = useTranslation().i18n.language === 'en';
   const { draft, panel, show, clear, close, jump } = useThreadTarget(props);
-  const label = draft
-    ? en
-      ? 'Comment on selection'
-      : '선택 영역에 댓글'
-    : en
-      ? 'Comments'
-      : '댓글';
+  const label = props.property
+    ? (en ? 'Property comments · ' : '속성 댓글 · ') + props.property.name
+    : draft
+      ? en
+        ? 'Comment on selection'
+        : '선택 영역에 댓글'
+      : en
+        ? 'Comments'
+        : '댓글';
   return (
     <>
       <button
         type="button"
-        className="thread-open"
+        className={props.property ? 'thread-open thread-property-open' : 'thread-open'}
         aria-haspopup="dialog"
         aria-label={props.feed ? props.title + ' · ' + label : label}
         aria-keyshortcuts={draft ? 'Control+Alt+M Meta+Alt+M' : undefined}
-        title={draft ? label + ' (Ctrl/⌘ + Alt + M)' : undefined}
+        title={draft ? label + ' (Ctrl/⌘ + Alt + M)' : props.property ? label : undefined}
         onMouseDown={(e) => {
           if (draft) e.preventDefault();
         }}
         onClick={show}
       >
         <MessageSquare aria-hidden size={16} />
-        {label}
+        {!props.property && label}
       </button>
       {panel &&
         createPortal(
           <Modal title={en ? 'Comments' : '댓글'} close={close}>
-            <Panel {...props} draft={panel.draft} clear={clear} jump={jump} />
+            <Panel
+              key={props.row?.access}
+              {...props}
+              draft={panel.draft}
+              clear={clear}
+              jump={jump}
+              close={close}
+            />
           </Modal>,
           document.body,
         )}
@@ -81,14 +105,22 @@ export function ThreadButton(props: Target & { feed?: boolean }) {
 }
 
 function Panel(
-  props: Target & { draft?: TextAnchor; clear: () => void; jump: (range: TextAnchor) => void },
+  props: Target & {
+    close: () => void;
+    draft?: TextAnchor;
+    clear: () => void;
+    jump: (range: TextAnchor) => void;
+  },
 ) {
   const { documentId, pageId, sessionId, title, draft, clear, jump } = props;
   const stale = draft && !matchAnchor(props, draft);
   const en = useTranslation().i18n.language === 'en';
   const l = (ko: string, english: string) => (en ? english : ko);
   const path = '/docs/documents/' + documentId + '/threads' + (pageId ? '?pageId=' + pageId : '');
-  const queryKey = ['docs-threads', sessionId, path];
+  const [field, select] = useState(props.property?.id ?? '');
+  const row = props.row;
+  // 새 권한·본문 순번에서 이전 대화 응답과 임시 입력을 재사용하지 않는다.
+  const queryKey = ['docs-threads', sessionId, path, row?.access, row?.seq];
   const cache = useQueryClient();
   const [replyTo, reply] = useState<string>();
   const [showClosed, filter] = useState(false);
@@ -143,11 +175,46 @@ function Panel(
             )}
       </div>
     );
-  const grouped = page.threads.filter((t) => t.resolved === showClosed);
+  const current = !row || row.seq === page.headSeq;
+  const fields = new Map(row?.fields.map((p) => [p.id, p]));
+  const writable = page.canWrite && (!row || row.enabled);
+  const filtered = page.threads.filter(({ anchor }) => {
+    if (anchor?.state === 'property')
+      return current && fields.has(anchor.propertyId) && (!field || field === anchor.propertyId);
+    if (anchor?.state === 'deletedProperty') return current && !field;
+    return !field;
+  });
+  const grouped = filtered.filter((t) => t.resolved === showClosed);
   const disabled = update.isPending;
   return (
     <section className="doc-threads">
       <strong className="thread-title">{title}</strong>
+      {row && !draft && (fields.size > 0 || field) && (
+        <label className="thread-scope">
+          {l('댓글 대상', 'Comment on')}
+          <select
+            aria-label={l('댓글 대상', 'Comment on')}
+            value={field && !fields.has(field) ? 'unavailable' : field}
+            disabled={disabled}
+            onChange={(event) => {
+              select(event.target.value);
+              reply(undefined);
+            }}
+          >
+            <option value="">{l('행 페이지 · 모든 댓글', 'Row page · All comments')}</option>
+            {field && !fields.has(field) && (
+              <option value="unavailable" disabled>
+                {l('사용할 수 없는 속성', 'Unavailable property')}
+              </option>
+            )}
+            {row.fields.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <div className="thread-filter" role="group" aria-label={l('댓글 상태', 'Comment status')}>
         {[false, true].map((state) => (
           <button
@@ -159,11 +226,14 @@ function Panel(
             }}
           >
             {state ? l('해결됨', 'Resolved') : l('진행 중', 'Open')} ·{' '}
-            {page.threads.filter((t) => t.resolved === state).length}
+            {filtered.filter((t) => t.resolved === state).length}
           </button>
         ))}
       </div>
-      {!page.canWrite ? (
+      {!current && field ? (
+        <p role="status">{l('속성 확인 중…', 'Checking property…')}</p>
+      ) : !writable ||
+        (field && (!fields.has(field) || !page.writableProperties.includes(field))) ? (
         <p>{l('읽기 전용', 'Read only')}</p>
       ) : (
         !showClosed && (
@@ -189,8 +259,14 @@ function Panel(
               </aside>
             )}
             <Compose
+              key={field}
               disabled={disabled || !!stale}
-              submit={(text, done) => send({ action: 'create', text, anchor: draft }, done)}
+              submit={(text, done) =>
+                send(
+                  { action: 'create', text, anchor: draft, propertyId: field || undefined },
+                  done,
+                )
+              }
             />
           </>
         )
@@ -214,7 +290,16 @@ function Panel(
         <article className="thread" key={t.id}>
           {t.anchor && (
             <aside className="thread-anchor">
-              {t.anchor.state === 'active' ? (
+              {t.anchor.state === 'deletedProperty' ? (
+                <span>{l('속성 삭제됨 · 기록', 'Property deleted · History')}</span>
+              ) : t.anchor.state === 'property' ? (
+                <PropertyLink
+                  name={fields.get(t.anchor.propertyId)!.name}
+                  field={t.anchor.propertyId}
+                  props={props}
+                  close={props.close}
+                />
+              ) : t.anchor.state === 'active' ? (
                 props.view && !matchAnchor(props, t.anchor.range) ? (
                   <span>{l('본문 위치 확인 중…', 'Checking text position…')}</span>
                 ) : (
@@ -262,14 +347,14 @@ function Panel(
                   {reactions.map(([kind, Icon, ko, english]) => {
                     const r = c.reactions.find((item) => item.kind === kind);
                     const label = l(ko, english);
-                    if ((t.resolved || !page.canWrite) && !r) return null;
+                    if ((t.resolved || !t.canWrite || !writable) && !r) return null;
                     return (
                       <button
                         key={kind}
                         title={label}
                         aria-label={label + ' ' + (r?.count ?? 0)}
                         aria-pressed={!!r?.mine}
-                        disabled={disabled || !page.canWrite || t.resolved}
+                        disabled={disabled || !t.canWrite || !writable || t.resolved}
                         onClick={() =>
                           send({ action: 'react', commentId: c.id, kind, active: !r?.mine })
                         }
@@ -284,7 +369,7 @@ function Panel(
             );
           })}
           <div className="thread-actions">
-            {page.canWrite && !t.resolved && (
+            {t.canWrite && writable && !t.resolved && (
               <button
                 disabled={disabled}
                 aria-expanded={replyTo === t.id}
@@ -294,7 +379,7 @@ function Panel(
                 {l('답글', 'Reply')}
               </button>
             )}
-            {t.canResolve && (
+            {writable && t.canResolve && (
               <button
                 disabled={disabled}
                 onClick={() =>
@@ -315,7 +400,7 @@ function Panel(
               </button>
             )}
           </div>
-          {page.canWrite && !t.resolved && replyTo === t.id && (
+          {t.canWrite && writable && !t.resolved && replyTo === t.id && (
             <Compose
               replying
               disabled={disabled}
@@ -325,6 +410,40 @@ function Panel(
         </article>
       ))}
     </section>
+  );
+}
+
+function PropertyLink({
+  name,
+  field,
+  props,
+  close,
+}: {
+  name: string;
+  field: string;
+  props: Target;
+  close: () => void;
+}) {
+  const en = useTranslation().i18n.language === 'en';
+  const label = en ? 'Go to property' : '속성으로 이동';
+  return (
+    <>
+      <strong>{name}</strong>
+      {props.feed ? (
+        <a href={'/docs/' + props.documentId + '/pages/' + props.pageId + '#doc-property-' + field}>
+          {label}
+        </a>
+      ) : (
+        <button
+          onClick={() => {
+            close();
+            requestAnimationFrame(() => focusProperty(field));
+          }}
+        >
+          {label}
+        </button>
+      )}
+    </>
   );
 }
 

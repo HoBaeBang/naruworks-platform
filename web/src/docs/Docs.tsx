@@ -16,6 +16,7 @@ import {
 import { ApiError, change, get } from '../api';
 import { Feedback } from '../Common';
 import { ThreadButton } from './PageThreads';
+import { threadRow } from './threadProperty';
 import { Applicant } from './AccessRequests';
 import { ShareDialog } from '../drive/ShareDialog';
 import { createPortal } from 'react-dom';
@@ -622,6 +623,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         )}
         {doc && pages && !inactive && !pages.checkingColumns && (
           <ThreadButton key={'threads-' + (pageId ?? id)} documentId={id} pageId={pageId}
+            row={threadRow(pages, current)}
             view={database ? undefined : find}
             seq={synced && (state === '저장됨' || state === '보기 전용') ? pages.headSeq : undefined}
             selectable={pages.canEdit || pages.canComment}

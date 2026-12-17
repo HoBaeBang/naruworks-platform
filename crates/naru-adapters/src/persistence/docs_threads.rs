@@ -14,6 +14,75 @@ fn conflict() -> DomainError {
     }
 }
 
+struct Policy {
+    owner: bool,
+    editor: bool,
+    can_write: bool,
+    seq: i64,
+    visible: Vec<Uuid>,
+    writable: Vec<Uuid>,
+}
+
+impl Policy {
+    fn check(&self, property: Option<Uuid>) -> Result<(), DomainError> {
+        if let Some(id) = property {
+            if !self.visible.contains(&id) {
+                return Err(unavailable());
+            }
+            if !self.writable.contains(&id) {
+                return Err(forbidden());
+            }
+        }
+        Ok(())
+    }
+
+    async fn row_fields(
+        &mut self,
+        tx: &mut Transaction<'_, Postgres>,
+        a: DocumentAccess,
+        head: &mut DocumentHead,
+    ) -> Result<(), DomainError> {
+        let Some(page) = a.page_id else { return Ok(()) };
+        let source: Option<Uuid> = sqlx::query_scalar(
+            "SELECT source_id FROM docs_rows WHERE document_id=$1 AND page_id=$2",
+        )
+        .bind(a.document_id)
+        .bind(page)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db_error)?;
+        let Some(source) = source else { return Ok(()) };
+        // 표와 행 페이지의 역방향 관계·계산 입력·읽기 전용 판정을 그대로 거친다.
+        if !head.is_owner {
+            properties::calculations::restrictions(tx, a, head).await?;
+        }
+        let mut current = pages::list(tx, a.document_id, &head.limited_sources, &head.rows).await?;
+        current.retain(|p| !p.effective.inactive());
+        properties::thread_fields(
+            tx,
+            a.document_id,
+            &mut current,
+            properties::Scope::Page(Some(page), a.member_id, head),
+            source,
+        )
+        .await?;
+        let table = current
+            .into_iter()
+            .find(|p| p.source_id == Some(source) && p.title_property_id.is_some())
+            .ok_or_else(unavailable)?;
+        for field in table.properties {
+            if head.hidden_calculations.contains(&field.id) {
+                continue;
+            }
+            self.visible.push(field.id);
+            if self.can_write && !field.read_only {
+                self.writable.push(field.id);
+            }
+        }
+        Ok(())
+    }
+}
+
 impl PgDocsRepository {
     pub(super) async fn page_threads(
         &self,
@@ -23,7 +92,7 @@ impl PgDocsRepository {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         let (file, owner, seq) = self.lock_document(&mut tx, a, change.is_some()).await?;
         // 댓글 권한으로 본문 쓰기 검사를 통과시키지 않는다. 원문 읽기와 상위 행 범위를 먼저 판정한다.
-        let (_, head) = Self::authorize_locked(&mut tx, a, false, file, owner, seq).await?;
+        let (_, mut head) = Self::authorize_locked(&mut tx, a, false, file, owner, seq).await?;
         let mut can_write = head.can_edit || head.review.comment;
         if let Some(page) = a.page_id {
             let (unavailable_page,locked)=sqlx::query_as::<_,(bool,bool)>(
@@ -39,16 +108,30 @@ impl PgDocsRepository {
             }
             can_write &= !locked && !head.rows.read_only.contains(&page);
         }
+        let mut policy = Policy {
+            owner: head.is_owner,
+            editor: head.can_edit,
+            can_write,
+            seq,
+            visible: Vec::new(),
+            writable: Vec::new(),
+        };
+        policy.row_fields(&mut tx, a, &mut head).await?;
         if let Some((id, action)) = change {
             if !can_write {
                 return Err(forbidden());
             }
             action.validate()?;
-            apply(&mut tx, a, id, action, head.can_edit, seq).await?;
+            apply(&mut tx, a, id, action, &policy).await?;
         }
-        let threads = load(&mut tx, a, can_write, head.can_edit, seq).await?;
+        let threads = load(&mut tx, a, &policy).await?;
         tx.commit().await.map_err(db_error)?;
-        Ok(ThreadPage { can_write, threads })
+        Ok(ThreadPage {
+            head_seq: seq,
+            writable_properties: policy.writable,
+            can_write,
+            threads,
+        })
     }
 }
 
@@ -97,6 +180,12 @@ async fn attach(
 }
 
 fn anchor(row: &sqlx::postgres::PgRow, seq: i64) -> Option<Anchor> {
+    if row.get("property_deleted") {
+        return Some(Anchor::DeletedProperty);
+    }
+    if let Some(id) = row.get::<Option<Uuid>, _>("property_id") {
+        return Some(Anchor::Property(id));
+    }
     match row.get::<Option<&str>, _>("anchor_state")? {
         "deleted" => Some(Anchor::Deleted),
         "active" => {
@@ -127,8 +216,7 @@ async fn apply(
     a: DocumentAccess,
     id: Uuid,
     action: Action,
-    editor: bool,
-    seq: i64,
+    policy: &Policy,
 ) -> Result<(), DomainError> {
     let doc = a.document_id;
     let encoded = serde_json::to_vec(&(a.page_id, &action)).map_err(|_| conflict())?;
@@ -145,14 +233,8 @@ async fn apply(
     .await
     .map_err(db_error)?;
     let replay = saved.is_some();
-    if let Some(saved) = saved {
-        if saved != fingerprint {
-            return Err(conflict());
-        }
-        // 편집자에서 댓글만 허용된 회원으로 바뀌었다면 타인의 글을 해결할 수 없다.
-        if !matches!(action, Action::Resolve { .. }) {
-            return Ok(());
-        }
+    if saved.is_some_and(|value| value != fingerprint) {
+        return Err(conflict());
     }
     let target = match &action {
         Action::Create { .. } => None,
@@ -171,9 +253,9 @@ async fn apply(
     };
     let thread = if let Some(thread) = target {
         let row = sqlx::query(
-            "SELECT t.version,t.resolved,c.author_id FROM docs_threads t
+            "SELECT t.version,t.resolved,c.author_id,t.property_id FROM docs_threads t
              JOIN docs_thread_comments c ON c.document_id=t.document_id AND c.id=t.id
-             WHERE t.document_id=$1 AND t.id=$2 AND t.page_id IS NOT DISTINCT FROM $3",
+             WHERE t.document_id=$1 AND t.id=$2 AND t.page_id IS NOT DISTINCT FROM $3 AND NOT t.property_deleted",
         )
         .bind(doc)
         .bind(thread)
@@ -182,12 +264,17 @@ async fn apply(
         .await
         .map_err(db_error)?
         .ok_or_else(unavailable)?;
+        // 재전송도 현재 행과 열을 확인한다. 해결은 작성자 권한까지 다시 확인한다.
+        policy.check(row.get("property_id"))?;
+        if replay && !matches!(action, Action::Resolve { .. }) {
+            return Ok(());
+        }
         let closed = row.get::<bool, _>("resolved");
         let next = match &action {
             Action::Resolve {
                 version, resolved, ..
             } => {
-                if !editor && row.get::<Option<Uuid>, _>("author_id") != Some(a.member_id) {
+                if !policy.editor && row.get::<Option<Uuid>, _>("author_id") != Some(a.member_id) {
                     return Err(forbidden());
                 }
                 if replay {
@@ -212,14 +299,24 @@ async fn apply(
         .map_err(db_error)?;
         thread
     } else {
+        let Action::Create { property_id, .. } = &action else {
+            return Err(unavailable());
+        };
+        policy.check(*property_id)?;
+        if replay {
+            return Ok(());
+        }
         let thread = Uuid::new_v4();
-        sqlx::query("INSERT INTO docs_threads(document_id,id,page_id) VALUES ($1,$2,$3)")
-            .bind(doc)
-            .bind(thread)
-            .bind(a.page_id)
-            .execute(&mut **tx)
-            .await
-            .map_err(db_error)?;
+        sqlx::query(
+            "INSERT INTO docs_threads(document_id,id,page_id,property_id) VALUES ($1,$2,$3,$4)",
+        )
+        .bind(doc)
+        .bind(thread)
+        .bind(a.page_id)
+        .bind(property_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(db_error)?;
         thread
     };
     if let Action::Create {
@@ -227,7 +324,7 @@ async fn apply(
         ..
     } = &action
     {
-        attach(tx, a, thread, seq, selection).await?;
+        attach(tx, a, thread, policy.seq, selection).await?;
     }
     match action {
         Action::Create { text, .. } | Action::Reply { text, .. } => {
@@ -293,12 +390,10 @@ async fn apply(
 async fn load(
     tx: &mut Transaction<'_, Postgres>,
     a: DocumentAccess,
-    can_write: bool,
-    editor: bool,
-    seq: i64,
+    policy: &Policy,
 ) -> Result<Vec<Thread>, DomainError> {
     let rows = sqlx::query(
-        "SELECT t.id,t.version,t.resolved,c.id AS comment_id,c.body,
+        "SELECT t.id,t.version,t.resolved,t.property_id,t.property_deleted,c.id AS comment_id,c.body,
                 t.anchor_state,t.anchor_block_id,t.anchor_start,t.anchor_end,b.body AS selected_body,
                 COALESCE(ms.display_name,m.google_name) AS author,
                 COALESCE(c.author_id=$3,false) AS mine,
@@ -319,11 +414,15 @@ async fn load(
          LEFT JOIN members m ON m.id=c.author_id AND m.withdrawn_at IS NULL AND NOT m.suspended
          LEFT JOIN member_settings ms ON ms.member_id=m.id
          WHERE t.document_id=$1 AND t.page_id IS NOT DISTINCT FROM $2
+           AND (NOT t.property_deleted OR $4)
+           AND (t.property_id IS NULL OR t.property_id=ANY($5))
          ORDER BY t.created_at DESC,t.id,c.id<>t.id,c.created_at,c.id",
     )
     .bind(a.document_id)
     .bind(a.page_id)
     .bind(a.member_id)
+    .bind(policy.owner)
+    .bind(&policy.visible)
     .fetch_all(&mut **tx)
     .await
     .map_err(db_error)?;
@@ -333,12 +432,18 @@ async fn load(
         let mine = row.get("mine");
         let comment_id = row.get("comment_id");
         if comment_id == id {
+            let can_write = policy.can_write
+                && !row.get::<bool, _>("property_deleted")
+                && row
+                    .get::<Option<Uuid>, _>("property_id")
+                    .is_none_or(|id| policy.writable.contains(&id));
             threads.push(Thread {
-                anchor: anchor(&row, seq),
+                can_write,
+                anchor: anchor(&row, policy.seq),
                 id,
                 version: row.get("version"),
                 resolved: row.get("resolved"),
-                can_resolve: can_write && (editor || mine),
+                can_resolve: can_write && (policy.editor || mine),
                 comments: Vec::new(),
             });
         }

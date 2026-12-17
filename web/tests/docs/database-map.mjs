@@ -130,20 +130,42 @@ export async function databaseMap(page, mobile, address, step) {
   await settings();
   await expect(button('보기 편집', views())).toHaveCount(0);
   await expect(button('교류전 · 위치 편집', map())).toBeEnabled();
+  await expect(panel(mobile)).toContainText('DB 구조 잠김');
+  await expect(button('초대전 · 위치 편집', map(mobile))).toBeEnabled();
   await press('구조 잠금 해제');
   await submit('구조 잠금 해제');
+  await expect(panel(mobile)).not.toContainText('DB 구조 잠김');
+  step('페이지 잠금으로 두 기기의 지도 편집을 막고 열린 창도 읽기 전용으로 전환');
+  await press('초대전 · 위치 편집', mobile);
+  await expect(dialog(mobile).getByLabel('장소명')).toHaveValue('서울, 별관');
   await press('페이지 관리');
   await press('페이지 잠금');
   await button('페이지 잠금', dialog()).click();
-  await expect(page.locator('output')).toHaveText('보기 전용');
-  await expect(map().getByRole('button', { name: /위치 편집|중심에 핀 지정/ })).toHaveCount(0);
+  await expect(dialog(mobile).getByLabel('장소명')).toBeDisabled();
+  await expect(button('저장', dialog(mobile))).toBeDisabled();
+  await mobile.keyboard.press('Escape');
+  await expect(dialog(mobile)).toHaveCount(0);
+  // 잠금 전에도 같은 장소와 '저장됨'이 보인다. 두 기기가 잠금을 반영한 뒤에만 해제한다.
+  for (const tab of [page, mobile]) {
+    await expect(tab.locator('output')).toHaveText('보기 전용');
+    await expect(map(tab)).toContainText('서울, 별관');
+    await expect(map(tab).getByRole('button', { name: /위치 편집|중심에 핀 지정/ })).toHaveCount(0);
+  }
+  step('잠금 해제 후 두 기기 모두 해당 장소의 편집 버튼 복구');
   await button('잠금 해제', page).click();
   await button('잠금 해제', dialog()).click();
-  await saved();
+  for (const tab of [page, mobile]) {
+    await saved(tab);
+    await expect(button('초대전 · 위치 편집', map(tab))).toBeEnabled();
+  }
   step('행 권한 회수 시 지도와 열린 편집창 제거');
   await expect(map(mobile)).toContainText('서울, 별관');
   await press('초대전 · 위치 편집', mobile);
-  await dialog(mobile).getByLabel('장소명').fill('장소명 초안');
+  const venue = dialog(mobile).getByLabel('장소명');
+  await expect(venue).toHaveValue('서울, 별관');
+  await expect(venue).toBeEditable();
+  await venue.fill('장소명 초안');
+  await expect(venue).toHaveValue('장소명 초안');
   await press('행 권한');
   await dialog().getByLabel('대상 행').selectOption({ label: '2 · 초대전' });
   await dialog().getByLabel('행 접근 범위').selectOption('hidden');

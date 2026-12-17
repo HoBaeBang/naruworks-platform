@@ -20,7 +20,7 @@ export function findMatches(rows: Paragraph[], query: string, sources: boolean) 
   return hits;
 }
 
-function toRange({ p, start, end, cell }: Match) {
+export function toRange({ p, start, end, cell }: Match) {
   if (!p.row.isConnected) return;
   const range = document.createRange();
   if (!p.leaf) {

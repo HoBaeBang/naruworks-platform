@@ -28,7 +28,7 @@ import { bindAttachments, upload, type Attachment } from './attachments';
 import { bindPaste } from './paste';
 import { bindMarkdown } from './markdown';
 import { bindFormatting } from './formatting';
-import { difference, Paragraph, type InlineMark, type LocalEdit } from './paragraph';
+import { Paragraph, type InlineMark, type LocalEdit } from './paragraph';
 
 export type PresentationView = {
   rows: Paragraph[];
@@ -808,7 +808,7 @@ export function mountEditor(
             ...(pageId ? { pageId } : {}),
             blockId: local.id,
             baseSeq: local.seq,
-            ...difference(local.base, after),
+            ...local.localDifference(after),
           }),
         };
       }

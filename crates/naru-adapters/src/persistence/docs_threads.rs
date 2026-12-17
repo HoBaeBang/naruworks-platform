@@ -1,5 +1,5 @@
 use super::*;
-use threads::{Action, Comment, Thread, ThreadPage};
+use threads::{Action, Anchor, Comment, Selection, Thread, ThreadPage};
 
 fn forbidden() -> DomainError {
     DomainError::Forbidden {
@@ -44,11 +44,81 @@ impl PgDocsRepository {
                 return Err(forbidden());
             }
             action.validate()?;
-            apply(&mut tx, a, id, action, head.can_edit).await?;
+            apply(&mut tx, a, id, action, head.can_edit, seq).await?;
         }
-        let threads = load(&mut tx, a, can_write, head.can_edit).await?;
+        let threads = load(&mut tx, a, can_write, head.can_edit, seq).await?;
         tx.commit().await.map_err(db_error)?;
         Ok(ThreadPage { can_write, threads })
+    }
+}
+
+async fn attach(
+    tx: &mut Transaction<'_, Postgres>,
+    a: DocumentAccess,
+    thread: Uuid,
+    seq: i64,
+    selection: &Selection,
+) -> Result<(), DomainError> {
+    let body: String = sqlx::query_scalar(
+        "SELECT body FROM docs_blocks WHERE document_id=$1 AND id=$2
+         AND page_id IS NOT DISTINCT FROM $3 AND docs_thread_text_kind(kind)",
+    )
+    .bind(a.document_id)
+    .bind(selection.block_id)
+    .bind(a.page_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_error)?
+    .ok_or_else(unavailable)?;
+    let range = TextRange {
+        start: selection.start,
+        end: selection.end,
+    };
+    if selection.base_seq != seq || range.selected(&body)? != selection.quote {
+        return Err(DomainError::Conflict {
+            code: "STALE_THREAD_SELECTION",
+            message: "본문이 바뀌었습니다. 다시 선택하세요.".into(),
+        });
+    }
+    sqlx::query(
+        "UPDATE docs_threads SET anchor_block_id=$3,anchor_base_seq=$4,
+         anchor_start=$5,anchor_end=$6,anchor_state='active' WHERE document_id=$1 AND id=$2",
+    )
+    .bind(a.document_id)
+    .bind(thread)
+    .bind(selection.block_id)
+    .bind(seq)
+    .bind(selection.start)
+    .bind(selection.end)
+    .execute(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    Ok(())
+}
+
+fn anchor(row: &sqlx::postgres::PgRow, seq: i64) -> Option<Anchor> {
+    match row.get::<Option<&str>, _>("anchor_state")? {
+        "deleted" => Some(Anchor::Deleted),
+        "active" => {
+            let Some(body) = row.get::<Option<&str>, _>("selected_body") else {
+                return Some(Anchor::Deleted);
+            };
+            let range = TextRange {
+                start: row.get("anchor_start"),
+                end: row.get("anchor_end"),
+            };
+            let Ok(quote) = range.selected(body) else {
+                return Some(Anchor::Changed);
+            };
+            Some(Anchor::Active(Selection {
+                block_id: row.get("anchor_block_id"),
+                start: range.start,
+                end: range.end,
+                base_seq: seq,
+                quote: quote.to_string(),
+            }))
+        }
+        _ => Some(Anchor::Changed),
     }
 }
 
@@ -58,6 +128,7 @@ async fn apply(
     id: Uuid,
     action: Action,
     editor: bool,
+    seq: i64,
 ) -> Result<(), DomainError> {
     let doc = a.document_id;
     let encoded = serde_json::to_vec(&(a.page_id, &action)).map_err(|_| conflict())?;
@@ -151,8 +222,15 @@ async fn apply(
             .map_err(db_error)?;
         thread
     };
+    if let Action::Create {
+        anchor: Some(selection),
+        ..
+    } = &action
+    {
+        attach(tx, a, thread, seq, selection).await?;
+    }
     match action {
-        Action::Create { text } | Action::Reply { text, .. } => {
+        Action::Create { text, .. } | Action::Reply { text, .. } => {
             sqlx::query(
                 "INSERT INTO docs_thread_comments(document_id,thread_id,id,author_id,body)
                  VALUES ($1,$2,$3,$4,$5)",
@@ -217,9 +295,11 @@ async fn load(
     a: DocumentAccess,
     can_write: bool,
     editor: bool,
+    seq: i64,
 ) -> Result<Vec<Thread>, DomainError> {
     let rows = sqlx::query(
         "SELECT t.id,t.version,t.resolved,c.id AS comment_id,c.body,
+                t.anchor_state,t.anchor_block_id,t.anchor_start,t.anchor_end,b.body AS selected_body,
                 COALESCE(ms.display_name,m.google_name) AS author,
                 COALESCE(c.author_id=$3,false) AS mine,
                 EXTRACT(EPOCH FROM c.created_at)::bigint AS created_at,
@@ -233,6 +313,9 @@ async fn load(
                 ),'[]'::jsonb) AS reactions
          FROM docs_threads t
          JOIN docs_thread_comments c ON c.document_id=t.document_id AND c.thread_id=t.id
+         LEFT JOIN docs_blocks b ON t.anchor_state='active' AND c.id=t.id
+            AND b.document_id=t.document_id AND b.id=t.anchor_block_id
+            AND b.page_id IS NOT DISTINCT FROM t.page_id AND docs_thread_text_kind(b.kind)
          LEFT JOIN members m ON m.id=c.author_id AND m.withdrawn_at IS NULL AND NOT m.suspended
          LEFT JOIN member_settings ms ON ms.member_id=m.id
          WHERE t.document_id=$1 AND t.page_id IS NOT DISTINCT FROM $2
@@ -251,6 +334,7 @@ async fn load(
         let comment_id = row.get("comment_id");
         if comment_id == id {
             threads.push(Thread {
+                anchor: anchor(&row, seq),
                 id,
                 version: row.get("version"),
                 resolved: row.get("resolved"),

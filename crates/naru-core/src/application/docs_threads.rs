@@ -2,9 +2,45 @@ use crate::domain::error::DomainError;
 use uuid::Uuid;
 
 #[derive(serde::Serialize)]
+pub struct Selection {
+    pub block_id: Uuid,
+    pub base_seq: i64,
+    pub start: i32,
+    pub end: i32,
+    pub quote: String,
+}
+
+impl Selection {
+    pub fn validate(&self) -> Result<(), DomainError> {
+        if self.base_seq < 0
+            || self.start < 0
+            || self.end <= self.start
+            || self.end > 65536
+            || self.quote.trim().is_empty()
+            || self.quote.encode_utf16().count() != (self.end - self.start) as usize
+        {
+            return Err(DomainError::Unprocessable {
+                code: "INVALID_THREAD_SELECTION",
+                message: "한 문단 안에서 댓글을 남길 내용을 선택하세요.".into(),
+            });
+        }
+        Ok(())
+    }
+}
+
+pub enum Anchor {
+    Active(Selection),
+    Changed,
+    Deleted,
+}
+
+#[derive(serde::Serialize)]
 pub enum Action {
     Create {
         text: String,
+        // 이전 페이지 댓글의 재전송 해시를 보존한다.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        anchor: Option<Selection>,
     },
     Reply {
         thread: Uuid,
@@ -24,8 +60,15 @@ pub enum Action {
 
 impl Action {
     pub fn validate(&self) -> Result<(), DomainError> {
+        if let Self::Create {
+            anchor: Some(selection),
+            ..
+        } = self
+        {
+            selection.validate()?
+        }
         let valid = match self {
-            Self::Create { text } | Self::Reply { text, .. } => {
+            Self::Create { text, .. } | Self::Reply { text, .. } => {
                 !text.trim().is_empty() && !text.contains('\0') && text.chars().count() <= 2000
             }
             Self::React { kind, .. } => matches!(kind.as_str(), "like" | "heart" | "celebrate"),
@@ -44,6 +87,7 @@ pub struct ThreadPage {
     pub threads: Vec<Thread>,
 }
 pub struct Thread {
+    pub anchor: Option<Anchor>,
     pub id: Uuid,
     pub resolved: bool,
     pub version: i64,

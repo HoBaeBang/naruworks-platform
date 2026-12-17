@@ -175,6 +175,28 @@ export class Paragraph {
     this.row.remove();
   }
   private ime = false;
+  private lastEdit?: { before: string; after: string; start: number };
+
+  // 붙어 있는 같은 문구를 지우면 문자열 비교만으로는 앞과 뒤를 구분할 수 없다.
+  // 실제 한 번의 입력 위치에서도 같은 길이의 최소 편집으로 재현될 때만 그 위치를 쓴다.
+  localDifference(after: string) {
+    const edit = difference(this.base, after);
+    const last = this.lastEdit;
+    if (!last || last.before !== this.base || last.after !== after) return edit;
+    const { start } = last;
+    const end = start + edit.range.end - edit.range.start;
+    const text = after.slice(start, start + edit.text.length);
+    if (
+      start < 0 ||
+      start >= edit.range.start ||
+      this.base.slice(0, start) + text + this.base.slice(end) !== after ||
+      [this.base[start], this.base[end], after[start], after[start + text.length]].some(
+        (c) => c && c.charCodeAt(0) >= 0xdc00 && c.charCodeAt(0) <= 0xdfff,
+      )
+    )
+      return edit;
+    return { range: { start, end }, text };
+  }
   constructor(
     parent: HTMLElement,
     public id: string,
@@ -206,7 +228,20 @@ export class Paragraph {
       },
       dispatchTransaction: (tr) => {
         this.view.updateState(this.view.state.apply(tr));
-        if (tr.docChanged && !tr.getMeta('remote')) notify();
+        if (tr.docChanged) {
+          this.lastEdit = undefined;
+          if (!tr.getMeta('remote')) {
+            if (tr.mapping.maps.length === 1)
+              tr.mapping.maps[0].forEach((start) => {
+                this.lastEdit = {
+                  before: tr.before.textContent,
+                  after: this.text,
+                  start: start - 1,
+                };
+              });
+            notify();
+          }
+        }
         if (tr.selectionSet || tr.docChanged) onSelection();
       },
     });
@@ -241,6 +276,7 @@ export class Paragraph {
     return this.text !== this.base;
   }
   replace(next: string, seq: number) {
+    this.lastEdit = undefined;
     if (this.text !== next) {
       const { range, text } = difference(this.text, next);
       const tr = this.view.state.tr.insertText(text, range.start + 1, range.end + 1);

@@ -482,6 +482,8 @@ impl SharingRepository for PgSharingRepository {
                 !owner_withdrawn && (stored_role == ShareRole::Edit || stored_download);
 
             active_items.push(SharedWithMeItem {
+                retained_view: owner_withdrawn
+                    && row.get::<Option<Uuid>, _>("document_id").is_some(),
                 document_id: row.get("document_id"),
                 file_id,
                 name: row.get("name"),

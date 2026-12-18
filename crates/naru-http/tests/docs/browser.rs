@@ -369,6 +369,16 @@ async fn verify_restore_paragraph(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_retained_view() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    super::isolated(verify_retained_view).await;
+}
+async fn verify_retained_view(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::RetainedView).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_public_reading() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
@@ -882,6 +892,7 @@ enum Suite {
     DatabaseRows,
     Versions,
     Readership,
+    RetainedView,
     PublicReading,
     RestoreParagraph,
     DriveOutline,
@@ -1111,7 +1122,23 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     } else {
         app
     };
-    if matches!(suite, Suite::PublicReading) {
+    let app = if matches!(suite, Suite::RetainedView) {
+        // 보관 중 공유 회수와 늦은 응답의 경합을 재현하는 격리 시험 전용 경로.
+        let db = pool.clone();
+        app.route(
+            "/api/test/revoke-retained",
+            axum::routing::post(move || async move {
+                sqlx::query("DELETE FROM member_file_shares WHERE file_id=$1")
+                    .bind(file)
+                    .execute(&db)
+                    .await
+                    .unwrap();
+            }),
+        )
+    } else {
+        app
+    };
+    if matches!(suite, Suite::PublicReading | Suite::RetainedView) {
         super::public_reading::seed(pool, doc, fixture.a, fixture.b).await;
     }
     if matches!(suite, Suite::Readership) {
@@ -1283,6 +1310,18 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     config["editorMentions"] = json!(matches!(suite, Suite::EditorMentions));
     config["commentMentions"] = json!(matches!(suite, Suite::CommentMentions));
     config["liveCursors"] = json!(matches!(suite, Suite::LiveCursors));
+    if matches!(suite, Suite::RetainedView) {
+        let mobile = Client::new(pool, &key, Uuid::new_v4()).await;
+        sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role,download_allowed) VALUES ($1,$2,'view',false)")
+            .bind(file).bind(mobile.member).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO member_settings(member_id,language,theme) VALUES($1,'en','dark')")
+            .bind(mobile.member)
+            .execute(pool)
+            .await
+            .unwrap();
+        config["retainedView"] = json!(mobile.cookie);
+        config["otherDevice"] = json!(Client::new(pool, &key, guest.member).await.cookie);
+    }
     config["publicReading"] = json!(matches!(suite, Suite::PublicReading));
     if matches!(
         suite,
@@ -1361,6 +1400,19 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         std::fs::remove_dir_all(root).unwrap();
     }
     assert!(status.success(), "브라우저 통합 검사 실패");
+    if matches!(suite, Suite::RetainedView) {
+        let records: (i64, i64, i64) = sqlx::query_as(
+            // 문서 생성 트리거는 소유자 방문을 남긴다. 공유 회원의 방문만 센다.
+            "SELECT (SELECT count(*) FROM docs_visits WHERE member_id<>$1),
+            (SELECT count(*) FROM docs_changes),(SELECT count(*) FROM docs_public_reading)",
+        )
+        .bind(owner.member)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(records, (0, 0, 0));
+        return;
+    }
     if matches!(suite, Suite::PublicReading) {
         let data:(i64,i64,bool)=sqlx::query_as("SELECT (SELECT count(*) FROM docs_visits WHERE document_id=$1),
             (SELECT count(*) FROM docs_changes WHERE document_id=$1),

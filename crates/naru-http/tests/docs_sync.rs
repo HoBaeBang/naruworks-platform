@@ -1359,6 +1359,8 @@ async fn docs_database_forms() {
 mod public_forms;
 #[path = "docs/public_reading.rs"]
 mod public_reading;
+#[path = "docs/retained_view.rs"]
+mod retained_view;
 #[tokio::test]
 async fn docs_public_forms() {
     isolated(public_forms::verify).await;

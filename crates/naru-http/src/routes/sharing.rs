@@ -134,6 +134,7 @@ pub struct ListSharedWithMeQuery {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedWithMeItemDto {
+    pub retained_view: bool,
     pub document_id: Option<Uuid>,
     pub file_id: Uuid,
     pub name: String,
@@ -153,6 +154,7 @@ pub struct SharedWithMeItemDto {
 impl From<SharedWithMeItem> for SharedWithMeItemDto {
     fn from(i: SharedWithMeItem) -> Self {
         Self {
+            retained_view: i.retained_view,
             file_id: i.file_id,
             name: i.name,
             mime_type: i.mime_type,

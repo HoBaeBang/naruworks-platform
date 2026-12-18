@@ -45,6 +45,9 @@ const ko = {
   },
   share: {
     title: '회원 공유',
+    retained: '보관 기간에는 첫 화면의 일반 문장만 읽을 수 있습니다. 하위 페이지, 표, 첨부와 댓글은 표시되지 않습니다.',
+    retainedEmpty: '표시할 수 있는 일반 문장이 없습니다.',
+    retainedDenied: '이 보관 문서를 열 수 없습니다. 공유받은 파일 목록을 다시 확인해 주세요.',
     address: '전체 이메일 주소 입력',
     lookup: '검색',
     view: '보기',
@@ -254,6 +257,9 @@ const en: typeof ko = {
   },
   share: {
     title: 'Share file',
+    retained: 'During retention, you can only read plain text from the first page. Subpages, tables, attachments and comments are hidden.',
+    retainedEmpty: 'No plain text is available to display.',
+    retainedDenied: 'This retained document is unavailable. Check your shared files again.',
     address: 'Enter a full email address',
     lookup: 'Search',
     view: 'View',

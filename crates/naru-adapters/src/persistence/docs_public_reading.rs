@@ -1,4 +1,4 @@
-//! 문서 열람권을 주지 않고 소유자가 확인한 공개 문장만 전달한다.
+//! 공개 링크와 탈퇴 보관 중 회원 공유의 권한은 분리하고, 첫 화면 문장 선별만 함께 쓴다.
 use super::*;
 use form::LinkAction;
 use naru_core::domain::retention::is_retention_expired;
@@ -52,6 +52,73 @@ async fn project(
         text,
         hash: Sha256::digest(bytes).to_vec(),
     }))
+}
+
+// 소유자가 탈퇴한 동안만 기존 공유를 보기로 제한한다. 공개 링크와 원본 권한은 사용하지 않는다.
+pub(super) async fn retained(
+    repo: &PgDocsRepository,
+    session: &SessionRecord,
+    id: Uuid,
+    check: bool,
+) -> Result<reading::RetainedView, DomainError> {
+    use naru_core::domain::retention::retention_expires_at;
+    let mut tx = repo.pool.begin().await.map_err(db_error)?;
+    repo.authorize_member(&mut tx, session).await?;
+    let row = sqlx::query(
+        "SELECT d.file_id,d.head_seq,i.name,m.withdrawn_at,g.created_at,g.updated_at
+         FROM docs_documents d
+         JOIN drive_items i ON i.id=d.file_id AND i.kind='file' AND i.trashed_at IS NULL
+         JOIN members m ON m.id=i.owner_id AND NOT m.suspended AND m.withdrawn_at IS NOT NULL
+         JOIN member_file_shares g ON g.file_id=i.id AND g.grantee_member_id=$2
+         WHERE d.id=$1 AND d.schema_version=1 AND m.id<>$2 AND g.role IN ('view','edit')
+         FOR SHARE OF d,i,m,g",
+    )
+    .bind(id)
+    .bind(session.member_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_error)?
+    .ok_or_else(unavailable)?;
+    let withdrawn = row.get::<chrono::DateTime<chrono::Utc>, _>("withdrawn_at");
+    let expiry = retention_expires_at(withdrawn);
+    if expiry <= repo.clock.now()
+        || !PgSharingRepository::is_item_active_chain_tx(&mut tx, row.get("file_id")).await?
+    {
+        return Err(unavailable());
+    }
+
+    // 재가입 후 다시 탈퇴하거나 공유가 재생성된 경우 이전 응답을 사용하지 않는다.
+    let name: String = row.get("name");
+    let mut hash = Sha256::new();
+    hash.update(session.id.as_bytes());
+    hash.update(id.as_bytes());
+    for field in ["withdrawn_at", "created_at", "updated_at"] {
+        hash.update(
+            row.get::<chrono::DateTime<chrono::Utc>, _>(field)
+                .timestamp_micros()
+                .to_be_bytes(),
+        );
+    }
+    hash.update(row.get::<i64, _>("head_seq").to_be_bytes());
+    hash.update(name.as_bytes());
+    let text = if check {
+        None
+    } else {
+        project(&mut tx, id, name).await?.map(|p| p.text)
+    };
+    let now = repo.clock.now();
+    let remaining_ms = (expiry - now).num_milliseconds();
+    if remaining_ms <= 0
+        || is_session_expired(session.login_started_at, session.last_activity_at, now)
+    {
+        return Err(unavailable());
+    }
+    tx.commit().await.map_err(db_error)?;
+    Ok(reading::RetainedView {
+        text,
+        revision: hex::encode(hash.finalize()),
+        remaining_ms,
+    })
 }
 
 struct Settings {

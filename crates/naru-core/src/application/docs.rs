@@ -1243,6 +1243,12 @@ pub trait DocsRepository: Send + Sync {
         source: Uuid,
         change: forms::LinkChange,
     ) -> Result<forms::LinkState, DomainError>;
+    async fn retained_view(
+        &self,
+        session: &SessionRecord,
+        document_id: Uuid,
+        check: bool,
+    ) -> Result<reading::RetainedView, DomainError>;
     async fn reading_preview(
         &self,
         access: DocumentAccess,

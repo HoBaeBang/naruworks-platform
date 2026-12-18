@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { FilePenLine, Download, Eye, Users } from 'lucide-react';
+import { RetainedView } from './RetainedView';
 import { FileRow } from './FileRow';
 import { Feedback, Modal } from '../Common';
 import { get, change, ApiError } from '../api';
@@ -16,6 +17,7 @@ type Received = Omit<Item, 'kind' | 'parentId' | 'id' | 'shared'> & {
   effectiveRole: 'view' | 'edit';
   downloadAllowed: boolean;
   canEdit: boolean;
+  retainedView: boolean;
 };
 type Page = { items: Received[]; nextCursor: string | null };
 type Content = { currentRevisionId: string; revisionNo: number; contentText: string };
@@ -71,7 +73,8 @@ export function Shared({ scope }: { scope: DriveScope }) {
   const denied = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
   const selected = files.find((f) => f.fileId === id);
   useEffect(() => {
-    if (id && query.isSuccess && !selected) select(null);
+    if (id && query.isSuccess && (!selected || (selected.documentId && !selected.retainedView)))
+      select(null);
   }, [id, query.isSuccess, selected]);
   return (
     <div className="drive-workspace">
@@ -117,7 +120,9 @@ export function Shared({ scope }: { scope: DriveScope }) {
                     scope={scope}
                     canOpen={file.downloadAllowed}
                     onClick={() =>
-                      file.documentId ? navigate('/docs/' + file.documentId) : select(file.fileId)
+                      file.documentId && !file.retainedView
+                        ? navigate('/docs/' + file.documentId)
+                        : select(file.fileId)
                     }
                     active={file.fileId === id}
                     name={
@@ -155,7 +160,21 @@ export function Shared({ scope }: { scope: DriveScope }) {
       )}
       {!denied &&
         selected &&
-        (editable(selected) ? (
+        (selected.documentId ? (
+          selected.retainedView && (
+            <Modal title={t('public.viewOnly')} close={() => select(null)}>
+              {scope.docsVisible ? (
+                <RetainedView
+                  key={scope.sessionId + selected.documentId}
+                  scope={scope}
+                  documentId={selected.documentId}
+                />
+              ) : (
+                <Feedback text={t('share.retainedDenied')} />
+              )}
+            </Modal>
+          )
+        ) : editable(selected) ? (
           <TextEditor key={id} scope={scope} item={asItem(selected)} close={() => select(null)} />
         ) : (
           <Modal title={t('share.view')} close={() => select(null)}>

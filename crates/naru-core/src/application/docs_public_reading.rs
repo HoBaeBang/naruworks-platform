@@ -7,6 +7,12 @@ pub struct Text {
     pub lines: Vec<String>,
 }
 
+pub struct RetainedView {
+    pub text: Option<Text>,
+    pub revision: String,
+    pub remaining_ms: i64,
+}
+
 pub struct Preview {
     pub text: Option<Text>,
     pub approved: bool,

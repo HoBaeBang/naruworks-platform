@@ -7,6 +7,29 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[utoipa::path(get,path="/api/v1/docs/documents/{id}/retained-view",tag="docs",
+    params(("id"=Uuid,Path),("check"=Option<bool>,Query,description="본문 없이 권한과 변경 여부만 다시 확인")),
+    responses((status=200,description="탈퇴 보관 중 공유 회원의 첫 화면 제한 보기"),
+              (status=401,description="로그인 필요"),(status=404,description="열 수 없는 문서")))]
+pub async fn retained_view(
+    State(state): State<AppState>,
+    session: PollingSession,
+    Path(id): Path<Uuid>,
+    Query(query): Query<ReadCheckQuery>,
+) -> Result<Response, ApiError> {
+    let view = repository(state, &session.request_id)?
+        .retained_view(&session.context.session, id, query.check)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok(public_result(
+        StatusCode::OK,
+        serde_json::json!({
+            "sessionId":session.context.session.id,"text":view.text,
+            "revision":view.revision, "remainingMs":view.remaining_ms
+        }),
+    ))
+}
+
 #[utoipa::path(get,path="/api/v1/docs/documents/{id}/reading-link",tag="docs",params(("id"=Uuid,Path)),
     responses((status=200,description="소유자용 공개 범위 미리보기와 현재 링크 상태"),(status=404,description="열 수 없는 문서")))]
 pub async fn reading_preview(

@@ -2466,7 +2466,7 @@ pub struct Inbox {
 }
 
 #[derive(Deserialize)]
-pub struct OutlineQuery {
+pub struct ReadCheckQuery {
     #[serde(default)]
     check: bool,
 }
@@ -2499,7 +2499,7 @@ pub async fn document_outline(
     State(state): State<AppState>,
     session: PollingSession,
     Path(id): Path<Uuid>,
-    Query(query): Query<OutlineQuery>,
+    Query(query): Query<ReadCheckQuery>,
 ) -> Result<Response, ApiError> {
     let result = repository(state, &session.request_id)?
         .outline(access(id, &session.context), query.check)

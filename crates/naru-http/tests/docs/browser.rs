@@ -117,6 +117,17 @@ async fn verify_comment_mentions(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_page_reminder() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    super::isolated(verify_page_reminder).await;
+}
+
+async fn verify_page_reminder(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::PageReminder).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_page_subscriptions() {
     assert!(std::env::var("DATABASE_URL").is_ok());
     super::isolated(verify_page_subscriptions).await;
@@ -745,6 +756,7 @@ enum Suite {
     ReviewAccess,
     AccessRequests,
     PageThreads,
+    PageReminder,
     PageSubscriptions,
     CommentMentions,
     EditorMentions,
@@ -791,6 +803,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             | Suite::FormatSuggestions
             | Suite::EditorMentions
             | Suite::CommentMentions
+            | Suite::PageReminder
             | Suite::PageSubscriptions
             | Suite::PageThreads
             | Suite::RangeThreads
@@ -810,6 +823,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         if matches!(
             suite,
             Suite::CommentMentions
+                | Suite::PageReminder
                 | Suite::PageSubscriptions
                 | Suite::PageThreads
                 | Suite::RangeThreads
@@ -938,11 +952,23 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         app
     };
     let worker_pool = pool.clone();
+    let testing_reminder = matches!(suite, Suite::PageReminder);
     let testing_scheduled = matches!(suite, Suite::DatabaseScheduled | Suite::DatabaseNotices);
     let testing_repeats = matches!(suite, Suite::DatabaseRowRepeat);
     let worker = tokio::spawn(async move {
         let mut failed_once = false;
         loop {
+            if testing_reminder {
+                // 화면에서 예약 시각을 두 번째로 바꾸면 격리 DB의 이 예약만 도래시킨다.
+                sqlx::query(
+                    "UPDATE docs_page_reminders SET due_at=date_trunc('minute',now())
+                    WHERE document_id=$1 AND due_at='2099-07-01 03:45:00+00'::timestamptz",
+                )
+                .bind(doc)
+                .execute(&worker_pool)
+                .await
+                .unwrap();
+            }
             if testing_scheduled {
                 naru_adapters::persistence::docs_repeat::tick(&worker_pool)
                     .await
@@ -1057,6 +1083,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     config["rangeThreads"] = json!(matches!(suite, Suite::RangeThreads));
     config["editorMentions"] = json!(matches!(suite, Suite::EditorMentions));
     config["commentMentions"] = json!(matches!(suite, Suite::CommentMentions));
+    config["pageReminder"] = json!(matches!(suite, Suite::PageReminder));
     config["pageSubscriptions"] = json!(matches!(suite, Suite::PageSubscriptions));
     config["pageThreads"] = json!(matches!(suite, Suite::PageThreads));
     config["accessRequests"] = json!(matches!(suite, Suite::AccessRequests));
@@ -1124,6 +1151,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 | Suite::AccessRequests
                 | Suite::EditorMentions
                 | Suite::CommentMentions
+                | Suite::PageReminder
                 | Suite::PageSubscriptions
                 | Suite::PageThreads
                 | Suite::TextSuggestions

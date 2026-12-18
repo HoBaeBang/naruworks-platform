@@ -169,7 +169,7 @@ export function PageTree({ linked, documentId, title, pageId, view, ready, clear
           {!view.checkingColumns && <MyTasks key={Math.max(view.rowSeq, view.columnSeq)}
             documentId={documentId} pages={view.pages} />}
           {!view.checkingColumns && <Notifications key={[documentId, view.sessionId, view.rowSeq, view.columnSeq].join('-')}
-            documentId={documentId} rootTitle={title} view={view} ready={ready} />}
+            documentId={documentId} pageId={pageId} rootTitle={title} view={view} ready={ready} />}
           <ul>{row(root, 0)}</ul>
         </nav>
       )}

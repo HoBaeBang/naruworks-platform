@@ -1,4 +1,6 @@
 use std::sync::Arc;
+#[path = "docs_reminders.rs"]
+pub mod reminders;
 #[path = "docs_access_requests.rs"]
 pub mod requests;
 #[path = "docs_suggestions.rs"]
@@ -2384,12 +2386,15 @@ pub struct Favorite {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NoticeItem {
+    /// 1회 리마인더에만 예약할 때 선택한 IANA 시간대를 표시한다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    time_zone: Option<String>,
     id: Uuid,
     /// 루트 페이지는 null이다.
     page_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     comment_id: Option<Uuid>,
-    /// comment, reply, mention, editorMention, rowAdded, valueChanged, dateReached
+    /// comment, reply, mention, editorMention, reminder, rowAdded, valueChanged, dateReached
     kind: String,
     at: String,
     read: bool,
@@ -2436,6 +2441,7 @@ pub async fn notices(
                 .items
                 .into_iter()
                 .map(|item| NoticeItem {
+                    time_zone: item.time_zone,
                     id: item.id,
                     page_id: item.target.page_id,
                     comment_id: item.target.comment_id,

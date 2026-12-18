@@ -6,13 +6,16 @@ import { ArrowUpRight, Bell, Check } from 'lucide-react';
 import { Modal } from '../Common';
 import { change, get } from '../api';
 import type { PageControls } from './editor';
+import { PageReminder } from './PageReminder';
 import './notifications.css';
 
 type Item = {
   id: string;
   pageId: string | null;
   commentId?: string;
+  timeZone?: string;
   kind:
+    | 'reminder'
     | 'editorMention'
     | 'mention'
     | 'comment'
@@ -27,11 +30,13 @@ type Inbox = { items: Item[]; more: boolean; unread: number; sessionId: string }
 
 export function Notifications({
   documentId,
+  pageId,
   view,
   ready,
   rootTitle,
 }: {
   documentId: string;
+  pageId?: string;
   rootTitle: string;
   view: PageControls;
   ready: boolean;
@@ -62,6 +67,7 @@ export function Notifications({
   });
   const data = query.isError ? undefined : query.data;
   const events = {
+    reminder: label('페이지 리마인더', 'Page reminder'),
     editorMention: label('공유 편집자 멘션', 'Shared editors mentioned'),
     mention: label('나를 멘션', 'Mentioned you'),
     comment: label('새 댓글', 'New comment'),
@@ -84,8 +90,8 @@ export function Notifications({
       const { pageId, commentId } = await res.json();
       if (pageId !== item.pageId || commentId !== item.commentId) throw new Error('PAGE_CHANGED');
       if (visit && !controller.signal.aborted) {
-        // 늦은 읽음 응답으로 다른 기기에서 구독 해제·삭제한 댓글로 이동하지 않는다.
-        if (commentId) {
+        // 늦은 읽음 응답으로 해제된 구독이나 취소된 리마인더의 대상에 이동하지 않는다.
+        if (commentId || item.kind === 'reminder') {
           const latest = await query.refetch();
           if (controller.signal.aborted) return;
           if (
@@ -163,6 +169,15 @@ export function Notifications({
               {data && !data.items.length && (
                 <p>{label('표시할 알림이 없습니다.', 'No notifications to show.')}</p>
               )}
+              {data && (
+                <PageReminder
+                  key={pageId ?? documentId}
+                  documentId={documentId}
+                  pageId={pageId}
+                  sessionId={view.sessionId}
+                  ready={ready}
+                />
+              )}
               <ul>
                 {data?.items.map((item) => {
                   const page = view.pages.find((p) => p.id === item.pageId);
@@ -180,7 +195,9 @@ export function Notifications({
                         {new Date(item.at).toLocaleString(i18n.language, {
                           dateStyle: 'medium',
                           timeStyle: 'short',
+                          timeZone: item.timeZone,
                         })}
+                        {item.timeZone && ' · ' + item.timeZone}
                       </small>
                       <span>
                         {source && source.title + ' / '}
@@ -206,7 +223,9 @@ export function Notifications({
                         >
                           {item.commentId
                             ? label('댓글 열기', 'Open comment')
-                            : label('행 열기', 'Open row')}
+                            : item.kind === 'reminder'
+                              ? label('페이지 열기', 'Open page')
+                              : label('행 열기', 'Open row')}
                           <ArrowUpRight size={15} aria-hidden />
                         </button>
                       </div>

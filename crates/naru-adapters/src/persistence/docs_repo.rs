@@ -37,8 +37,8 @@ mod forms;
 mod notifications;
 #[path = "docs_presence.rs"]
 mod presence;
-use naru_core::application::docs::LiveMember;
 use naru_core::application::docs::reminders;
+use naru_core::application::docs::{LiveMember, LivePeer};
 #[path = "docs_reminders.rs"]
 mod reminder_store;
 #[path = "docs_subscriptions.rs"]
@@ -844,7 +844,7 @@ impl DocsRepository for PgDocsRepository {
     async fn live_head(
         &self,
         access: DocumentAccess,
-        sessions: &[Uuid],
+        peers: &[LivePeer],
     ) -> Result<(DocumentHead, Vec<LiveMember>), DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         // 행이 숨겨지거나 페이지가 사라져도 기존 문서 순번을 보내 편집기가 권한 변화를 처리하게 한다.
@@ -858,10 +858,18 @@ impl DocsRepository for PgDocsRepository {
                 false,
             )
             .await?;
-        let members = if sessions.is_empty() {
+        let members = if peers.is_empty() {
             Vec::new()
         } else {
-            presence::members(&mut tx, access, file, sessions, self.clock.as_ref()).await?
+            presence::members(
+                &mut tx,
+                access,
+                file,
+                peers,
+                head.head_seq,
+                self.clock.as_ref(),
+            )
+            .await?
         };
         tx.commit().await.map_err(db_error)?;
         Ok((head, members))

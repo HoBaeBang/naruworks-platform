@@ -26,7 +26,8 @@ export function bindRanges(
   editor: HTMLElement,
   ordered: () => Paragraph[],
   locked: () => boolean,
-  select: (spans: Span[]) => void,
+  select: (spans: Span[], backward: boolean) => void,
+  dragging: (active: boolean) => void,
   signal: AbortSignal,
 ) {
   let anchor: Point | undefined;
@@ -54,7 +55,14 @@ export function bindRanges(
     }
     return result;
   }
+  function finish(a: Point, b: Point) {
+    const selected = spans(a, b);
+    if (!selected.length) return;
+    const list = ordered();
+    select(selected, list.indexOf(a.p) > list.indexOf(b.p));
+  }
   function reset() {
+    if (anchor) dragging(false);
     anchor = undefined;
     if (crossing) paint([]);
     crossing = false;
@@ -78,11 +86,12 @@ export function bindRanges(
         const p = ordered().find((p) => p.view.hasFocus());
         if (p && p !== start.p && !p.leaf) {
           e.preventDefault();
-          select(spans({ p, offset: p.view.state.selection.anchor - 1 }, start));
+          finish({ p, offset: p.view.state.selection.anchor - 1 }, start);
           return;
         }
       }
       anchor = start;
+      dragging(true);
     },
     { capture: true, signal },
   );
@@ -103,9 +112,9 @@ export function bindRanges(
     (e) => {
       if (!anchor) return;
       const end = point(e);
-      const selected = end ? spans(anchor, end) : [];
+      const start = anchor;
       reset();
-      if (selected.length) select(selected);
+      if (end) finish(start, end);
     },
     { signal },
   );

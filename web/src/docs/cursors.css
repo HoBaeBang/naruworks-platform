@@ -1,0 +1,38 @@
+.doc-cursors {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+}
+.doc-checking-row .doc-cursors,
+body:has(dialog[open]) .doc-cursors { display: none; }
+.doc-peer-caret {
+  --peer: #087568;
+  position: absolute;
+  width: 2px;
+  background: var(--peer);
+  box-shadow: 0 0 0 1px var(--nw-bg-surface);
+}
+.doc-peer-caret[data-tone="1"] { --peer: #9154c2; }
+.doc-peer-caret[data-tone="2"] { --peer: #bb4f17; }
+.doc-peer-caret[data-tone="3"] { --peer: #315ec7; }
+.doc-peer-caret bdi {
+  position: absolute;
+  background: var(--peer);
+  color: #fff;
+  padding: 2px 7px;
+  border-radius: 6px 6px 6px 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 17px;
+  max-width: 100px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+::highlight(docs-peer-0) { background-color: rgb(11 182 151 / 28%); }
+::highlight(docs-peer-1) { background-color: rgb(172 98 235 / 28%); }
+::highlight(docs-peer-2) { background-color: rgb(228 113 48 / 28%); }
+::highlight(docs-peer-3) { background-color: rgb(73 129 245 / 28%); }

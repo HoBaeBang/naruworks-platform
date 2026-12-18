@@ -42,7 +42,28 @@ pub struct DocumentHead {
     pub can_edit: bool,
 }
 
+#[derive(Clone, Copy)]
+pub struct CursorSpan {
+    pub block_id: Uuid,
+    pub block_seq: i64,
+    pub start: u32,
+    pub end: u32,
+}
+
+#[derive(Clone)]
+pub struct LiveCursor {
+    pub base_seq: i64,
+    pub spans: Vec<CursorSpan>,
+    pub backward: bool,
+}
+
+pub struct LivePeer {
+    pub session_id: Uuid,
+    pub cursor: Option<LiveCursor>,
+}
+
 pub struct LiveMember {
+    pub cursors: Vec<LiveCursor>,
     pub name: Option<String>,
     pub connections: usize,
     pub mine: bool,
@@ -1261,7 +1282,7 @@ pub trait DocsRepository: Send + Sync {
     async fn live_head(
         &self,
         access: DocumentAccess,
-        sessions: &[Uuid],
+        peers: &[LivePeer],
     ) -> Result<(DocumentHead, Vec<LiveMember>), DomainError>;
     async fn snapshot(
         &self,

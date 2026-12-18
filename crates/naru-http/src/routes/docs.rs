@@ -829,7 +829,7 @@ pub async fn apply_change(
 
 #[utoipa::path(get, path="/api/v1/docs/documents/{id}/live", tag="docs",
     params(("id" = Uuid, Path, description = "문서 ID")),
-    responses((status=101,description="기존 headSeq 변경 알림 유지. 연결당 LiveJoin 한 번으로 현재 페이지의 LivePresence를 별도 수신. 루트 pageId는 null. 잘못된 메시지·세션 종료·접근 회수 시 연결 종료"),
+    responses((status=101,description="기존 headSeq 변경 알림 유지. 연결당 LiveJoin 한 번으로 현재 페이지의 LivePresence를 별도 수신. 루트 pageId는 null. cursors=true로 참여 시 현재 승인 본문의 LiveJoin.cursor를 전송하고 LiveCursors를 별도 수신한다. 1KiB, 초당 8회 이내. 잘못된 메시지·세션 종료·접근 회수 시 연결 종료"),
               (status=401,description="로그인 필요"),
               (status=403,description="허용되지 않은 출처"),(status=404,description="열 수 없는 문서")))]
 pub async fn live_document(

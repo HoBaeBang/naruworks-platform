@@ -117,6 +117,17 @@ async fn verify_comment_mentions(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_cursors() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    super::isolated(verify_cursors).await;
+}
+
+async fn verify_cursors(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::LiveCursors).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_presence() {
     assert!(std::env::var("DATABASE_URL").is_ok());
     super::isolated(verify_presence).await;
@@ -768,6 +779,7 @@ enum Suite {
     AccessRequests,
     PageThreads,
     LivePresence,
+    LiveCursors,
     PageReminder,
     PageSubscriptions,
     CommentMentions,
@@ -816,6 +828,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             | Suite::EditorMentions
             | Suite::CommentMentions
             | Suite::LivePresence
+            | Suite::LiveCursors
             | Suite::PageReminder
             | Suite::PageSubscriptions
             | Suite::PageThreads
@@ -837,6 +850,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             suite,
             Suite::CommentMentions
                 | Suite::LivePresence
+                | Suite::LiveCursors
                 | Suite::PageReminder
                 | Suite::PageSubscriptions
                 | Suite::PageThreads
@@ -1097,6 +1111,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     config["rangeThreads"] = json!(matches!(suite, Suite::RangeThreads));
     config["editorMentions"] = json!(matches!(suite, Suite::EditorMentions));
     config["commentMentions"] = json!(matches!(suite, Suite::CommentMentions));
+    config["liveCursors"] = json!(matches!(suite, Suite::LiveCursors));
     config["livePresence"] = json!(matches!(suite, Suite::LivePresence));
     config["pageReminder"] = json!(matches!(suite, Suite::PageReminder));
     config["pageSubscriptions"] = json!(matches!(suite, Suite::PageSubscriptions));
@@ -1167,6 +1182,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
                 | Suite::EditorMentions
                 | Suite::CommentMentions
                 | Suite::LivePresence
+                | Suite::LiveCursors
                 | Suite::PageReminder
                 | Suite::PageSubscriptions
                 | Suite::PageThreads

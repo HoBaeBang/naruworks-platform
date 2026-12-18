@@ -316,6 +316,10 @@ export PATH="$PWD/target/ff-tools/bin:$PATH"
 
 **4.3 하위 페이지와 경로**
 
+[트리 제목 검색](../web/src/docs/PageFilter.tsx)은 [편집기](../web/src/docs/PageTree.tsx)가 이미 받은 권한별 활성 `pages`만 사용한다. 트리의 전체 자식 목록을 표시 순서로 순회해 접힌 항목까지 찾는다. 제목과 검색어는 앞뒤 공백을 제거하고 유니코드 NFC·소문자로 맞춰 부분 일치 여부를 본다. `rowId`가 있으면 행, `titlePropertyId`가 있으면 데이터베이스, 나머지는 페이지다. 동명 형제의 순번은 보이는 목록에서만 계산한다. 현재 선택, 접힘과 이동 대상 목록은 바꾸지 않는다.
+
+검색어와 종류는 트리 내부의 React 상태로만 유지한다. URL·웹 저장소·HTTP·WebSocket에 기록하지 않는다. 승인 변경이나 권한 재확인 중에는 필터 결과 링크를 가리고, 최신 목록에서 경로와 결과를 다시 계산한다. 기존 `data-page-link`와 페이지 ID 주소를 사용해 미승인 편집 보호와 서버의 열기 권한 검사를 유지한다. API와 DB 변경은 없다.
+
 1. [마이그레이션](../crates/naru-adapters/migrations/20261214000004_docs_pages.sql)은 드라이브 항목과 문서 ID를 그대로 둔다. 루트는 문서 자체다. 하위 페이지만 `docs_pages`에 ID·부모·형제 순서·제목으로 저장한다. 기존 `docs_blocks`, `docs_changes`, `docs_edit_history`의 새 열 `page_id`는 루트에서 NULL이다. 위치 제약에 `NULLS NOT DISTINCT`를 적용해 루트의 블록과 직속 하위 페이지도 각각 위치 중복을 막는다.
 2. [트리와 경로](../web/src/docs/PageTree.tsx)는 `/docs/{id}`와 `/docs/{id}/pages/{pageId}`로 연결한다. `GET /api/v1/docs/documents/{id}`의 선택 쿼리 `pageId`가 없으면 루트를 연다. `pages`는 문서 전체의 하위 페이지 목록이다. `blocks`와 실행 취소·다시 실행 대상은 현재 페이지만 반환한다. 다른 문서의 페이지나 읽을 수 없는 문서는 404다.
 3. `POST /api/v1/docs/documents/{id}/changes`와 `/blocks`는 JSON 본문, `/attachments` 업로드는 쿼리에 선택 값 `pageId`를 받는다. [페이지 명령](../crates/naru-adapters/src/persistence/docs_pages.rs)은 `/blocks`에 현재 페이지의 기준 블록 ID·변경 ID·기준 순번과 함께 보낸다. `createPage`는 클라이언트가 만든 UUID인 `id`와 `title`로 마지막 자식과 빈 첫 문단을 함께 만든다. `renamePage`는 한 줄 제목 1~200자를 받는다. `movePage`는 대상 `parentId`(루트는 null)와 이동 후 0부터 세는 `position`을 받는다. 루트 이동·개명, 잘못된 부모와 자기·자손 아래로의 이동은 422다. 루트 개명에는 기존 소유자 전용 문서 PATCH를 쓴다.

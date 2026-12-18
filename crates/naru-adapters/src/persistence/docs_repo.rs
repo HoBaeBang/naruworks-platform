@@ -75,8 +75,11 @@ use super::sharing_repo::PgSharingRepository;
 mod conflicts;
 #[path = "docs_guide.rs"]
 mod guide;
+#[path = "docs_public_reading.rs"]
+mod public_reading;
 #[path = "docs_versions.rs"]
 mod versions;
+use naru_core::application::docs::reading;
 use naru_core::application::docs::{
     ParagraphReview, Readership, RestoreParagraph, SavedVersion, VersionCounts, VersionHistory,
     VersionLine, VersionPreview,
@@ -507,6 +510,25 @@ impl DocsRepository for PgDocsRepository {
     ) -> Result<form::LinkState, DomainError> {
         self.edit_link(access, source, change).await
     }
+    async fn reading_preview(
+        &self,
+        access: DocumentAccess,
+    ) -> Result<reading::Preview, DomainError> {
+        public_reading::preview(self, access).await
+    }
+
+    async fn manage_reading(
+        &self,
+        access: DocumentAccess,
+        change: reading::Change,
+    ) -> Result<form::LinkState, DomainError> {
+        public_reading::manage(self, access, change).await
+    }
+
+    async fn public_reading(&self, digest: [u8; 32]) -> Result<reading::Text, DomainError> {
+        public_reading::read(self, digest).await
+    }
+
     async fn public_form(&self, digest: [u8; 32]) -> Result<form::Form, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         let current = self.published_link(&mut tx, digest, false).await?;

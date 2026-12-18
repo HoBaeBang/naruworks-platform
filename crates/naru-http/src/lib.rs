@@ -112,6 +112,17 @@ pub fn build_router(state: AppState) -> Router {
             post(routes::docs::change_form_link),
         )
         .route(
+            "/api/v1/docs/documents/{id}/reading-link",
+            get(routes::docs::reading::reading_preview)
+                .post(routes::docs::reading::manage_reading)
+                .layer(DefaultBodyLimit::max(2048)),
+        )
+        .route(
+            "/api/v1/public/reading",
+            get(routes::docs::reading::public_reading)
+                .layer(axum::Extension(routes::docs::reading::Limits::default())),
+        )
+        .route(
             "/api/v1/public/forms",
             get(routes::docs::read_public_form)
                 .post(routes::docs::submit_public_form)

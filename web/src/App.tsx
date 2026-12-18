@@ -15,6 +15,7 @@ import {
 import { Home } from './Home';
 import { useSession } from './useSession';
 
+const GuestReading = lazy(() => import('./docs/GuestReading'));
 const PublicForm = lazy(() => import('./docs/PublicForm'));
 type ReturnLink = { key: string; guest: boolean };
 function useTheme(theme: Theme) {
@@ -80,6 +81,13 @@ export function App() {
   useLayoutEffect(() => {
     if (pathname !== '/login') setShareKey(undefined);
   }, [pathname]);
+  if (pathname === '/read') {
+    return (
+      <Suspense fallback={null}>
+        <GuestReading key={hash} linkKey={search ? '' : hash.slice(1)} />
+      </Suspense>
+    );
+  }
   if (pathname === '/forms') {
     const key = hash.slice(1);
     return (

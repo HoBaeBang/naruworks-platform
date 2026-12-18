@@ -1357,6 +1357,8 @@ async fn docs_database_forms() {
 
 #[path = "docs/public_forms.rs"]
 mod public_forms;
+#[path = "docs/public_reading.rs"]
+mod public_reading;
 #[tokio::test]
 async fn docs_public_forms() {
     isolated(public_forms::verify).await;

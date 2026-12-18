@@ -2427,6 +2427,68 @@ pub struct Inbox {
 }
 
 #[derive(Deserialize)]
+pub struct OutlineQuery {
+    #[serde(default)]
+    check: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OutlineItem {
+    id: Uuid,
+    parent_id: Option<Uuid>,
+    title: String,
+    kind: &'static str,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Outline {
+    session_id: Uuid,
+    file_id: Uuid,
+    folder_id: Option<Uuid>,
+    revision: String,
+    pages: Vec<OutlineItem>,
+}
+
+#[utoipa::path(get,path="/api/v1/docs/documents/{id}/outline",tag="docs",
+    params(("id"=Uuid,Path),("check"=Option<bool>,Query,description="권한과 변경 여부만 확인할 때 true")),
+    responses((status=200,body=Outline,description="드라이브에서 열 수 있는 하위 페이지 목록. 확인 요청에서는 pages가 비어 있음"),
+              (status=401,description="로그인 필요"), (status=403,description="회원 권한 부족"),
+              (status=404,description="열 수 없는 문서")))]
+pub async fn document_outline(
+    State(state): State<AppState>,
+    session: PollingSession,
+    Path(id): Path<Uuid>,
+    Query(query): Query<OutlineQuery>,
+) -> Result<Response, ApiError> {
+    let result = repository(state, &session.request_id)?
+        .outline(access(id, &session.context), query.check)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(Outline {
+            session_id: session.context.session.id,
+            file_id: result.file_id,
+            folder_id: result.folder_id,
+            revision: result.revision,
+            pages: result
+                .pages
+                .into_iter()
+                .map(|page| OutlineItem {
+                    id: page.id,
+                    parent_id: page.parent_id,
+                    title: page.title,
+                    kind: page.kind,
+                })
+                .collect(),
+        }),
+    )
+        .into_response())
+}
+
+#[derive(Deserialize)]
 pub struct NoticeQuery {
     #[serde(default)]
     offset: u32,

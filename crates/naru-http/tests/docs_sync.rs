@@ -1361,3 +1361,6 @@ mod wiki;
 async fn docs_wiki() {
     isolated_at(Some(20261216000004), wiki::verify).await;
 }
+
+#[path = "docs/drive_outline.rs"]
+mod drive_outline;

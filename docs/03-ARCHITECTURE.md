@@ -151,6 +151,13 @@ naruworks-platform/
   - JPEG·PNG·GIF·WebP·BMP는 WebP로, PDF는 `?page=1`부터 한 쪽씩 PNG로 변환한다. 응답의 `previewDataUrl`에 긴 변이 최대 1,280 px인 변환본을 담는다. PDF의 `page` 기본값은 1이다. 잘못된 쪽 번호는 `400`, 없는 쪽이나 변환할 수 없는 파일은 `422`로 처리하고 원본을 대신 반환하지 않는다.
   - API 실행 환경과 통합 테스트 환경에 Poppler의 `pdftoppm`과 나루닥스 쪽 수 확인용 `pdfinfo`가 필요하다. macOS는 `brew install poppler`, Debian·Ubuntu는 `apt-get install poppler-utils`로 설치한다. 프로세스당 최대 두 건을 동시에 변환하고 PDF 한 쪽의 변환 시간은 10초로 제한한다.
 
+**드라이브 하위 문서 탐색 (`FR-DRV-001·002`, `FR-DOC-003`)**
+
+1. [파일 행](../web/src/drive/FileRow.tsx)은 기존 목록의 `documentId`를 사용한다. [하위 목록](../web/src/drive/DocumentTree.tsx)을 펼칠 때만 `GET /api/v1/docs/documents/{id}/outline`을 요청한다. 파일 목록의 커서와 전체 개수는 바뀌지 않는다. 페이지 링크는 `/docs/{id}/pages/{pageId}`로 이동해 문서를 여는 시점의 권한을 다시 적용한다.
+2. [서버](../crates/naru-http/src/routes/docs.rs)는 `PollingSession`으로 세션을 검사하고 [저장소](../crates/naru-adapters/src/persistence/docs_repo.rs)에서 서비스 노출·회원 상태·파일과 상위 폴더·회원 공유를 확인한다. 소유자, 편집자, 다운로드가 허용된 보기 회원만 열 수 있다. [목록 조회](../crates/naru-adapters/src/persistence/docs_pages.rs)는 숨긴 행과 자손을 빼고, 루트부터 활성·잠긴 가지만 형제 순서대로 순회한다. 제목 외의 열·값·본문·첨부를 읽지 않는다.
+3. 응답은 `no-store`이며 `pages`에는 `id, parentId, title, kind`만 둔다. 종류는 `page, database, row`다. 화면에서 `sessionId`와 `fileId`를 대조하고 소유자만 `folderId`를 받는다. `revision`은 세션·문서·구조 순번과 행·열 제한 순번을 묶은 비교값이다. `?check=true`는 같은 열람 검사를 거쳐 빈 `pages`와 비교값을 반환한다. 표시 직전과 펼친 동안 4초 간격으로 확인해 달라지면 새 목록을 읽는다. 새 목록에 남은 가지의 펼침 상태만 유지한다.
+4. 접기·탭 전환·폴더 이동 시 이전 요청을 취소한다. 다른 탭에서 돌아오면 제목을 다시 확인한다. 세션 만료·교체, 공유 회수와 조회 실패 시 이전 제목을 지운다. `docs_visits`와 세션 활동 시각을 기록하지 않으며 별도 드라이브 항목이나 권한을 생성하지 않는다.
+
 **드라이브 회원용 썸네일 (`FR-DRV-008`)**
 
 1. 업로드 확정·일반 파일 저장·충돌 사본 생성 시 같은 트랜잭션에서 `generate_thumbnail`을 등록한다. 버전 교체 시 `drive_files`의 썸네일 키를 지우고 상태를 `pending`으로 바꾼다. 이전 버전은 별도 `delete_thumbnail` 잡이 파일·버전 UUID로만 경로를 만들어 정리한다. 현 버전은 보존하며 삭제 실패 시 최대 5분 간격으로 계속 재시도한다.

@@ -6,7 +6,7 @@ import { FilePenLine, Download, Eye, Users } from 'lucide-react';
 import { FileRow } from './FileRow';
 import { Feedback, Modal } from '../Common';
 import { get, change, ApiError } from '../api';
-import { type Item, type Scope, useDriveError } from './model';
+import { type Item, type Scope, type DriveScope, useDriveError } from './model';
 import { Icon, Preview, description } from './Details';
 import { More } from './FolderDialog';
 
@@ -46,7 +46,7 @@ function editable(file: Received) {
   );
 }
 
-export function Shared({ scope }: { scope: Scope }) {
+export function Shared({ scope }: { scope: DriveScope }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const [id, select] = useState<string | null>(null);
@@ -114,21 +114,26 @@ export function Shared({ scope }: { scope: Scope }) {
                   <FileRow
                     key={file.fileId}
                     item={item}
-                    expire={scope.expire}
+                    scope={scope}
+                    canOpen={file.downloadAllowed}
                     onClick={() =>
                       file.documentId ? navigate('/docs/' + file.documentId) : select(file.fileId)
                     }
                     active={file.fileId === id}
-                  >
-                    <td>
+                    name={
                       <button className="item-name">
                         <Icon item={item} />
                         <span>{file.name}</span>
                       </button>
-                      <small>
-                        {file.ownerName} · {t('share.' + file.effectiveRole)} · {info.modified}
-                      </small>
-                    </td>
+                    }
+                    summary={
+                      file.ownerName +
+                      ' · ' +
+                      t('share.' + file.effectiveRole) +
+                      ' · ' +
+                      info.modified
+                    }
+                  >
                     <td>{file.ownerName}</td>
                     <td>{info.size}</td>
                     <td>{info.modified}</td>

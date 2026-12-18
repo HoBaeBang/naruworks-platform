@@ -50,6 +50,9 @@ export async function visibility(browser, url, input, step) {
   const sidebar = member.locator('.drive-sidebar');
   await expect(docs(sidebar)).toHaveCount(1);
   await expect(link(member, title)).toHaveAttribute('href', new URL(address).pathname);
+  const expand = member.getByRole('button', { name: title + ' 하위 문서 펼치기' });
+  await expand.press('Enter');
+  await expect(member.locator('.drive-outline')).toContainText('열 수 있는 하위 문서가 없습니다');
   const create = await member.context().newPage();
   await create.goto(url + '/docs');
   await create.getByRole('textbox', { name: '문서 제목' }).fill('숨김 후 생성 불가');
@@ -85,6 +88,7 @@ export async function visibility(browser, url, input, step) {
   await expect(docs(header)).toHaveCount(0);
   await expect(menu).toHaveAttribute('aria-expanded', 'true');
   await expect(docs(sidebar)).toHaveCount(0);
+  await expect(member.locator('.drive-outline, .drive-expand')).toHaveCount(0);
   await expect(link(member, title)).toHaveAttribute('href', new URL(address).pathname);
   await expect(link(header, '나루 드라이브')).toBeVisible();
 
@@ -117,6 +121,7 @@ export async function visibility(browser, url, input, step) {
   await expect(docs(tiles)).toBeVisible();
   await expect(docs(header)).toBeVisible();
   await expect(docs(sidebar)).toBeVisible();
+  await expect(expand).toHaveAttribute('aria-expanded', 'false');
   await expect(retry.locator('.drive-sidebar a[href="/docs"]')).toHaveCount(1);
   await expect(draft).toHaveValue('편집 중인 폴더');
   await expect(direct.locator('.ProseMirror')).toHaveCount(0);

@@ -3,6 +3,7 @@ import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, get } from '../api';
 
 export type Scope = { sessionId: string; expire: () => void };
+export type DriveScope = Scope & { docsVisible: boolean };
 export type Crumb = { id: string; name: string };
 export type Item = Crumb & {
   documentId?: string | null;

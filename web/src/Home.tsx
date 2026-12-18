@@ -338,6 +338,7 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
           />
         ) : showDrive ? (
           <Drive
+            docsVisible={services.some((s) => s.slug === 'naru-docs')}
             key={location.search}
             sessionId={session.sessionId}
             expire={expire}

@@ -165,6 +165,10 @@ pub fn build_router(state: AppState) -> Router {
                 .put(routes::docs::threads::set_subscription),
         )
         .route(
+            "/api/v1/docs/documents/{id}/outline",
+            get(routes::docs::document_outline),
+        )
+        .route(
             "/api/v1/docs/documents/{id}/notifications",
             get(routes::docs::notices),
         )

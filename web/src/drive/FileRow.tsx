@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Icon } from './Details';
-import type { Item, Scope } from './model';
+import { DocumentTree, Toggle } from './DocumentTree';
+import type { DriveScope, Item, Scope } from './model';
 
 type Position = { left: number; top: number };
 
@@ -10,15 +11,23 @@ export function FileRow({
   item,
   active,
   onClick,
-  expire,
+  scope,
+  canOpen = true,
+  name,
+  summary,
   children,
 }: {
   item: Item;
   active: boolean;
   onClick: () => void;
-  expire: Scope['expire'];
+  scope: DriveScope;
+  canOpen?: boolean;
+  name: ReactNode;
+  summary: string;
   children: ReactNode;
 }) {
+  const [expanded, expand] = useState(false);
+  const doc = scope.docsVisible && canOpen && item.documentId;
   const [point, setPoint] = useState<Position | null>(null);
   const [visible, show] = useState(false);
   useEffect(() => {
@@ -35,33 +44,66 @@ export function FileRow({
   }, [point]);
 
   return (
-    <tr
-      data-active={active}
-      onClick={onClick}
-      onPointerEnter={(event) => {
-        if (
-          item.kind !== 'file' ||
-          event.pointerType !== 'mouse' ||
-          event.buttons ||
-          !matchMedia('(hover: hover) and (pointer: fine)').matches
-        )
-          return;
-        const { top, bottom } = event.currentTarget.getBoundingClientRect();
-        setPoint({
-          left: Math.max(8, Math.min(innerWidth - 240, event.clientX + 14)),
-          top: Math.max(8, bottom + 204 < innerHeight ? bottom + 6 : top - 202),
-        });
-      }}
-      onPointerLeave={() => setPoint(null)}
-      onPointerCancel={() => setPoint(null)}
-    >
-      {children}
-      {visible &&
-        point &&
-        createPortal(
-          <Thumbnail key={item.updatedAt} item={item} position={point} expire={expire} />,
-          document.body,
-        )}
+    <>
+      <tr
+        data-active={active}
+        onClick={onClick}
+        onPointerEnter={(event) => {
+          if (
+            item.kind !== 'file' ||
+            event.pointerType !== 'mouse' ||
+            event.buttons ||
+            !matchMedia('(hover: hover) and (pointer: fine)').matches
+          )
+            return;
+          const { top, bottom } = event.currentTarget.getBoundingClientRect();
+          setPoint({
+            left: Math.max(8, Math.min(innerWidth - 240, event.clientX + 14)),
+            top: Math.max(8, bottom + 204 < innerHeight ? bottom + 6 : top - 202),
+          });
+        }}
+        onPointerLeave={() => setPoint(null)}
+        onPointerCancel={() => setPoint(null)}
+      >
+        <td>
+          {doc ? (
+            <div className="drive-doc-name">
+              <Toggle title={item.name} expanded={expanded} toggle={() => expand(!expanded)} />
+              {name}
+            </div>
+          ) : (
+            name
+          )}
+          <small>{summary}</small>
+        </td>
+        {children}
+        {visible &&
+          point &&
+          createPortal(
+            <Thumbnail key={item.updatedAt} item={item} position={point} expire={scope.expire} />,
+            document.body,
+          )}
+      </tr>
+      {doc && expanded && (
+        <ExpandedRow>
+          <DocumentTree key={doc} documentId={doc} item={item} scope={scope} />
+        </ExpandedRow>
+      )}
+    </>
+  );
+}
+
+// 모바일에서는 숨긴 네 열을 제외해야 첫 행의 파일명이 눌리지 않는다.
+const compact = matchMedia('(max-width: 767px)');
+function onResize(update: () => void) {
+  compact.addEventListener('change', update);
+  return () => compact.removeEventListener('change', update);
+}
+function ExpandedRow({ children }: { children: ReactNode }) {
+  const mobile = useSyncExternalStore(onResize, () => compact.matches);
+  return (
+    <tr className="drive-outline">
+      <td colSpan={mobile ? 2 : 6}>{children}</td>
     </tr>
   );
 }

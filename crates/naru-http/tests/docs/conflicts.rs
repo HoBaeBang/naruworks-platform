@@ -194,6 +194,7 @@ async fn restrictions(pool: &PgPool, f: Fixture) {
         assert_eq!(f.owner.request(&app, &changes, Some(&op)).await.0, 200);
     }
     let nested = json!({"change":leaf_edit(1,1,"초안"),"baseText":"행"});
+    check(&nested, 409).await;
     assert_eq!(
         f.guest
             .request(&app, &changes, Some(&nested["change"]))
@@ -201,7 +202,6 @@ async fn restrictions(pool: &PgPool, f: Fixture) {
             .0,
         409
     );
-    check(&nested, 409).await;
     sqlx::query("INSERT INTO docs_row_limits(document_id,source_id,row_id,member_id,mode,changed_seq)
         SELECT document_id,source_id,id,$3,'readOnly',2 FROM docs_rows WHERE document_id=$1 AND page_id=$2")
         .bind(f.doc).bind(row).bind(f.guest.member).execute(pool).await.unwrap();
@@ -211,6 +211,12 @@ async fn restrictions(pool: &PgPool, f: Fixture) {
         .await
         .unwrap();
     check(&nested, 404).await;
+    sqlx::query("DELETE FROM docs_row_limits WHERE document_id=$1")
+        .bind(f.doc)
+        .execute(pool)
+        .await
+        .unwrap();
+    check(&nested, 409).await;
     let plain: Uuid =
         sqlx::query_scalar("SELECT id FROM docs_blocks WHERE document_id=$1 AND page_id=$2")
             .bind(f.doc)
@@ -357,3 +363,6 @@ async fn long_name(pool: &PgPool, f: Fixture) {
     let snapshot = f.owner.request(&app, &copy, None).await.1;
     assert_eq!(snapshot["blocks"][0]["text"], request["draft"]);
 }
+
+#[path = "row_conflicts.rs"]
+mod row_conflicts;

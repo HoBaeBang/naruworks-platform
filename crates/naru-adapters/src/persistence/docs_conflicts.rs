@@ -17,24 +17,44 @@ fn fingerprint(access: DocumentAccess, change: &ParagraphChange) -> Result<Vec<u
     .to_vec())
 }
 
-// 행과 그 자손은 문서 공유와 별도인 제한이 있다. 거절 시점과 복구 시점 모두 확인한다.
-async fn under_row(
+// authorize와 ensure_body_editable이 행 제한과 상위 페이지 상태를 확인한 뒤,
+// 동일 문서 잠금 안에서 회수에 사용할 경로를 기록한다. 본문이나 속성은 복사하지 않는다.
+async fn row_path(
     tx: &mut Transaction<'_, Postgres>,
     access: DocumentAccess,
-) -> Result<bool, DomainError> {
+) -> Result<Option<Vec<Uuid>>, DomainError> {
     let Some(page) = access.page_id else {
-        return Ok(false);
+        return Ok(None);
     };
     sqlx::query_scalar(
         "WITH RECURSIVE ancestors AS (
-            SELECT id,parent_id FROM docs_pages WHERE document_id=$1 AND id=$2
-            UNION SELECT p.id,p.parent_id FROM docs_pages p JOIN ancestors a ON a.parent_id=p.id WHERE p.document_id=$1
-         ) SELECT EXISTS(SELECT FROM docs_rows r JOIN ancestors a ON a.id=r.page_id WHERE r.document_id=$1)"
+             SELECT id,parent_id FROM docs_pages WHERE document_id=$1 AND id=$2
+             UNION SELECT p.id,p.parent_id FROM docs_pages p JOIN ancestors a ON a.parent_id=p.id WHERE p.document_id=$1
+         ) SELECT array_agg(a.id ORDER BY a.id) FROM ancestors a
+           LEFT JOIN docs_rows r ON r.document_id=$1 AND r.page_id=a.id HAVING count(r.id)>0"
     )
     .bind(access.document_id)
     .bind(page)
-    .fetch_one(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await.map_err(db_error)
+}
+
+// 상위 폴더의 휴지통 이동과 사본 생성을 직렬화한다.
+async fn check_folders(tx: &mut Transaction<'_, Postgres>, file: Uuid) -> Result<(), DomainError> {
+    let active: Vec<bool> = sqlx::query_scalar(
+        "WITH RECURSIVE chain AS (
+            SELECT id,parent_id FROM drive_items WHERE id=$1
+            UNION SELECT i.id,i.parent_id FROM drive_items i JOIN chain c ON c.parent_id=i.id
+        ) SELECT i.trashed_at IS NULL FROM drive_items i JOIN chain c ON c.id=i.id FOR SHARE OF i",
+    )
+    .bind(file)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    if active.contains(&false) {
+        return Err(unavailable());
+    }
+    Ok(())
 }
 
 pub(super) async fn reject(
@@ -49,18 +69,33 @@ pub(super) async fn reject(
             .fetch_one(&mut **tx)
             .await
             .map_err(db_error)?;
-    if !installed || under_row(tx, access).await? {
+    if !installed {
         return Ok(());
+    }
+    // 행에서 복구한 문서를 다시 복제하며 원본 제한을 우회하지 못하게 한다.
+    let derived: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM docs_conflict_copies WHERE copy_id=$1 AND row_path IS NOT NULL)",
+    )
+    .bind(access.document_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    if derived {
+        return Ok(());
+    }
+    let path = row_path(tx, access).await?;
+    if path.is_some() {
+        check_folders(tx, file).await?;
     }
     sqlx::query(
         "INSERT INTO docs_conflict_copies(document_id,actor_id,session_id,change_id,
-            share_created_at,share_updated_at,rejection_hash)
-         SELECT $1,$2,$3,$4,s.created_at,s.updated_at,$5
+            share_created_at,share_updated_at,rejection_hash,row_path)
+         SELECT $1,$2,$3,$4,s.created_at,s.updated_at,$5,$7
          FROM drive_items i LEFT JOIN member_file_shares s ON s.file_id=i.id AND s.grantee_member_id=$2
          WHERE i.id=$6 ON CONFLICT DO NOTHING"
     )
     .bind(access.document_id).bind(access.member_id).bind(access.session_id)
-    .bind(change.change_id).bind(fingerprint(access,change)?).bind(file)
+    .bind(change.change_id).bind(fingerprint(access,change)?).bind(file).bind(path)
     .execute(&mut **tx).await.map_err(db_error)?;
     Ok(())
 }
@@ -82,8 +117,9 @@ pub(super) async fn save(
     let (file, head) = repo.authorize(&mut tx, access, true).await?;
     let doc = access.document_id;
     pages::ensure_body_editable(&mut tx, doc, access.page_id).await?;
-    if under_row(&mut tx, access).await? {
-        return Err(resync());
+    let path = row_path(&mut tx, access).await?;
+    if path.is_some() {
+        check_folders(&mut tx, file).await?;
     }
     let actor = access.member_id;
     // 역할 변경·회수 후 재공유나 다른 기기에서는 과거 거절을 사용하지 않는다.
@@ -91,7 +127,7 @@ pub(super) async fn save(
         "SELECT c.request_hash,c.copy_id FROM docs_conflict_copies c
          LEFT JOIN member_file_shares s ON s.file_id=$6 AND s.grantee_member_id=c.actor_id
          WHERE c.document_id=$1 AND c.actor_id=$2 AND c.change_id=$3 AND c.session_id=$4
-           AND c.rejection_hash=$5 AND c.share_created_at IS NOT DISTINCT FROM s.created_at
+           AND NOT c.revoked AND c.row_path IS NOT DISTINCT FROM $7 AND c.rejection_hash=$5 AND c.share_created_at IS NOT DISTINCT FROM s.created_at
            AND c.share_updated_at IS NOT DISTINCT FROM s.updated_at",
     )
     .bind(doc)
@@ -100,6 +136,7 @@ pub(super) async fn save(
     .bind(access.session_id)
     .bind(fingerprint(access, &change)?)
     .bind(file)
+    .bind(&path)
     .fetch_optional(&mut *tx)
     .await
     .map_err(db_error)?
@@ -217,8 +254,22 @@ pub(super) async fn save(
         .await
         .map_err(db_error)?;
     }
-    sqlx::query("UPDATE docs_conflict_copies SET request_hash=$4,copy_id=$5 WHERE document_id=$1 AND actor_id=$2 AND change_id=$3")
-        .bind(doc).bind(actor).bind(change.change_id).bind(hash).bind(copy).execute(&mut *tx).await.map_err(db_error)?;
+    sqlx::query(
+        "UPDATE docs_conflict_copies SET request_hash=$4,copy_id=$5,
+            automatic_share_at=CASE WHEN row_path IS NOT NULL THEN (
+                SELECT created_at FROM member_file_shares WHERE file_id=$6 AND grantee_member_id=$2
+            ) END
+         WHERE document_id=$1 AND actor_id=$2 AND change_id=$3",
+    )
+    .bind(doc)
+    .bind(actor)
+    .bind(change.change_id)
+    .bind(hash)
+    .bind(copy)
+    .bind(item)
+    .execute(&mut *tx)
+    .await
+    .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
     Ok((copy, name))
 }

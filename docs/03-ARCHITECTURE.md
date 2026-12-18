@@ -799,6 +799,13 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 3. [이행 SQL](../crates/naru-adapters/migrations/20261218000009_docs_editor_mentions.sql)은 댓글과 수신 내역에 기본값이 거짓인 `editor_mention`을 추가한다. `docs_comment_mentions`의 기본 키에 수신자를 포함하고 개인 멘션은 부분 고유 인덱스로 댓글당 한 건만 허용한다. 같은 댓글의 수신자는 구독 발송에서 제외한다. `docs_inbox`는 현재 편집 공유를 검사하며 목록과 읽음 처리에 페이지·행·열 정책을 적용한다. 편집 역할을 잃으면 그룹 수신 내역을 지운다. 원문 열람 공유가 유지되면 개인 멘션은 남는다.
 4. 알림함에는 `kind=editorMention`을 반환한다. 댓글에는 `editorMention`과 본인의 `mentionedMe`만으로 그룹 여부와 수신 여부를 알린다. 수신자 명단과 인원수는 제공하지 않는다. 복원 ZIP에는 해당 댓글에만 `mentioned=true`, `editorMention=true`를 보존한다. 사본과 ZIP은 개인 수신 내역과 선택값을 제외한다.
 
+**4.6 페이지별 내 리마인더**
+
+1. [리마인더 API](../crates/naru-http/src/routes/docs_reminders.rs)는 문서 아래 `GET /reminder`로 본인의 세션 식별자, 설정 버전 `version`, UTC 시각 `at`, IANA 시간대 `timeZone`, 도래 여부 `due`와 읽음 여부 `read`를 반환한다. 루트에는 쿼리를 생략하고 하위·행 페이지는 `pageId`로 지정한다. 최초 조회도 문서·페이지·회원과 공유 행에 묶인 버전을 반환하며 DB에는 행을 만들지 않는다.
+2. `PUT /reminder`에 마지막 버전과 `action=set`, 현지 시각 `local`(YYYY-MM-DDTHH:mm), `timeZone`을 보내 설정·변경한다. 취소는 버전과 `action=cancel`을 보낸다. [시간 검증](../crates/naru-core/src/application/docs_reminders.rs)은 현지 시각이 정확히 한 UTC 시점에 대응하는지 확인한다. [저장](../crates/naru-adapters/src/persistence/docs_reminders.rs)은 문서와 권한을 잠근 뒤 DB 시계로 미래인지 확인한다. 같은 상태 재전송은 버전을 유지한다. 인증 필요 401, 계정·요청 위조 방지 실패 403, 열람 불가 404, 변경 충돌 409, 잘못된 시간·추가 필드 422다.
+3. [이행](../crates/naru-adapters/migrations/20261218000010_docs_page_reminders.sql)은 `docs_page_reminders`에 문서·페이지·회원당 한 건을 두며 루트의 NULL도 동일하게 처리한다. `docs_inbox`에서 도래한 버전 한 건을 `kind=reminder`로 조회한다. 별도 발송 작업이나 기기별 알림 복사가 없다. 현재 원문 권한과 상위 행, 드라이브 경로, 계정 및 서비스를 확인한다. 공유 회수와 회원 영구 정리 시 삭제한다. 일시 제한 중인 예약은 보류하고 시각이 지난 뒤 복구하면 새 버전으로 취소한다.
+4. [화면](../web/src/docs/PageReminder.tsx)은 알림함을 연 동안 2초마다 다시 조회한다. [읽음 처리](../web/src/docs/Notifications.tsx)는 기존 알림 API로 버전과 현재 권한을 확인하고, 페이지를 열 때 최신 목록에 같은 버전이 있어야 이동한다. 본문·댓글 순번, 복원 ZIP과 사본은 변경하지 않는다.
+
 **4.6 문서 권한 요청**
 
 1. 로그인한 신청자가 `/api/v1/docs/documents/{id}` 아래 `POST /access-request`에 `kind`를 보낸다. 열람(`view`)은 문서 유무와 무관하게 200과 임의 요청 ID를 반환한다. 원문을 여는 보기 회원만 `comment`, `suggestion`, `edit` 중 하나를 추가로 신청할 수 있다. 요청에 자유 입력을 받지 않는다.
@@ -828,7 +835,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 | **나루닥스 문서** | `docs_documents` · `docs_blocks` · `docs_attachments` | 드라이브 파일과 루트 문서 연결, 블록 계층·순서·참조, 첨부 객체와 해시 |
 | **편집·복원** | `docs_changes` · `docs_snapshots` | 문서별 순번·변경 ID 중복 방지, 드라이브 버전과 복원 시점 대응 |
 | **DB** | `docs_databases` · `docs_properties` · `docs_rows` · `docs_property_values` · `docs_views` · `docs_view_rules` · `docs_forms` | 속성·행 페이지·관계·보기·폼 정의, 개인·공용 구분 |
-| **협업** | `docs_access_rules` · `docs_threads` · `docs_suggestions` · `docs_notifications` · `docs_page_subscriptions` · `docs_comment_notifications` · `docs_comment_mentions` | 제한 규칙, 댓글·제안 대상과 상태, 구독·알림 |
+| **협업** | `docs_access_rules` · `docs_threads` · `docs_suggestions` · `docs_notifications` · `docs_page_subscriptions` · `docs_comment_notifications` · `docs_comment_mentions` · `docs_page_reminders` | 제한 규칙, 댓글·제안 대상과 상태, 구독·알림 |
 | **업무** | `docs_automations` · `docs_runs` | 반복 템플릿·내부 작업의 조건, 실행 주체·중복 방지 키·결과 |
 | **카탈로그** | `categories` | `id`, `name`(UNIQUE, 규격 길이 제한), `sort_order` (초기 시드: 문서·저장소) |
 | | `catalog_revision` | `singleton`(항상 참인 기본 키), `revision`(UUID). 현재 버전 한 행을 보관한다. |

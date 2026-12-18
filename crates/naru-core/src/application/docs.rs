@@ -4,6 +4,8 @@ use async_trait::async_trait;
 #[path = "docs_forms.rs"]
 pub mod forms;
 use uuid::Uuid;
+#[path = "docs_reminders.rs"]
+pub mod reminders;
 #[path = "docs_access_requests.rs"]
 pub mod requests;
 #[path = "docs_suggestions.rs"]
@@ -64,6 +66,7 @@ pub struct NoticeTarget {
 }
 
 pub struct Notice {
+    pub time_zone: Option<String>,
     pub id: Uuid,
     pub target: NoticeTarget,
     pub kind: String,
@@ -1187,6 +1190,11 @@ pub trait DocsRepository: Send + Sync {
         query: &str,
     ) -> Result<Vec<MentionTarget>, DomainError>;
     async fn home(&self, session: &SessionRecord) -> Result<DocsHome, DomainError>;
+    async fn reminder(
+        &self,
+        access: DocumentAccess,
+        change: Option<reminders::Change>,
+    ) -> Result<reminders::Reminder, DomainError>;
     async fn subscription(
         &self,
         access: DocumentAccess,

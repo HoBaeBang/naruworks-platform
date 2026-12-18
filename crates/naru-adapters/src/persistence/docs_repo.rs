@@ -35,6 +35,9 @@ pub mod docs_repeat;
 mod forms;
 #[path = "docs_notifications.rs"]
 mod notifications;
+use naru_core::application::docs::reminders;
+#[path = "docs_reminders.rs"]
+mod reminder_store;
 #[path = "docs_subscriptions.rs"]
 mod subscriptions;
 use naru_core::application::docs::{NoticeTarget, Subscription};
@@ -578,6 +581,22 @@ impl DocsRepository for PgDocsRepository {
         let result = home::load(&mut tx, session.member_id).await?;
         tx.commit().await.map_err(db_error)?;
         Ok(result)
+    }
+
+    async fn reminder(
+        &self,
+        access: DocumentAccess,
+        change: Option<reminders::Change>,
+    ) -> Result<reminders::Reminder, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let (file, owner, seq) = self
+            .lock_document(&mut tx, access, change.is_some())
+            .await?;
+        let (_, head) = Self::authorize_locked(&mut tx, access, false, file, owner, seq).await?;
+        thread_store::review_active(&mut tx, access, &head).await?;
+        let state = reminder_store::configure(&mut tx, access, change).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(state)
     }
 
     async fn subscription(

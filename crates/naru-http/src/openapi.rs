@@ -25,6 +25,9 @@ use crate::routes::catalog::{
     __path_list_services, CatalogRevision, CategoryDto, CategoryListResponse,
     LegalDocumentResponse, ServiceDto, ServiceListResponse,
 };
+use crate::routes::docs::reminders::{
+    __path_get_reminder, __path_set_reminder, PageReminder, ReminderCommand,
+};
 use crate::routes::docs::requests::{
     __path_cancel_access_request, __path_decide_access_request, __path_my_access_request,
     __path_pending_access_requests, __path_submit_access_request, AccessResult, DecideAccess,
@@ -102,7 +105,7 @@ use crate::routes::trash::{
         list_categories,
         list_services,
         get_legal_document,
-        change_form_link,read_public_form,submit_public_form,form_settings,configure_form,read_form,submit_form,list_threads,change_thread,comment_choices,editor_mention,get_subscription,set_subscription,list_suggestions,change_suggestion,my_access_request,submit_access_request,cancel_access_request,pending_access_requests,decide_access_request,notices,read_notice,docs_home,start_guide,set_favorite,storage_folder, set_storage_folder, document_templates, create_document, rename_document, get_document, assignees, column_access,row_access, mention_targets, upload_attachment, download_attachment, preview_image, preview_pdf, edit_block, apply_change, live_document,
+        change_form_link,read_public_form,submit_public_form,form_settings,configure_form,read_form,submit_form,list_threads,change_thread,comment_choices,editor_mention,get_subscription,set_subscription,get_reminder,set_reminder,list_suggestions,change_suggestion,my_access_request,submit_access_request,cancel_access_request,pending_access_requests,decide_access_request,notices,read_notice,docs_home,start_guide,set_favorite,storage_folder, set_storage_folder, document_templates, create_document, rename_document, get_document, assignees, column_access,row_access, mention_targets, upload_attachment, download_attachment, preview_image, preview_pdf, edit_block, apply_change, live_document,
         list_drive_items,
         create_folder,
         update_folder,
@@ -145,7 +148,7 @@ use crate::routes::trash::{
         list_admin_audit_logs
     ),
     components(schemas(
-        DocsHome,HomeDocument,StartGuide,SubmitAccess,DecideAccess,ThreadAnchor,ThreadSelection,ThreadCommand,Threads,EditorTarget,EditorMention,CommentSearch,CommentChoices,PageSubscription,SetSubscription,Discussion,SuggestionCommand,Suggestion,Suggestions,SuggestedFormat,PageComment,CommentReaction,MyRequest,AccessResult,PendingAccess,PendingList,Inbox,NoticeItem,NoticePageLink,Favorite,FolderChoice, SelectFolder, DocumentTemplate, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, AssigneeQuery, AssigneeItem, ColumnMemberInfo, HistoryTarget, Block, AttachmentInfo, ImageInfo, MediaInfo, MentionItem, Mark, BlockCommand,BatchCommand,EditBlock,EditedBlock,Change, EditRange, FormatRange, Approval,
+        DocsHome,HomeDocument,StartGuide,SubmitAccess,DecideAccess,ThreadAnchor,ThreadSelection,ThreadCommand,Threads,EditorTarget,EditorMention,CommentSearch,CommentChoices,PageSubscription,SetSubscription,PageReminder,ReminderCommand,Discussion,SuggestionCommand,Suggestion,Suggestions,SuggestedFormat,PageComment,CommentReaction,MyRequest,AccessResult,PendingAccess,PendingList,Inbox,NoticeItem,NoticePageLink,Favorite,FolderChoice, SelectFolder, DocumentTemplate, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, AssigneeQuery, AssigneeItem, ColumnMemberInfo, HistoryTarget, Block, AttachmentInfo, ImageInfo, MediaInfo, MentionItem, Mark, BlockCommand,BatchCommand,EditBlock,EditedBlock,Change, EditRange, FormatRange, Approval,
         HealthResponse,
         ErrorBody,
         SessionResponse,

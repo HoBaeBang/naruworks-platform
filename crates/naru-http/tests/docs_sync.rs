@@ -335,6 +335,8 @@ mod access_requests;
 mod comment_mentions;
 #[path = "docs/editor_mentions.rs"]
 mod editor_mentions;
+#[path = "docs/page_reminder.rs"]
+mod page_reminder;
 #[path = "docs/page_subscriptions.rs"]
 mod page_subscriptions;
 #[path = "docs/property_threads.rs"]

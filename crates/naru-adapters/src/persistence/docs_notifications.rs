@@ -110,7 +110,7 @@ pub(super) async fn list(
 ) -> Result<NoticePage, DomainError> {
     let fields = subscriptions::visible_fields(tx, access, head, None).await?;
     let rows = sqlx::query(
-        "SELECT id,page_id,comment_id,kind,created_at,read_at IS NOT NULL AS seen,
+        "SELECT id,page_id,comment_id,kind,created_at,time_zone,read_at IS NOT NULL AS seen,
         count(*) FILTER(WHERE read_at IS NULL) OVER() AS unread
         FROM docs_inbox WHERE document_id=$1 AND recipient_id=$2 AND (property_id IS NULL OR property_id=ANY($4))
         ORDER BY created_at DESC,id LIMIT 51 OFFSET $3",
@@ -136,6 +136,7 @@ pub(super) async fn list(
             .iter()
             .take(50)
             .map(|r| Notice {
+                time_zone: r.get("time_zone"),
                 id: r.get("id"),
                 target: NoticeTarget {
                     page_id: r.get("page_id"),
@@ -164,7 +165,10 @@ pub(super) async fn read(
         page_id: row.get("page_id"),
         comment_id: row.get("comment_id"),
     };
-    let update = if matches!(row.get::<&str, _>("kind"), "mention" | "editorMention") {
+    let kind = row.get::<&str, _>("kind");
+    let update = if kind == "reminder" {
+        "UPDATE docs_page_reminders SET read_at=COALESCE(read_at,clock_timestamp()) WHERE document_id=$1 AND version=$2"
+    } else if matches!(kind, "mention" | "editorMention") {
         "UPDATE docs_comment_mentions SET read_at=COALESCE(read_at,clock_timestamp()) WHERE document_id=$1 AND id=$2"
     } else if target.comment_id.is_some() {
         "UPDATE docs_comment_notifications SET read_at=COALESCE(read_at,clock_timestamp()) WHERE document_id=$1 AND id=$2"

@@ -58,14 +58,14 @@ await vite.listen();
 const url = 'http://127.0.0.1:' + vite.httpServer.address().port;
 const browser = await chromium.launch();
 let stage = '초기화';
-async function open(cookie, readOnly = false, observe) {
-  const context = await browser.newContext({ locale: 'ko-KR', hasTouch: input.wikiSuite || input.presentation || input.databaseMapSuite || input.databaseNoticesSuite || input.databaseScheduledSuite || input.databaseAutomationsSuite || input.databaseRowRepeatSuite || input.databaseRowTemplatesSuite || input.databaseSprintsSuite || input.databaseTasksSuite || input.databaseFeedSuite,
+async function open(cookie, readOnly = false, observe, timezoneId) {
+  const context = await browser.newContext({ locale: 'ko-KR', timezoneId, hasTouch: input.wikiSuite || input.presentation || input.databaseMapSuite || input.databaseNoticesSuite || input.databaseScheduledSuite || input.databaseAutomationsSuite || input.databaseRowRepeatSuite || input.databaseRowTemplatesSuite || input.databaseSprintsSuite || input.databaseTasksSuite || input.databaseFeedSuite,
     ...(input.wikiSuite || input.databaseActionsSuite || input.databaseNoticesSuite || input.databaseScheduledSuite || input.databaseAutomationsSuite || input.databaseRowRepeatSuite || input.databaseRowTemplatesSuite || input.databaseSprintsSuite || input.databaseTasksSuite || input.databaseCalendarSuite ? { timezoneId: cookie === input.owner ? 'Asia/Seoul' : 'America/Los_Angeles' } : {}) });
   const [name, value] = cookie.split('=');
   await context.addCookies([{ name, value, url, httpOnly: true, sameSite: 'Lax' }]);
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
-  if (input.formatSuggestions || input.textSuggestions || input.propertyThreads || input.rangeThreads || input.editorMentions || input.commentMentions || input.pageSubscriptions || input.pageThreads || input.accessRequests || input.guides || input.respondent || input.publicForms) return page;
+  if (input.formatSuggestions || input.textSuggestions || input.propertyThreads || input.rangeThreads || input.editorMentions || input.pageReminder || input.commentMentions || input.pageSubscriptions || input.pageThreads || input.accessRequests || input.guides || input.respondent || input.publicForms) return page;
   if (input.recipient || input.publicLinks) {
     await page.goto(url + '/drive');
     return page;
@@ -351,6 +351,14 @@ try {
   } else if (input.rangeThreads) {
     const { rangeThreads } = await import('./range-threads.mjs');
     await rangeThreads(await open(input.owner), await open(input.guest), address, step);
+  } else if (input.pageReminder) {
+    const { pageReminder } = await import('./page-reminder.mjs');
+    await pageReminder(
+      await open(input.owner),
+      await open(input.guest, false, undefined, 'Asia/Seoul'),
+      await open(input.guest, false, undefined, 'America/New_York'),
+      address, step,
+    );
   } else if (input.editorMentions) {
     const { editorMentions } = await import('./editor-mentions.mjs');
     await editorMentions(await open(input.owner), await open(input.guest), await open(input.owner), address, step);
@@ -589,7 +597,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:format-suggestions|text-suggestions|property-threads|range-threads|editor-mentions|comment-mentions|page-subscriptions|page-threads|access-requests|review-access|public-forms|database-forms|getting-started|visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|database-notices|database-scheduled|database-automations|database-row-repeat|database-options|database-fields|database-locations|database-files|database-sources|database-relations|database-dashboard|chart-creator|wiki|database-feed|database-map|database-charts|database-calendar|database-cards|database-groups|database-views|database-actions|database-calculations|database-inline|database-order|database-records|database-assignees|database-rows|database-columns|database-access|database-copy|properties|structure|synced|layout|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
+      /(?:format-suggestions|text-suggestions|property-threads|range-threads|page-reminder|editor-mentions|comment-mentions|page-subscriptions|page-threads|access-requests|review-access|public-forms|database-forms|getting-started|visibility|public-links-live|drive-browser|member-sharing-live|devices|concurrency|page-state|pages|database|database-notices|database-scheduled|database-automations|database-row-repeat|database-options|database-fields|database-locations|database-files|database-sources|database-relations|database-dashboard|chart-creator|wiki|database-feed|database-map|database-charts|database-calendar|database-cards|database-groups|database-views|database-actions|database-calculations|database-inline|database-order|database-records|database-assignees|database-rows|database-columns|database-access|database-copy|properties|structure|synced|layout|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

@@ -94,6 +94,14 @@ pub struct SavedVersion {
     pub thread_seq: i64,
 }
 
+/// 소유자를 제외하고 문서를 열 수 있는 공유 회원과 각 기간의 고유 열람 인원.
+pub struct Readership {
+    pub eligible: i64,
+    pub last_24_hours: i64,
+    pub last_7_days: i64,
+    pub last_30_days: i64,
+}
+
 pub struct VersionPreview {
     pub lines: Vec<VersionLine>,
     pub changes: Option<VersionCounts>,
@@ -1294,6 +1302,7 @@ pub trait DocsRepository: Send + Sync {
         access: DocumentAccess,
         change: Option<Subscription>,
     ) -> Result<Subscription, DomainError>;
+    async fn readership(&self, access: DocumentAccess) -> Result<Readership, DomainError>;
     async fn versions(&self, access: DocumentAccess) -> Result<VersionHistory, DomainError>;
     async fn review_paragraph(
         &self,

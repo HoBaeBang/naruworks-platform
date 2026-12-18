@@ -78,8 +78,8 @@ mod guide;
 #[path = "docs_versions.rs"]
 mod versions;
 use naru_core::application::docs::{
-    ParagraphReview, RestoreParagraph, SavedVersion, VersionCounts, VersionHistory, VersionLine,
-    VersionPreview,
+    ParagraphReview, Readership, RestoreParagraph, SavedVersion, VersionCounts, VersionHistory,
+    VersionLine, VersionPreview,
 };
 #[path = "docs_home.rs"]
 mod home;
@@ -642,6 +642,42 @@ impl DocsRepository for PgDocsRepository {
         let state = subscriptions::configure(&mut tx, access, change).await?;
         tx.commit().await.map_err(db_error)?;
         Ok(state)
+    }
+
+    async fn readership(&self, access: DocumentAccess) -> Result<Readership, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let (file, head) = self.authorize_document(&mut tx, access, false).await?;
+        if !head.is_owner {
+            return Err(unavailable());
+        }
+        // 공유는 파일·회원별 한 건, 최근 열기는 문서·회원별 한 건이다.
+        // 행·열 제한은 문서 자체의 열람권을 부여하거나 없애지 않는다.
+        let counts = sqlx::query(
+            "SELECT count(*) AS eligible,
+                    count(*) FILTER (WHERE v.opened_at >= $4::timestamptz - interval '24 hours') AS day,
+                    count(*) FILTER (WHERE v.opened_at >= $4::timestamptz - interval '168 hours') AS week,
+                    count(*) FILTER (WHERE v.opened_at >= $4::timestamptz - interval '720 hours') AS month
+             FROM member_file_shares s
+             JOIN members m ON m.id=s.grantee_member_id
+             LEFT JOIN docs_visits v ON v.document_id=$2 AND v.member_id=m.id
+                AND v.opened_at>=s.created_at AND v.opened_at<=$4::timestamptz
+             WHERE s.file_id=$1 AND m.id<>$3 AND NOT m.suspended AND m.withdrawn_at IS NULL
+               AND (s.role='edit' OR s.download_allowed)",
+        )
+        .bind(file)
+        .bind(access.document_id)
+        .bind(access.member_id)
+        .bind(self.clock.now())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(Readership {
+            eligible: counts.get("eligible"),
+            last_24_hours: counts.get("day"),
+            last_7_days: counts.get("week"),
+            last_30_days: counts.get("month"),
+        })
     }
 
     async fn versions(&self, access: DocumentAccess) -> Result<VersionHistory, DomainError> {

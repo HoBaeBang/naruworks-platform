@@ -270,6 +270,13 @@ export PATH="$PWD/target/ff-tools/bin:$PATH"
 4. 새 버전을 발행할 때 현재 버전을 제외하고 최근 10개 또는 30일 범위를 벗어난 이전 패키지를 정리한다. 삭제된 버전과 발행하지 못한 임시 객체는 대기열에서 정리한다. 임시 객체에는 한 시간의 유예를 둔다.
 5. 편집 화면의 `복원 ZIP`은 `GET /api/v1/drive/files/{fileId}/download`를 사용한다. 서비스가 공개 상태이고 최신 승인 순번과 제목이 일치할 때만 소유자에게 `.naru-meta.zip`을 전달한다. 저장 중·보류 중에는 버튼을 비활성화한다. ZIP을 다시 가져와 기존 문서로 복원하는 작업은 후속 범위다.
 
+**소유자 문서 조회 분석 (`DOC-C3`)**
+
+1. `GET /api/v1/docs/documents/{id}/readership`은 [문서 API](../crates/naru-http/src/routes/docs.rs)의 `PollingSession`과 `no-store`를 사용한다. [저장소](../crates/naru-adapters/src/persistence/docs_repo.rs)에서 세션·회원·서비스·문서·파일과 상위 폴더 상태 및 소유권을 확인한다. 문서를 열 수 없거나 소유자가 아니면 404다.
+2. `member_file_shares`와 `members`에서 현재 열 수 있는 공유 회원을 고른다. 소유자·정지·탈퇴 회원을 제외하고 편집 권한 또는 다운로드 허용이 필요하다. 행·열 제한은 해당 데이터에 적용한다. 문서 단위 집계는 페이지·행·열을 조회하지 않는다.
+3. 기존 회원·문서별 `docs_visits.opened_at`이 현재 공유의 `created_at` 이상이고 서버 기준 시각 이하여야 열람 인원에 포함한다. 단일 기준 시각에서 거슬러 24·168·720시간 전 경계를 각각 포함한다. 공유 회원 수 `eligible`과 각 기간의 고유 회원 수 `last24Hours`, `last7Days`, `last30Days` 네 정수만 반환한다. 새 열람 기록·DB 이행·보관 정책 변경은 없다. `afterSeq`, 드라이브 트리, 버전 기록과 이 집계 요청은 열기 시각이나 유휴 기한을 갱신하지 않는다.
+4. [조회 분석 대화상자](../web/src/docs/Readership.tsx)가 열린 동안 10초 간격으로 다시 확인한다. 처음 표시하거나 수치가 달라지면 공유가 바뀌었는지 재조회하고, 기존 카탈로그 확인 경로로 세션을 대조한다. 숨김·닫기·새로고침·기기 세션 교체 시 이전 응답을 폐기한다. 실패하면 수치를 지운다.
+
 **소유자 버전 기록과 읽기 전용 미리보기 (`DOC-C3`)**
 
 1. [이력 API](../crates/naru-http/src/routes/docs_versions.rs)는 `PollingSession`과 `no-store`를 사용한다. [저장소](../crates/naru-adapters/src/persistence/docs_versions.rs)가 세션·회원·서비스와 파일 및 상위 폴더의 활성 상태, 문서 소유권을 검사한다. 보기·댓글·편집 공유에는 이력을 제공하지 않는다.

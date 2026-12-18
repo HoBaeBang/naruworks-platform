@@ -369,6 +369,19 @@ async fn verify_restore_paragraph(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_readership() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_readership).await;
+}
+async fn verify_readership(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Readership).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_versions() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
@@ -855,6 +868,7 @@ enum Suite {
     DatabaseAssignees,
     DatabaseRows,
     Versions,
+    Readership,
     RestoreParagraph,
     DriveOutline,
     RowConflictCopy,
@@ -1083,6 +1097,9 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     } else {
         app
     };
+    if matches!(suite, Suite::Readership) {
+        super::readership::seed(pool, &key, doc, file).await;
+    }
     if matches!(suite, Suite::Versions | Suite::RestoreParagraph) {
         super::versions::seed(pool, &app, &owner, doc, [fixture.a, fixture.b], &store).await;
     }
@@ -1249,8 +1266,9 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     config["editorMentions"] = json!(matches!(suite, Suite::EditorMentions));
     config["commentMentions"] = json!(matches!(suite, Suite::CommentMentions));
     config["liveCursors"] = json!(matches!(suite, Suite::LiveCursors));
-    if matches!(suite, Suite::Versions) {
-        config["versions"] = json!(true);
+    if matches!(suite, Suite::Versions | Suite::Readership) {
+        config["versions"] = json!(matches!(suite, Suite::Versions));
+        config["readership"] = json!(matches!(suite, Suite::Readership));
         config["otherDevice"] = json!(Client::new(pool, &key, owner.member).await.cookie);
     }
     config["restoreParagraph"] = json!(matches!(suite, Suite::RestoreParagraph));
@@ -1322,6 +1340,19 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         std::fs::remove_dir_all(root).unwrap();
     }
     assert!(status.success(), "브라우저 통합 검사 실패");
+    if matches!(suite, Suite::Readership) {
+        let data: (i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM docs_visits WHERE document_id=$1),
+            (SELECT count(*) FROM docs_changes WHERE document_id=$1),
+            (SELECT count(*) FROM docs_packages WHERE document_id=$1)",
+        )
+        .bind(doc)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(data, (4, 0, 1));
+        return;
+    }
     if matches!(suite, Suite::Versions | Suite::RestoreParagraph) {
         let data: (i64, i64, i64, i64, String) = sqlx::query_as(
             "SELECT d.head_seq,d.thread_seq,(SELECT count(*) FROM docs_changes),

@@ -1,0 +1,88 @@
+.readership-open,
+.readership button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  border-radius: 10px;
+  padding: 7px 11px;
+  color: var(--nw-accent-text);
+  font-weight: 600;
+  background: var(--nw-bg-accent-soft);
+}
+.readership-open:hover,
+.readership button:hover {
+  background: var(--nw-bg-selected);
+}
+.readership {
+  display: grid;
+  gap: 22px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.readership-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--nw-bg-sidebar);
+  color: var(--nw-text-secondary);
+  border-radius: 14px;
+  padding: 12px 12px 12px 16px;
+  font-size: 14px;
+}
+.readership-summary span {
+  flex: 1;
+}
+.readership-summary strong {
+  color: var(--nw-text-primary);
+  font-size: 20px;
+  white-space: nowrap;
+}
+.readership h3 {
+  font-size: 16px;
+  font-weight: 650;
+}
+.readership dl > div {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+}
+.readership dd {
+  font-weight: 650;
+  color: var(--nw-accent-text);
+}
+.readership-bar {
+  grid-column: 1 / -1;
+  background: var(--nw-bg-accent-soft);
+  height: 9px;
+  border-radius: 8px;
+}
+.readership-bar span {
+  display: block;
+  background: var(--nw-accent-text);
+  border-radius: inherit;
+  height: 100%;
+}
+.readership-note {
+  font-size: 13px;
+  color: var(--nw-text-secondary);
+  border-top: 1px solid var(--nw-border-subtle);
+  padding-top: 16px;
+}
+.readership [role='status'] button {
+  margin-top: 10px;
+}
+@media (max-width: 700px) {
+  .readership-open,
+  .readership button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  dialog:has(.readership) {
+    padding: 18px;
+  }
+}

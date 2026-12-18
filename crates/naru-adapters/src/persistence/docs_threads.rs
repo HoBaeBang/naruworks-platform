@@ -125,23 +125,17 @@ impl PgDocsRepository {
         Ok(policy)
     }
 
-    pub(super) async fn find_comment_members(
-        &self,
+    async fn mention_target(
+        tx: &mut Transaction<'_, Postgres>,
         a: DocumentAccess,
+        policy: &Policy,
         property: Option<Uuid>,
         thread: Option<Uuid>,
-        name: &str,
-    ) -> Result<Vec<naru_core::application::docs::AssigneeChoice>, DomainError> {
-        let mut tx = self.pool.begin().await.map_err(db_error)?;
-        let policy = self.thread_policy(&mut tx, a, false).await?;
-        if !policy.can_write {
-            return Err(forbidden());
-        }
-        let name = name.trim();
-        if !properties::assignees::valid_name(name) || (property.is_some() && thread.is_some()) {
+    ) -> Result<Option<Uuid>, DomainError> {
+        if property.is_some() && thread.is_some() {
             return Err(DomainError::Unprocessable {
-                code: "INVALID_COMMENT_SEARCH",
-                message: "표시 이름 전체와 댓글 대상을 확인하세요.".into(),
+                code: "INVALID_COMMENT_TARGET",
+                message: "댓글 대상을 한 곳만 선택하세요.".into(),
             });
         }
         let property = if let Some(id) = thread {
@@ -152,7 +146,7 @@ impl PgDocsRepository {
             .bind(a.document_id)
             .bind(id)
             .bind(a.page_id)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await
             .map_err(db_error)?
             .ok_or_else(unavailable)?;
@@ -166,6 +160,46 @@ impl PgDocsRepository {
             policy.check(property)?;
             property
         };
+        Ok(property)
+    }
+
+    pub(super) async fn preview_editors(
+        &self,
+        a: DocumentAccess,
+        property: Option<Uuid>,
+        thread: Option<Uuid>,
+    ) -> Result<String, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let policy = self.thread_policy(&mut tx, a, false).await?;
+        if !policy.owner || !policy.can_write {
+            return Err(forbidden());
+        }
+        let property = Self::mention_target(&mut tx, a, &policy, property, thread).await?;
+        let (choice, _) = comment_mentions::editors(&mut tx, a, property, thread).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(choice)
+    }
+
+    pub(super) async fn find_comment_members(
+        &self,
+        a: DocumentAccess,
+        property: Option<Uuid>,
+        thread: Option<Uuid>,
+        name: &str,
+    ) -> Result<Vec<naru_core::application::docs::AssigneeChoice>, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let policy = self.thread_policy(&mut tx, a, false).await?;
+        if !policy.can_write {
+            return Err(forbidden());
+        }
+        let name = name.trim();
+        if !properties::assignees::valid_name(name) {
+            return Err(DomainError::Unprocessable {
+                code: "INVALID_COMMENT_SEARCH",
+                message: "표시 이름 전체와 댓글 대상을 확인하세요.".into(),
+            });
+        }
+        let property = Self::mention_target(&mut tx, a, &policy, property, thread).await?;
         let items = comment_mentions::search(&mut tx, a, property, thread, name).await?;
         tx.commit().await.map_err(db_error)?;
         Ok(items)
@@ -184,12 +218,18 @@ impl PgDocsRepository {
             if !can_write {
                 return Err(forbidden());
             }
+            if !policy.owner
+                && matches!(&action,Action::Create{mention:Some(c),..}|Action::Reply{mention:Some(c),..} if c.starts_with("editors:"))
+            {
+                return Err(forbidden());
+            }
             action.validate()?;
             apply(&mut tx, a, id, action, &policy).await?;
         }
         let threads = load(&mut tx, a, &policy).await?;
         tx.commit().await.map_err(db_error)?;
         Ok(ThreadPage {
+            can_mention_editors: policy.owner && can_write,
             head_seq: seq,
             writable_properties: policy.writable,
             can_write,
@@ -379,29 +419,31 @@ async fn apply(
             } else {
                 thread
             };
-            let recipient = if let Some(choice) = mention {
-                Some(comment_mentions::resolve(tx, a, thread, target, &choice).await?)
+            let group = mention.as_ref().is_some_and(|c| c.starts_with("editors:"));
+            let recipients = if let Some(choice) = mention {
+                comment_mentions::resolve(tx, a, thread, target, &choice).await?
             } else {
-                None
+                Vec::new()
             };
             sqlx::query(
-                "INSERT INTO docs_thread_comments(document_id,thread_id,id,author_id,body,mentioned)
-                 VALUES ($1,$2,$3,$4,$5,$6)",
+                "INSERT INTO docs_thread_comments(document_id,thread_id,id,author_id,body,mentioned,editor_mention)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7)",
             )
             .bind(doc)
             .bind(thread)
             .bind(comment)
             .bind(a.member_id)
             .bind(text)
-            .bind(recipient.is_some())
+            .bind(!recipients.is_empty()).bind(group)
             .execute(&mut **tx)
             .await
             .map_err(db_error)?;
-            if let Some(member) = recipient {
-                sqlx::query("INSERT INTO docs_comment_mentions(document_id,comment_id,recipient_id) VALUES ($1,$2,$3)")
-                    .bind(doc).bind(comment).bind(member).execute(&mut **tx).await.map_err(db_error)?;
+            if !recipients.is_empty() {
+                sqlx::query("INSERT INTO docs_comment_mentions(document_id,comment_id,recipient_id,editor_mention)
+                    SELECT $1,$2,unnest($3::uuid[]),$4")
+                    .bind(doc).bind(comment).bind(&recipients).bind(group).execute(&mut **tx).await.map_err(db_error)?;
             }
-            subscriptions::deliver(tx, a, thread, comment, recipient).await?;
+            subscriptions::deliver(tx, a, thread, comment, &recipients).await?;
         }
         Action::React {
             comment,
@@ -487,7 +529,7 @@ async fn load(
     policy: &Policy,
 ) -> Result<Vec<Thread>, DomainError> {
     let rows = sqlx::query(
-        "SELECT t.id,t.version,t.resolved,t.property_id,t.property_deleted,c.id AS comment_id,c.body,c.mentioned,
+        "SELECT t.id,t.version,t.resolved,t.property_id,t.property_deleted,c.id AS comment_id,c.body,c.mentioned,c.editor_mention,
                 EXISTS(SELECT 1 FROM docs_comment_mentions n WHERE n.document_id=c.document_id
                     AND n.comment_id=c.id AND n.recipient_id=$3) AS mentioned_me,
                 t.anchor_state,t.anchor_block_id,t.anchor_start,t.anchor_end,b.body AS selected_body,
@@ -552,6 +594,7 @@ async fn load(
             id: comment_id,
             mine,
             mentioned: row.get("mentioned"),
+            editor_mention: row.get("editor_mention"),
             mentioned_me: row.get("mentioned_me"),
             text: row.get("body"),
             author: row

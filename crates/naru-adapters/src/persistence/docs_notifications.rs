@@ -164,7 +164,7 @@ pub(super) async fn read(
         page_id: row.get("page_id"),
         comment_id: row.get("comment_id"),
     };
-    let update = if row.get::<&str, _>("kind") == "mention" {
+    let update = if matches!(row.get::<&str, _>("kind"), "mention" | "editorMention") {
         "UPDATE docs_comment_mentions SET read_at=COALESCE(read_at,clock_timestamp()) WHERE document_id=$1 AND id=$2"
     } else if target.comment_id.is_some() {
         "UPDATE docs_comment_notifications SET read_at=COALESCE(read_at,clock_timestamp()) WHERE document_id=$1 AND id=$2"

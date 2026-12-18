@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AtSign, X } from 'lucide-react';
-import { change } from '../api';
+import { AtSign, Users, X } from 'lucide-react';
+import { ApiError, change } from '../api';
 import type { AssigneeChoice } from './editor';
 
 export type MentionTarget = {
+  editors: boolean;
   sessionId: string;
   documentId: string;
   pageId?: string;
@@ -28,12 +29,20 @@ export function CommentMention({
   const [name, type] = useState('');
   const [items, list] = useState<AssigneeChoice[]>();
   const [failed, fail] = useState(false);
+  const [empty, noEditors] = useState(false);
+  const group = selected?.choice.startsWith('editors:');
+  const title = l('공유 편집자', 'Shared editors');
+  const scope = l(
+    '이 댓글을 읽을 수 있는 현재 공유 편집자 모두에게 알립니다. 보기 회원은 제외합니다.',
+    'Notify all current shared editors who can read this comment. Viewers are excluded.',
+  );
   const [busy, pending] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   const valid = name.trim().length > 0 && !/[@＠]/.test(name);
-  async function search() {
-    if (!valid || disabled || busy) return;
+  async function search(editors = false) {
+    if ((editors ? !target.editors : !valid) || disabled || busy) return;
+    noEditors(false);
     const controller = new AbortController();
     request.current = controller;
     pending(true);
@@ -44,19 +53,25 @@ export function CommentMention({
       const path =
         '/docs/documents/' +
         documentId +
-        '/threads/mention-choices' +
+        (editors ? '/threads/editor-mention' : '/threads/mention-choices') +
         (pageId ? '?pageId=' + pageId : '');
       const response = await change(sessionId, path, {
         method: 'POST',
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(7000)]),
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), propertyId, threadId }),
+        body: JSON.stringify({ name: editors ? undefined : name.trim(), propertyId, threadId }),
       });
       const data = await response.json();
       if (data.sessionId !== sessionId) throw new Error('SESSION_CHANGED');
-      if (!controller.signal.aborted) list(data.items);
-    } catch {
-      if (!controller.signal.aborted) fail(true);
+      if (!controller.signal.aborted) {
+        if (editors) choose({ label: title, choice: data.choice });
+        else list(data.items);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        if (error instanceof ApiError && error.code === 'NO_SHARED_EDITORS') noEditors(true);
+        else fail(true);
+      }
     } finally {
       if (!controller.signal.aborted) pending(false);
     }
@@ -64,11 +79,16 @@ export function CommentMention({
 
   return (
     <fieldset disabled={disabled} className="thread-mention">
-      <legend>{l('회원 한 명 멘션', 'Mention one person')}</legend>
+      <legend>
+        {target.editors
+          ? l('멘션 대상', 'Mention recipient')
+          : l('회원 한 명 멘션', 'Mention one person')}
+      </legend>
       {selected ? (
         <div>
           <strong>
-            <AtSign size={15} aria-hidden /> {selected.label}
+            {group ? <Users size={16} aria-hidden /> : <AtSign size={15} aria-hidden />}{' '}
+            {group ? title : selected.label}
           </strong>
           <button type="button" onClick={() => choose()}>
             <X size={15} aria-hidden />
@@ -77,6 +97,20 @@ export function CommentMention({
         </div>
       ) : (
         <>
+          {target.editors && (
+            <section className="mention-editors">
+              <button type="button" disabled={busy} onClick={() => void search(true)}>
+                <Users size={16} aria-hidden />
+                {title}
+              </button>
+              <p>{scope}</p>
+              {empty && (
+                <p role="status">
+                  {l('알림을 받을 공유 편집자가 없습니다.', 'No eligible shared editors.')}
+                </p>
+              )}
+            </section>
+          )}
           <p>
             {l(
               '이 댓글을 읽을 수 있는 회원의 표시 이름 전체로 찾습니다. 동명이인은 코드를 확인하세요.',
@@ -95,6 +129,7 @@ export function CommentMention({
                 pending(false);
                 list(undefined);
                 fail(false);
+                noEditors(false);
                 type(e.target.value);
               }}
               onKeyDown={(e) => {
@@ -126,10 +161,8 @@ export function CommentMention({
         </>
       )}
       <small>
-        {l(
-          '선택한 회원에게 알립니다. 공유 권한은 바뀌지 않습니다.',
-          'Only the selected person gets a mention. Sharing permissions stay the same.',
-        )}
+        {group && scope + ' '}
+        {l('공유 권한은 바뀌지 않습니다.', 'Sharing permissions stay the same.')}
       </small>
     </fieldset>
   );

@@ -33,7 +33,7 @@ export async function toc(page, address, step, reader) {
   await text(0).focus();
   await page.keyboard.press('/');
   for (const query of ['목차', 'table of contents', 'toc']) {
-    await page.getByRole('searchbox').fill(query);
+    await page.getByRole('searchbox', { name: '블록 검색' }).fill(query);
     await expect(item('목차')).toHaveAttribute('data-active', 'true');
   }
   await page.keyboard.press('Enter');

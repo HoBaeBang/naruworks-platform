@@ -428,6 +428,17 @@ async fn verify_versions(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_tree_filter() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    super::isolated(verify_tree_filter).await;
+}
+
+async fn verify_tree_filter(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::TreeFilter).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_drive_outline() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
@@ -906,6 +917,7 @@ enum Suite {
     RetainedView,
     PublicReading,
     RestoreParagraph,
+    TreeFilter,
     DriveOutline,
     RowConflictCopy,
     ConflictCopy,
@@ -1086,11 +1098,14 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     }
     if matches!(
         suite,
-        Suite::ConflictCopy | Suite::RowConflictCopy | Suite::DriveOutline
+        Suite::ConflictCopy | Suite::RowConflictCopy | Suite::DriveOutline | Suite::TreeFilter
     ) {
         sqlx::query("INSERT INTO member_settings(member_id,language,theme) VALUES($1,'en','dark')")
             .bind(
-                if matches!(suite, Suite::RowConflictCopy | Suite::DriveOutline) {
+                if matches!(
+                    suite,
+                    Suite::RowConflictCopy | Suite::DriveOutline | Suite::TreeFilter
+                ) {
                     guest.member
                 } else {
                     owner.member
@@ -1162,7 +1177,8 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         super::versions::seed(pool, &app, &owner, doc, [fixture.a, fixture.b], &store).await;
     }
     let mut guide_file: Option<Uuid> = None;
-    if matches!(suite, Suite::DriveOutline) {
+    let mut guide_doc = None;
+    if matches!(suite, Suite::DriveOutline | Suite::TreeFilter) {
         let (status, guide) = owner
             .request(
                 &app,
@@ -1172,6 +1188,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             .await;
         assert_eq!(status, 200);
         let id: Uuid = serde_json::from_value(guide["documentId"].clone()).unwrap();
+        guide_doc = Some(id);
         guide_file = Some(
             sqlx::query_scalar(
                 "INSERT INTO member_file_shares(file_id,grantee_member_id,role,download_allowed)
@@ -1351,6 +1368,9 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     config["restoreParagraph"] = json!(matches!(suite, Suite::RestoreParagraph));
     if let Some(guide_file) = guide_file {
         config["driveOutline"] = json!(guide_file);
+        if matches!(suite, Suite::TreeFilter) {
+            config["treeFilter"] = json!(guide_doc);
+        }
         config["otherDevice"] = json!(Client::new(pool, &key, owner.member).await.cookie);
     }
     config["rowConflictCopy"] = json!(matches!(suite, Suite::RowConflictCopy));
@@ -1475,7 +1495,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         );
         return;
     }
-    if matches!(suite, Suite::DriveOutline) {
+    if matches!(suite, Suite::DriveOutline | Suite::TreeFilter) {
         let counts: (i64, i64, i64) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM drive_items WHERE kind='file'),
             (SELECT count(*) FROM docs_documents), (SELECT count(*) FROM member_file_shares)",

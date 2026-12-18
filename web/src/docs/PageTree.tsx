@@ -4,6 +4,7 @@ import { ChevronRight, Copy, Database, FileText, FolderInput, PanelLeft, Pencil,
 import { Modal } from '../Common';
 import { Notifications } from './Notifications';
 import { MyTasks } from './Sprints';
+import { PageFilter } from './PageFilter';
 import { PageActions } from './PageActions';
 import type { Page, PageControls } from './editor';
 import './pages.css';
@@ -170,7 +171,16 @@ export function PageTree({ linked, documentId, title, pageId, view, ready, clear
             documentId={documentId} pages={view.pages} />}
           {!view.checkingColumns && <Notifications key={[documentId, view.sessionId, view.rowSeq, view.columnSeq].join('-')}
             documentId={documentId} pageId={pageId} rootTitle={title} view={view} ready={ready} />}
-          <ul>{row(root, 0)}</ul>
+          <PageFilter
+            key={documentId + view.sessionId}
+            root={root}
+            current={current}
+            branches={children}
+            href={href}
+            checking={Boolean(view.checkingColumns) || !ready}
+          >
+            <ul>{row(root, 0)}</ul>
+          </PageFilter>
         </nav>
       )}
       <div className="doc-path">

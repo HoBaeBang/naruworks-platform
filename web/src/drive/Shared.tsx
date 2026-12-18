@@ -3,7 +3,7 @@ import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { FilePenLine, Download, Eye, Users } from 'lucide-react';
-import { RetainedView } from './RetainedView';
+import { DocumentView } from './DocumentView';
 import { FileRow } from './FileRow';
 import { Feedback, Modal } from '../Common';
 import { get, change, ApiError } from '../api';
@@ -39,6 +39,10 @@ export function supportsEdit(file: Item) {
     /^(text\/|application\/(json|xml)(;|$))/i.test(file.mimeType ?? '')
   );
 }
+function limitedView(file: Received) {
+  return file.retainedView || (file.effectiveRole === 'view' && !file.downloadAllowed);
+}
+
 function editable(file: Received) {
   return (
     file.effectiveRole === 'edit' &&
@@ -73,7 +77,7 @@ export function Shared({ scope }: { scope: DriveScope }) {
   const denied = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
   const selected = files.find((f) => f.fileId === id);
   useEffect(() => {
-    if (id && query.isSuccess && (!selected || (selected.documentId && !selected.retainedView)))
+    if (id && query.isSuccess && (!selected || (selected.documentId && !limitedView(selected))))
       select(null);
   }, [id, query.isSuccess, selected]);
   return (
@@ -120,7 +124,7 @@ export function Shared({ scope }: { scope: DriveScope }) {
                     scope={scope}
                     canOpen={file.downloadAllowed}
                     onClick={() =>
-                      file.documentId && !file.retainedView
+                      file.documentId && !limitedView(file)
                         ? navigate('/docs/' + file.documentId)
                         : select(file.fileId)
                     }
@@ -161,16 +165,19 @@ export function Shared({ scope }: { scope: DriveScope }) {
       {!denied &&
         selected &&
         (selected.documentId ? (
-          selected.retainedView && (
+          limitedView(selected) && (
             <Modal title={t('public.viewOnly')} close={() => select(null)}>
               {scope.docsVisible ? (
-                <RetainedView
-                  key={scope.sessionId + selected.documentId}
+                <DocumentView
+                  key={scope.sessionId + selected.documentId + String(selected.retainedView)}
+                  retained={selected.retainedView}
                   scope={scope}
                   documentId={selected.documentId}
                 />
               ) : (
-                <Feedback text={t('share.retainedDenied')} />
+                <Feedback
+                  text={t(selected.retainedView ? 'share.retainedDenied' : 'share.screenDenied')}
+                />
               )}
             </Modal>
           )

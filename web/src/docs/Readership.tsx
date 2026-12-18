@@ -107,7 +107,7 @@ function Readership({ documentId, scope: { sessionId, expire } }: Props) {
     <div className="readership">
       <div className="readership-summary">
         <span>
-          {en ? 'Members who can open the document now' : '현재 문서를 열 수 있는 공유 회원'}
+          {en ? 'Members who can open the original document' : '현재 원문을 열 수 있는 공유 회원'}
         </span>
         {counts && (
           <strong>
@@ -139,12 +139,12 @@ function Readership({ documentId, scope: { sessionId, expire } }: Props) {
       ) : !counts.eligible ? (
         <p role="status">
           {en
-            ? 'No shared members can currently open this document.'
-            : '현재 이 문서를 열 수 있는 공유 회원이 없습니다.'}
+            ? 'No shared members can currently open the original document.'
+            : '현재 원문을 열 수 있는 공유 회원이 없습니다.'}
         </p>
       ) : (
         <div aria-live="polite">
-          <h3>{en ? 'Members who opened this document' : '문서를 연 회원 수'}</h3>
+          <h3>{en ? 'Members who opened the original document' : '원문을 연 회원 수'}</h3>
           <dl>
             <Period
               name={en ? 'Last 24 hours' : '최근 24시간'}
@@ -166,8 +166,8 @@ function Readership({ documentId, scope: { sessionId, expire } }: Props) {
       )}
       <p className="readership-note">
         {en
-          ? 'The owner is excluded. Each member counts once per period based on when they last opened the document since sharing began. The periods overlap.'
-          : '소유자는 제외합니다. 현재 공유가 시작된 뒤 여러 번 열어도 회원별 마지막 열기만 반영합니다. 각 기간은 서로 겹칩니다.'}
+          ? 'The owner and screen-only views are excluded. Each member counts once per period based on when they last opened the document since sharing began. The periods overlap.'
+          : '소유자와 화면용 보기만 이용한 경우는 제외합니다. 현재 공유가 시작된 뒤 여러 번 열어도 회원별 마지막 열기만 반영합니다. 각 기간은 서로 겹칩니다.'}
       </p>
     </div>
   );

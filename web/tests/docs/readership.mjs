@@ -36,6 +36,8 @@ export async function readership(owner, guest, address, file, member, step, swit
   const open = button('문서 조회 분석');
   const refresh = button('조회 분석 새로고침');
   await open.press('Enter');
+  await expect(panel).toContainText('현재 원문을 열 수 있는 공유 회원');
+  await expect(panel).toContainText('화면용 보기');
   await expect(total).toHaveText('4명');
   await expect(counts).toHaveText(['0명', '1명', '2명']);
   await guest.goto(address);

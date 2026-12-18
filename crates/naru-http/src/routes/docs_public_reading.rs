@@ -1,6 +1,6 @@
 use super::*;
 use axum::Extension;
-use naru_core::application::docs::reading::Change;
+use naru_core::application::docs::reading::{Change, ViewMode};
 use std::{
     collections::HashMap,
     sync::Mutex,
@@ -17,8 +17,31 @@ pub async fn retained_view(
     Path(id): Path<Uuid>,
     Query(query): Query<ReadCheckQuery>,
 ) -> Result<Response, ApiError> {
+    member_view(state, session, id, ViewMode::Retained, query.check).await
+}
+
+#[utoipa::path(get,path="/api/v1/docs/documents/{id}/screen-view",tag="docs",
+    params(("id"=Uuid,Path),("check"=Option<bool>,Query,description="본문 없이 권한과 변경 여부만 다시 확인")),
+    responses((status=200,description="다운로드 금지 보기 회원의 첫 화면 제한 보기"),
+              (status=401,description="로그인 필요"),(status=404,description="열 수 없는 문서")))]
+pub async fn screen_view(
+    State(state): State<AppState>,
+    session: PollingSession,
+    Path(id): Path<Uuid>,
+    Query(query): Query<ReadCheckQuery>,
+) -> Result<Response, ApiError> {
+    member_view(state, session, id, ViewMode::NoDownload, query.check).await
+}
+
+async fn member_view(
+    state: AppState,
+    session: PollingSession,
+    id: Uuid,
+    mode: ViewMode,
+    check: bool,
+) -> Result<Response, ApiError> {
     let view = repository(state, &session.request_id)?
-        .retained_view(&session.context.session, id, query.check)
+        .member_view(&session.context.session, id, mode, check)
         .await
         .map_err(|e| ApiError::from_domain(e, session.request_id))?;
     Ok(public_result(

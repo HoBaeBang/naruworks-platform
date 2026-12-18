@@ -140,7 +140,15 @@ fn router_with_admin(
     store: LocalObjectStore,
     admin: Option<Uuid>,
 ) -> Router {
-    let clock = Arc::new(SystemClock);
+    router_with_clock(pool, key, store, admin, Arc::new(SystemClock))
+}
+fn router_with_clock(
+    pool: &PgPool,
+    key: &str,
+    store: LocalObjectStore,
+    admin: Option<Uuid>,
+    clock: Arc<dyn naru_core::application::ports::Clock>,
+) -> Router {
     build_router(AppState {
         auth_service: Some(Arc::new(AuthService::new(
             Arc::new(PgAuthRepository::new(pool.clone())),
@@ -1365,6 +1373,8 @@ async fn docs_wiki() {
 #[path = "docs/drive_outline.rs"]
 mod drive_outline;
 
+#[path = "docs/readership.rs"]
+mod readership;
 #[path = "docs/restore_paragraph.rs"]
 mod restore_paragraph;
 #[path = "docs/versions.rs"]

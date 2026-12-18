@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ApiError, change, get } from '../api';
 import { Feedback } from '../Common';
+import { ReadershipButton } from './Readership';
 import { VersionsButton } from './Versions';
 import { Presence } from './Presence';
 import { ThreadButton } from './PageThreads';
@@ -639,6 +640,9 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
               ),
             }}
           />
+        )}
+        {doc?.isOwner && !inactive && (
+          <ReadershipButton key={'readership-' + locationKey} documentId={id} scope={scope} />
         )}
         {doc?.isOwner && (
           <PackageDownload

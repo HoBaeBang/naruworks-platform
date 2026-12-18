@@ -659,6 +659,41 @@ async fn access_members(
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response())
 }
 
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Readership {
+    eligible: i64,
+    last_24_hours: i64,
+    last_7_days: i64,
+    last_30_days: i64,
+}
+
+#[utoipa::path(get, path="/api/v1/docs/documents/{id}/readership", tag="docs",
+    params(("id" = Uuid, Path, description = "문서 ID")),
+    responses((status=200, body=Readership, description="지금 열 수 있는 공유 회원 수와 최근 24시간·7일·30일에 연 고유 회원 수. 소유자 제외"),
+              (status=401, description="로그인 필요"), (status=403, description="회원 권한 부족"),
+              (status=404, description="열 수 없는 문서 또는 소유자 아님")))]
+pub async fn document_readership(
+    State(state): State<AppState>,
+    session: PollingSession,
+    Path(id): Path<Uuid>,
+) -> Result<Response, ApiError> {
+    let counts = repository(state, &session.request_id)?
+        .readership(access(id, &session.context))
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(Readership {
+            eligible: counts.eligible,
+            last_24_hours: counts.last_24_hours,
+            last_7_days: counts.last_7_days,
+            last_30_days: counts.last_30_days,
+        }),
+    )
+        .into_response())
+}
+
 #[utoipa::path(get, path="/api/v1/docs/documents/{id}", tag="docs",
     params(("id" = Uuid, Path, description = "문서 ID"),
            ("pageId" = Option<Uuid>, Query, description = "생략 시 루트"),

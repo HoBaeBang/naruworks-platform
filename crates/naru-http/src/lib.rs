@@ -165,6 +165,10 @@ pub fn build_router(state: AppState) -> Router {
                 .put(routes::docs::threads::set_subscription),
         )
         .route(
+            "/api/v1/docs/documents/{id}/readership",
+            get(routes::docs::document_readership),
+        )
+        .route(
             "/api/v1/docs/documents/{id}/versions",
             get(routes::docs::versions::list_versions),
         )

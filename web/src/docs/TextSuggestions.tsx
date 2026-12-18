@@ -62,6 +62,7 @@ export function SuggestionButton(props: Props) {
         className="thread-open"
         type="button"
         aria-haspopup="dialog"
+        aria-label={label}
         aria-keyshortcuts={draft ? 'Control+Alt+J Meta+Alt+J' : undefined}
         title={draft ? label + ' (Ctrl/⌘ + Alt + J)' : title}
         onMouseDown={(e) => {
@@ -70,7 +71,7 @@ export function SuggestionButton(props: Props) {
         onClick={show}
       >
         <FilePenLine size={16} aria-hidden />
-        {label}
+        {title}
       </button>
       {panel &&
         createPortal(

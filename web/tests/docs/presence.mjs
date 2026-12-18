@@ -47,16 +47,24 @@ export async function livePresence(owner, guest, mobile, address, step) {
   step('기존 연결이 닫히면 즉시 명단 제거 후 재연결');
   await press(guest, label);
   await expect(dialog(guest)).toContainText('2명 · 연결 3개');
-  await guest.evaluate(() => window.disconnectDocument());
+  // 빈 명단과 재연결 상태를 거치는 모든 프레임에서 본문의 시작 위치를 확인한다.
+  await guest.evaluate(() => {
+    const tools = document.querySelector('.doc-tools');
+    window.toolbarHeights = [tools.offsetHeight];
+    new ResizeObserver(() => window.toolbarHeights.push(tools.offsetHeight)).observe(tools);
+    window.disconnectDocument();
+  });
   await expect(dialog(guest)).toHaveCount(0);
   await press(guest, label);
   await expect(dialog(guest)).toContainText('2명 · 연결 3개');
+  expect(await guest.evaluate(() => new Set(window.toolbarHeights).size)).toBe(1);
   await guest.close();
   await expect(roster).toContainText('2명 · 연결 2개');
   await expect(panel).toContainText('2 people · 2 connections');
   await owner.keyboard.press('Escape');
   await expect(button(owner, label)).toBeFocused();
   await shot(owner, 'toolbar');
+  const height = await owner.locator('.doc-tools').evaluate((el) => el.offsetHeight);
   step('원문 공유 회수 시 양쪽 명단에서 이전 연결 제거');
   await press(owner, '회원 공유');
   await press(dialog(), '변경');
@@ -65,4 +73,5 @@ export async function livePresence(owner, guest, mobile, address, step) {
   await expect(panel).toHaveCount(0);
   await expect(button(mobile, 'People on this page')).toHaveCount(0);
   await expect(button(owner, label)).toHaveText('1');
+  expect(await owner.locator('.doc-tools').evaluate((el) => el.offsetHeight)).toBe(height);
 }

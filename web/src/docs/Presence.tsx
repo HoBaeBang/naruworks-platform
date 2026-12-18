@@ -24,7 +24,7 @@ export function Presence({ people }: { people: LivePerson[] }) {
         onClick={() => show(true)}
       >
         <UsersRound size={17} aria-hidden />
-        {people.length}
+        {people.length > 999 ? '999+' : people.length}
       </button>
       {open &&
         createPortal(

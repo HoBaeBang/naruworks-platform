@@ -124,6 +124,12 @@
 .doc-tools {
   flex-wrap: wrap;
 }
+.doc-tools > output {
+  flex: none;
+  margin-inline-start: auto;
+  min-inline-size: 7.5em;
+  text-align: end;
+}
 .package-download {
   margin-left: auto;
   position: relative;

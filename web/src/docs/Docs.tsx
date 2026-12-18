@@ -643,8 +643,10 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
             selectable={pages.canEdit || pages.canSuggest} editor={pages.canEdit}
             title={current?.title ?? doc.title} sessionId={scope.sessionId} />
         )}
-        {doc && pages && !inactive && !pages.checkingColumns && presence?.key === locationKey && (
-          <Presence people={presence.people} />
+        {doc && pages && !inactive && !pages.checkingColumns && (
+          <div className="doc-presence-slot">
+            {presence?.key === locationKey && <Presence people={presence.people} />}
+          </div>
         )}
         {doc?.isOwner && (
           <button className="doc-share" type="button" onClick={() => share(true)}>

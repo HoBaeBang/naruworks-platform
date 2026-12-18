@@ -369,6 +369,19 @@ async fn verify_restore_paragraph(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_public_reading() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_public_reading).await;
+}
+async fn verify_public_reading(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::PublicReading).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_readership() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
@@ -869,6 +882,7 @@ enum Suite {
     DatabaseRows,
     Versions,
     Readership,
+    PublicReading,
     RestoreParagraph,
     DriveOutline,
     RowConflictCopy,
@@ -1097,6 +1111,9 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     } else {
         app
     };
+    if matches!(suite, Suite::PublicReading) {
+        super::public_reading::seed(pool, doc, fixture.a, fixture.b).await;
+    }
     if matches!(suite, Suite::Readership) {
         super::readership::seed(pool, &key, doc, file).await;
     }
@@ -1266,7 +1283,11 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     config["editorMentions"] = json!(matches!(suite, Suite::EditorMentions));
     config["commentMentions"] = json!(matches!(suite, Suite::CommentMentions));
     config["liveCursors"] = json!(matches!(suite, Suite::LiveCursors));
-    if matches!(suite, Suite::Versions | Suite::Readership) {
+    config["publicReading"] = json!(matches!(suite, Suite::PublicReading));
+    if matches!(
+        suite,
+        Suite::Versions | Suite::Readership | Suite::PublicReading
+    ) {
         config["versions"] = json!(matches!(suite, Suite::Versions));
         config["readership"] = json!(matches!(suite, Suite::Readership));
         config["otherDevice"] = json!(Client::new(pool, &key, owner.member).await.cookie);
@@ -1340,6 +1361,14 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         std::fs::remove_dir_all(root).unwrap();
     }
     assert!(status.success(), "브라우저 통합 검사 실패");
+    if matches!(suite, Suite::PublicReading) {
+        let data:(i64,i64,bool)=sqlx::query_as("SELECT (SELECT count(*) FROM docs_visits WHERE document_id=$1),
+            (SELECT count(*) FROM docs_changes WHERE document_id=$1),
+            (SELECT key_digest IS NULL AND key_sealed IS NULL FROM docs_public_reading WHERE document_id=$1)")
+            .bind(doc).fetch_one(pool).await.unwrap();
+        assert_eq!(data, (2, 1, true));
+        return;
+    }
     if matches!(suite, Suite::Readership) {
         let data: (i64, i64, i64) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM docs_visits WHERE document_id=$1),

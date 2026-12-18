@@ -3,6 +3,8 @@ use crate::domain::error::DomainError;
 use async_trait::async_trait;
 #[path = "docs_forms.rs"]
 pub mod forms;
+#[path = "docs_public_reading.rs"]
+pub mod reading;
 use uuid::Uuid;
 #[path = "docs_reminders.rs"]
 pub mod reminders;
@@ -1241,6 +1243,16 @@ pub trait DocsRepository: Send + Sync {
         source: Uuid,
         change: forms::LinkChange,
     ) -> Result<forms::LinkState, DomainError>;
+    async fn reading_preview(
+        &self,
+        access: DocumentAccess,
+    ) -> Result<reading::Preview, DomainError>;
+    async fn manage_reading(
+        &self,
+        access: DocumentAccess,
+        change: reading::Change,
+    ) -> Result<forms::LinkState, DomainError>;
+    async fn public_reading(&self, digest: [u8; 32]) -> Result<reading::Text, DomainError>;
     async fn public_form(&self, digest: [u8; 32]) -> Result<forms::Form, DomainError>;
     async fn submit_public_form(
         &self,

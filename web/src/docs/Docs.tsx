@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ApiError, change, get } from '../api';
 import { Feedback } from '../Common';
+import { ReadingLinkButton } from './ReadingLink';
 import { ReadershipButton } from './Readership';
 import { VersionsButton } from './Versions';
 import { Presence } from './Presence';
@@ -580,6 +581,11 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
     if (selected !== window.history.state?.dbSource)
       window.history.replaceState({ ...window.history.state, dbSource: selected }, '');
   }, [selected]);
+  const readyForApproval = (seq: number) => Boolean(
+    synced && pages?.canEdit && pages.headSeq === seq && !pages.checkingColumns &&
+    state === '저장됨' && !rename.isPending && draft === doc?.title &&
+    !database && !conflict && presentation?.canStart()
+  );
   const paper = (
     <section className="doc-paper">
       <div className="doc-tools">
@@ -633,16 +639,16 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
           <VersionsButton key={locationKey} documentId={id} scope={scope}
             editor={{
               pageId, title: current?.title ?? doc.title,
-              ready: (seq) => Boolean(
-                synced && pages?.canEdit && pages.headSeq === seq && !pages.checkingColumns &&
-                state === '저장됨' && !rename.isPending && draft === doc.title &&
-                !database && !conflict && presentation?.canStart()
-              ),
+              ready: readyForApproval,
             }}
           />
         )}
         {doc?.isOwner && !inactive && (
           <ReadershipButton key={'readership-' + locationKey} documentId={id} scope={scope} />
+        )}
+        {doc?.isOwner && !pageId && !inactive && (
+          <ReadingLinkButton key={'reading-' + locationKey} documentId={id} scope={scope}
+            ready={readyForApproval} />
         )}
         {doc?.isOwner && (
           <PackageDownload

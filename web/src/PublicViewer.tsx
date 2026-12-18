@@ -31,6 +31,32 @@ async function read<T>(path: string, signal: AbortSignal): Promise<T> {
   return res.json();
 }
 
+export function PublicHeader({onLogin,select}:{
+  onLogin?: (event:MouseEvent)=>void;
+  select:(lang:'ko'|'en')=>void;
+}) {
+  const {t}=useTranslation();
+  return (
+      <header>
+        <Brand to="/login" onClick={onLogin} />
+        <nav className="public-nav">
+          <Link to="/login" onClick={onLogin} className="public-apps" aria-label={t('switcher')}>
+            <LayoutGrid size={18} />
+            <span>{t('switcher')}</span>
+          </Link>
+          <Link to="/login" onClick={onLogin} className="public-apps" aria-label={t('category')}>
+            <ListTree size={18} />
+            <span>{t('category')}</span>
+          </Link>
+        </nav>
+        <LanguageSwitch select={select} />
+        <Link className="drive-btn primary" to="/login" onClick={onLogin}>
+          {t('public.signIn')}
+        </Link>
+      </header>
+  );
+}
+
 export function PublicViewer({ linkKey, onLogin, children }: { linkKey: string; onLogin: () => void; children?:ReactNode }) {
   const { state } = useLocation();
   const login = (event: MouseEvent) => {
@@ -80,28 +106,10 @@ export function PublicViewer({ linkKey, onLogin, children }: { linkKey: string; 
   const allowed = meta?.downloadAllowed && view?.downloadAllowed;
   return (
     <div className="shell plain public-shell">
-      <header>
-        <Brand to="/login" onClick={login} />
-        <nav className="public-nav">
-          <Link to="/login" onClick={login} className="public-apps" aria-label={t('switcher')}>
-            <LayoutGrid size={18} />
-            <span>{t('switcher')}</span>
-          </Link>
-          <Link to="/login" onClick={login} className="public-apps" aria-label={t('category')}>
-            <ListTree size={18} />
-            <span>{t('category')}</span>
-          </Link>
-        </nav>
-        <LanguageSwitch
-          select={(lang) => {
-            sessionStorage.setItem('naru.language', lang);
-            setLanguage(lang);
-          }}
-        />
-        <Link className="drive-btn primary" to="/login" onClick={login}>
-          {t('public.signIn')}
-        </Link>
-      </header>
+      <PublicHeader onLogin={login} select={(lang) => {
+        sessionStorage.setItem('naru.language', lang);
+        setLanguage(lang);
+      }} />
       <main id="main">
         {children ?? (unavailable ? (
           <div className="link-unavailable" role="alert">

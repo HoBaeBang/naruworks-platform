@@ -1109,7 +1109,7 @@ impl SharingRepository for PgSharingRepository {
         {
             return Err(DomainError::Forbidden {
                 code: "DOCUMENT_LINK_UNAVAILABLE",
-                message: "나루닥스 문서는 아직 공개 링크를 지원하지 않습니다.".into(),
+                message: "나루닥스에서는 문서 안의 공개 읽기 링크를 이용해 주세요.".into(),
             });
         }
         let row = sqlx::query(

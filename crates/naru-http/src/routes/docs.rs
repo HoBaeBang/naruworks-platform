@@ -1,6 +1,8 @@
 use std::sync::Arc;
 #[path = "docs_presence.rs"]
 pub mod presence;
+#[path = "docs_public_reading.rs"]
+pub mod reading;
 #[path = "docs_reminders.rs"]
 pub mod reminders;
 #[path = "docs_access_requests.rs"]
@@ -2760,7 +2762,7 @@ pub async fn change_form_link(
     };
     let service = state.sharing_service.clone().ok_or_else(invalid)?;
     let action = match req.action {
-        FormLinkAction::Issue => service.issue_form_key(),
+        FormLinkAction::Issue => service.issue_link_key(),
         FormLinkAction::Revoke => LinkAction::Revoke,
         FormLinkAction::Copy => LinkAction::Copy,
     };
@@ -2778,7 +2780,7 @@ pub async fn change_form_link(
         .map_err(|e| ApiError::from_domain(e, &session.request_id))?;
     let key = result
         .sealed
-        .and_then(|sealed| service.open_form_key(&sealed));
+        .and_then(|sealed| service.open_link_key(&sealed));
     if key.is_none() && !matches!(req.action, FormLinkAction::Revoke) {
         return Err(invalid());
     }
@@ -2789,8 +2791,12 @@ pub async fn change_form_link(
         .into_response())
 }
 
-fn public_digest(headers: &HeaderMap) -> Option<[u8; 32]> {
-    let value = headers.get("x-form-link")?.to_str().ok()?;
+fn public_digest(headers: &HeaderMap, name: &'static str) -> Option<[u8; 32]> {
+    let mut values = headers.get_all(name).iter();
+    let value = values.next()?.to_str().ok()?;
+    if values.next().is_some() {
+        return None;
+    }
     (value.len() == 43
         && value
             .bytes()
@@ -2817,7 +2823,7 @@ fn public_error(status: StatusCode) -> Response {
 #[utoipa::path(get,path="/api/v1/public/forms",tag="docs",params(("X-Form-Link"=String,Header)),
     responses((status=200,description="비회원에게 허용된 질문만 조회"),(status=404,description="접근 불가")))]
 pub async fn read_public_form(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let (Some(repo), Some(digest)) = (state.docs_repo, public_digest(&headers))
+    if let (Some(repo), Some(digest)) = (state.docs_repo, public_digest(&headers, "x-form-link"))
         && let Ok(form) = repo.public_form(digest).await
     {
         return public_result(StatusCode::OK, serde_json::json!(form));
@@ -2832,7 +2838,8 @@ pub async fn submit_public_form(
     headers: HeaderMap,
     body: Result<Json<Submission>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let (Some(repo), Some(digest)) = (state.docs_repo, public_digest(&headers)) else {
+    let (Some(repo), Some(digest)) = (state.docs_repo, public_digest(&headers, "x-form-link"))
+    else {
         return public_error(StatusCode::NOT_FOUND);
     };
     let scheme = if state.cookie_secure { "https" } else { "http" };

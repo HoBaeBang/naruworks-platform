@@ -673,7 +673,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 1. [이행](../crates/naru-adapters/migrations/20261216000012_docs_notifications.sql)은 기존 규칙과 이력을 유지한다. `POST /api/v1/docs/documents/{id}/blocks`의 `database` → `saveAutomation`에 `notify`로 `creator` 또는 `assignee`를 지정한다. 후자는 속성 변경·날짜 도래에서만 허용하고 같은 원본 담당자 열의 `assigneeId`를 요구한다. 회원 ID는 받지 않는다. `fieldId`·`templateId`·`notify` 중 하나만 저장한다.
 2. [실행 처리기](../crates/naru-adapters/src/persistence/docs_automations.rs)와 날짜 도래 워커가 현재 규칙을 다시 조회한다. 등록자·원래 편집자의 권한 및 구조 잠금을 검사하고 [알림 처리기](../crates/naru-adapters/src/persistence/docs_notifications.rs)가 수신자 계정, 공유, 현재 담당 여부와 행·상위 페이지·관련 열의 접근권을 확인한다. 전달에 실패하면 규칙별 저장점으로 되돌려 원래 입력을 유지한다. 이력과 재시도는 기존 경로를 쓴다.
 3. `docs_notifications`는 원본·규칙·최초 사건·수신자별 한 건만 허용한다. 제목과 셀 값, 표시명을 저장하지 않는다. 실행 이력에 대한 지연 외래 키로 같은 거래에서 확정한다. 규칙·행·참조 열 삭제와 담당 변경 시 관련 알림을 지운다. 담당 열을 비웠다가 같은 회원을 다시 지정해도 이전 알림을 복구하지 않는다.
-4. [알림 API](../crates/naru-http/src/routes/docs.rs)의 `GET /api/v1/docs/documents/{id}/notifications?offset=0`은 세션·서비스·문서 열람권 확인 후 `docs_visible_notifications`에서 현재 회원의 공유 시점, 계정과 `docs_can_receive` 조건을 다시 검사한다. 최신순 50건의 `items`에 알림 ID, 행 페이지 ID, 조건, 시각, 읽음 상태를 담고 `unread`·`more`·`sessionId`를 반환한다. 미확인 수는 본인이 지금 볼 수 있는 전체 알림만 센다.
+4. [알림 API](../crates/naru-http/src/routes/docs.rs)의 `GET /api/v1/docs/documents/{id}/notifications?offset=0`은 세션·서비스·문서 열람권 확인 후 `docs_visible_notifications`에서 현재 회원의 공유 시점, 계정과 `docs_can_receive` 조건을 다시 검사한다. `docs_inbox`에서 댓글 알림도 합쳐 최신순 50건의 `items`에 알림 ID, 페이지 ID, 종류, 시각, 읽음 상태와 해당 시 댓글 ID를 담고 `unread`·`more`·`sessionId`를 반환한다. 미확인 수는 본인이 지금 볼 수 있는 전체 알림만 센다.
 5. `PUT /api/v1/docs/documents/{id}/notifications/{notice}/read`는 세션·CSRF와 동일한 열람 조건을 확인하고 최초 `read_at`을 유지해 `pageId`를 반환한다. 타인 또는 접근할 수 없는 알림은 404로 처리한다. 읽음은 문서 순번·복원 ZIP·자동화 실행에 관여하지 않는다. 두 응답 모두 캐시하지 않는다.
 6. [문서 알림함](../web/src/docs/Notifications.tsx)은 페이지 트리가 보이면 10초마다, 목록을 열면 2초마다 다시 조회한다. 문서 순번이 바뀌면 즉시 갱신하고 세션이 다르거나 조회가 실패하면 목록을 숨긴다. 현재 문서에서 받은 페이지 이름을 표시하고 ‘행 열기’는 읽음 응답의 페이지와 항목이 일치할 때만 미저장 이동 검사를 거쳐 원본을 연다.
 
@@ -776,6 +776,14 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 3. [서식 이행](../crates/naru-adapters/migrations/20261218000006_docs_format_suggestions.sql)은 `docs_suggestions.format`에 종류·동작과 필요한 색상만 JSONB로 보관한다. 기존 제안은 NULL이다. 본문 변화는 기존 위치 보정을 거친다. 서식만 바뀌면 같은 종류를 선택 경계에서 잘라 비교한다. 일부라도 달라지면 위치를 비우고 `changed`로 옮긴다. 다른 종류 또는 선택 바깥 변화는 새 문서 순번으로 다시 확인한 뒤 수락할 수 있다.
 4. [서식 지정·해제](../crates/naru-core/src/application/docs_inline.rs)로 등록 전과 수락 직전에 검증한다. 수락은 제안 트랜잭션 안의 저장점에서 [기존 블록 명령](../crates/naru-adapters/src/persistence/docs_blocks.rs)을 실행한다. 권한·문서 순번 재확인, 구조 순번과 변경 이력, 위키 검증 해제, 제안 처리와 재전송 기록이 함께 확정된다. 거절은 본문과 적용된 서식을 그대로 둔다. 소유자 전용 복원 ZIP은 기존 제안 형식을 유지하며 서식 제안에만 `format`을 추가한다.
 
+**4.6 페이지 댓글 구독과 알림함**
+
+1. [구독 API](../crates/naru-http/src/routes/docs_threads.rs)는 문서 아래 `GET /subscription`으로 현재 회원의 `enabled`·`version`·`sessionId`를 반환한다. 하위·행 페이지에는 `pageId`를 지정하고 루트는 생략한다. 최초 상태는 해제, 버전은 null이다. `PUT`으로 목표 상태와 마지막 버전을 보낸다. 본인만 변경할 수 있다. 같은 상태는 200으로 다시 반환하며 다른 기기에서 바뀐 설정을 오래된 버전으로 덮어쓰면 409다. 인증 실패 401, 정지 또는 위조 방지 검증 실패 403, 서비스·문서·페이지 접근 불가 404, 잘못된 입력 422다.
+2. [구독 이행](../crates/naru-adapters/migrations/20261218000007_docs_page_subscriptions.sql)은 `docs_page_subscriptions`에 문서·페이지·회원별 설정 한 건을 두고 `docs_comment_notifications`에 구독 버전과 댓글별 한 건을 기록한다. 공유 삭제·원문 열람 불가 전환과 구독 해제는 버전을 교체하고 이전 알림을 지운다. 버전은 오래된 변경을 막기 위해 해제 뒤에도 보관한다. 개인 기록은 본문·댓글 순번을 바꾸지 않고 사본·복원 ZIP에 싣지 않는다.
+3. [전달](../crates/naru-adapters/src/persistence/docs_subscriptions.rs)은 댓글·답글을 저장하는 거래 안에서 처리한다. 회원별 구독은 로그인 기기 수와 관계없이 유지한다. 작성자를 제외한 해당 페이지의 구독자 중 현재 계정·공유·상위 행을 검사하고 속성 댓글은 [댓글과 같은 열 판정](../crates/naru-adapters/src/persistence/docs_threads.rs)을 거친다. 공유 잠금 뒤 유효한 구독 버전만 다시 잠그므로 동시에 회수된 회원을 빼고 댓글을 저장할 수 있다.
+4. [통합 목록과 읽음](../crates/naru-adapters/src/persistence/docs_notifications.rs)은 본인에게 현재 보이는 항목만 집계·정렬·페이지 분할한다. `kind`가 `comment` 또는 `reply`이면 `commentId`가 포함되며 루트는 `pageId`가 null이다. 삭제된 속성, 보관·휴지통, 숨긴 상위 행과 열의 알림은 목록·미확인 수·읽음에서 함께 제외한다. 숨김 중에는 새 알림을 쌓지 않는다. 기존 수신분은 접근이 복구되면 다시 보인다.
+5. [구독 버튼](../web/src/docs/PageSubscription.tsx)은 댓글 창에서 2초마다 본인의 설정을 확인한다. [알림함](../web/src/docs/Notifications.tsx)은 읽음 응답과 다시 조회한 현재 항목이 모두 일치할 때만 미저장 이동 검사를 거쳐 페이지를 연다. 주소 조각의 댓글 식별자는 화면에서 지우고, 현재 읽을 수 있는 대화 안에서만 해당 글에 초점을 둔다.
+
 **4.6 문서 권한 요청**
 
 1. 로그인한 신청자가 `/api/v1/docs/documents/{id}` 아래 `POST /access-request`에 `kind`를 보낸다. 열람(`view`)은 문서 유무와 무관하게 200과 임의 요청 ID를 반환한다. 원문을 여는 보기 회원만 `comment`, `suggestion`, `edit` 중 하나를 추가로 신청할 수 있다. 요청에 자유 입력을 받지 않는다.
@@ -805,7 +813,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 | **나루닥스 문서** | `docs_documents` · `docs_blocks` · `docs_attachments` | 드라이브 파일과 루트 문서 연결, 블록 계층·순서·참조, 첨부 객체와 해시 |
 | **편집·복원** | `docs_changes` · `docs_snapshots` | 문서별 순번·변경 ID 중복 방지, 드라이브 버전과 복원 시점 대응 |
 | **DB** | `docs_databases` · `docs_properties` · `docs_rows` · `docs_property_values` · `docs_views` · `docs_view_rules` · `docs_forms` | 속성·행 페이지·관계·보기·폼 정의, 개인·공용 구분 |
-| **협업** | `docs_access_rules` · `docs_threads` · `docs_suggestions` · `docs_notifications` | 제한 규칙, 댓글·제안 대상과 상태, 구독·알림 |
+| **협업** | `docs_access_rules` · `docs_threads` · `docs_suggestions` · `docs_notifications` · `docs_page_subscriptions` · `docs_comment_notifications` | 제한 규칙, 댓글·제안 대상과 상태, 구독·알림 |
 | **업무** | `docs_automations` · `docs_runs` | 반복 템플릿·내부 작업의 조건, 실행 주체·중복 방지 키·결과 |
 | **카탈로그** | `categories` | `id`, `name`(UNIQUE, 규격 길이 제한), `sort_order` (초기 시드: 문서·저장소) |
 | | `catalog_revision` | `singleton`(항상 참인 기본 키), `revision`(UUID). 현재 버전 한 행을 보관한다. |

@@ -128,9 +128,9 @@ pub(super) async fn thread_fields(
     doc: Uuid,
     pages: &mut [Page],
     scope: Scope<'_>,
-    source: Uuid,
+    sources: Vec<Uuid>,
 ) -> Result<(), DomainError> {
-    load_fields(tx, doc, pages, scope, vec![source], Vec::new(), true).await
+    load_fields(tx, doc, pages, scope, sources, Vec::new(), true).await
 }
 
 async fn load_fields(

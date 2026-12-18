@@ -105,17 +105,19 @@ pub(super) async fn deliver(
 pub(super) async fn list(
     tx: &mut Transaction<'_, Postgres>,
     access: DocumentAccess,
+    head: &mut DocumentHead,
     offset: u32,
 ) -> Result<NoticePage, DomainError> {
+    let fields = subscriptions::visible_fields(tx, access, head, None).await?;
     let rows = sqlx::query(
-        "SELECT id,page_id,kind,created_at,read_at IS NOT NULL AS seen,
+        "SELECT id,page_id,comment_id,kind,created_at,read_at IS NOT NULL AS seen,
         count(*) FILTER(WHERE read_at IS NULL) OVER() AS unread
-        FROM docs_visible_notifications WHERE document_id=$1 AND recipient_id=$2
+        FROM docs_inbox WHERE document_id=$1 AND recipient_id=$2 AND (property_id IS NULL OR property_id=ANY($4))
         ORDER BY created_at DESC,id LIMIT 51 OFFSET $3",
     )
     .bind(access.document_id)
     .bind(access.member_id)
-    .bind(i64::from(offset))
+    .bind(i64::from(offset)).bind(&fields)
     .fetch_all(&mut **tx)
     .await
     .map_err(db_error)?;
@@ -123,8 +125,8 @@ pub(super) async fn list(
     let unread = match rows.first() {
         Some(row) => row.get("unread"),
         None if offset > 0 => sqlx::query_scalar(
-            "SELECT count(*) FROM docs_visible_notifications WHERE document_id=$1 AND recipient_id=$2 AND read_at IS NULL"
-        ).bind(access.document_id).bind(access.member_id).fetch_one(&mut **tx).await.map_err(db_error)?,
+            "SELECT count(*) FROM docs_inbox WHERE document_id=$1 AND recipient_id=$2 AND read_at IS NULL AND (property_id IS NULL OR property_id=ANY($3))"
+        ).bind(access.document_id).bind(access.member_id).bind(&fields).fetch_one(&mut **tx).await.map_err(db_error)?,
         None => 0,
     };
     Ok(NoticePage {
@@ -135,7 +137,10 @@ pub(super) async fn list(
             .take(50)
             .map(|r| Notice {
                 id: r.get("id"),
-                page_id: r.get("page_id"),
+                target: NoticeTarget {
+                    page_id: r.get("page_id"),
+                    comment_id: r.get("comment_id"),
+                },
                 kind: r.get("kind"),
                 read: r.get("seen"),
                 at: r.get::<DateTime<Utc>, _>("created_at").to_rfc3339(),
@@ -147,11 +152,33 @@ pub(super) async fn list(
 pub(super) async fn read(
     tx: &mut Transaction<'_, Postgres>,
     access: DocumentAccess,
+    head: &mut DocumentHead,
     id: Uuid,
-) -> Result<Uuid, DomainError> {
-    sqlx::query_scalar("UPDATE docs_notifications n SET read_at=COALESCE(n.read_at,clock_timestamp())
-        FROM docs_visible_notifications v WHERE n.id=v.id AND v.id=$3 AND v.document_id=$1 AND v.recipient_id=$2
-        RETURNING v.page_id")
-        .bind(access.document_id).bind(access.member_id).bind(id)
-        .fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(unavailable)
+) -> Result<NoticeTarget, DomainError> {
+    let fields = subscriptions::visible_fields(tx, access, head, Some(id)).await?;
+    let row=sqlx::query("SELECT page_id,comment_id FROM docs_inbox
+        WHERE document_id=$1 AND recipient_id=$2 AND id=$3 AND (property_id IS NULL OR property_id=ANY($4))")
+        .bind(access.document_id).bind(access.member_id).bind(id).bind(fields)
+        .fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(unavailable)?;
+    let target = NoticeTarget {
+        page_id: row.get("page_id"),
+        comment_id: row.get("comment_id"),
+    };
+    let update = if target.comment_id.is_some() {
+        "UPDATE docs_comment_notifications SET read_at=COALESCE(read_at,clock_timestamp()) WHERE document_id=$1 AND id=$2"
+    } else {
+        "UPDATE docs_notifications SET read_at=COALESCE(read_at,clock_timestamp()) WHERE document_id=$1 AND id=$2"
+    };
+    if sqlx::query(update)
+        .bind(access.document_id)
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map_err(db_error)?
+        .rows_affected()
+        != 1
+    {
+        return Err(unavailable());
+    }
+    Ok(target)
 }

@@ -52,35 +52,53 @@ impl Policy {
         .await
         .map_err(db_error)?;
         let Some(source) = source else { return Ok(()) };
-        // 표와 행 페이지의 역방향 관계·계산 입력·읽기 전용 판정을 그대로 거친다.
-        if !head.is_owner {
-            properties::calculations::restrictions(tx, a, head).await?;
-        }
-        let mut current = pages::list(tx, a.document_id, &head.limited_sources, &head.rows).await?;
-        current.retain(|p| !p.effective.inactive());
-        properties::thread_fields(
-            tx,
-            a.document_id,
-            &mut current,
-            properties::Scope::Page(Some(page), a.member_id, head),
-            source,
-        )
-        .await?;
-        let table = current
-            .into_iter()
-            .find(|p| p.source_id == Some(source) && p.title_property_id.is_some())
-            .ok_or_else(unavailable)?;
-        for field in table.properties {
-            if head.hidden_calculations.contains(&field.id) {
-                continue;
-            }
-            self.visible.push(field.id);
-            if self.can_write && !field.read_only {
-                self.writable.push(field.id);
+        for (id, read_only) in fields(tx, a, head, vec![source]).await? {
+            self.visible.push(id);
+            if self.can_write && !read_only {
+                self.writable.push(id);
             }
         }
         Ok(())
     }
+}
+
+// 댓글과 알림 모두 역방향 관계·계산 입력까지 판정한다. 알림함에서는 원본별로 한꺼번에 조회한다.
+pub(super) async fn fields(
+    tx: &mut Transaction<'_, Postgres>,
+    a: DocumentAccess,
+    head: &mut DocumentHead,
+    sources: Vec<Uuid>,
+) -> Result<Vec<(Uuid, bool)>, DomainError> {
+    if sources.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !head.is_owner {
+        properties::calculations::restrictions(tx, a, head).await?;
+    }
+    let mut current = pages::list(tx, a.document_id, &head.limited_sources, &head.rows).await?;
+    current.retain(|p| !p.effective.inactive());
+    if sources.iter().any(|s| {
+        !current
+            .iter()
+            .any(|p| p.source_id == Some(*s) && p.title_property_id.is_some())
+    }) {
+        return Err(unavailable());
+    }
+    properties::thread_fields(
+        tx,
+        a.document_id,
+        &mut current,
+        properties::Scope::Page(a.page_id, a.member_id, head),
+        sources,
+    )
+    .await?;
+    Ok(current
+        .into_iter()
+        .filter(|p| p.title_property_id.is_some())
+        .flat_map(|p| p.properties)
+        .filter(|f| !head.hidden_calculations.contains(&f.id))
+        .map(|f| (f.id, f.read_only))
+        .collect())
 }
 
 impl PgDocsRepository {
@@ -298,22 +316,24 @@ async fn apply(
     }
     match action {
         Action::Create { text, .. } | Action::Reply { text, .. } => {
+            let comment = if target.is_some() {
+                Uuid::new_v4()
+            } else {
+                thread
+            };
             sqlx::query(
                 "INSERT INTO docs_thread_comments(document_id,thread_id,id,author_id,body)
                  VALUES ($1,$2,$3,$4,$5)",
             )
             .bind(doc)
             .bind(thread)
-            .bind(if target.is_some() {
-                Uuid::new_v4()
-            } else {
-                thread
-            })
+            .bind(comment)
             .bind(a.member_id)
             .bind(text)
             .execute(&mut **tx)
             .await
             .map_err(db_error)?;
+            subscriptions::deliver(tx, a, thread, comment).await?;
         }
         Action::React {
             comment,

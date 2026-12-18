@@ -53,9 +53,19 @@ pub struct HomeDocument {
     pub favorite: bool,
 }
 
+pub struct Subscription {
+    pub enabled: bool,
+    pub version: Option<Uuid>,
+}
+
+pub struct NoticeTarget {
+    pub page_id: Option<Uuid>,
+    pub comment_id: Option<Uuid>,
+}
+
 pub struct Notice {
     pub id: Uuid,
-    pub page_id: Uuid,
+    pub target: NoticeTarget,
     pub kind: String,
     pub at: String,
     pub read: bool,
@@ -1164,9 +1174,18 @@ pub trait DocsRepository: Send + Sync {
         query: &str,
     ) -> Result<Vec<MentionTarget>, DomainError>;
     async fn home(&self, session: &SessionRecord) -> Result<DocsHome, DomainError>;
+    async fn subscription(
+        &self,
+        access: DocumentAccess,
+        change: Option<Subscription>,
+    ) -> Result<Subscription, DomainError>;
     async fn notices(&self, access: DocumentAccess, offset: u32)
     -> Result<NoticePage, DomainError>;
-    async fn read_notice(&self, access: DocumentAccess, notice: Uuid) -> Result<Uuid, DomainError>;
+    async fn read_notice(
+        &self,
+        access: DocumentAccess,
+        notice: Uuid,
+    ) -> Result<NoticeTarget, DomainError>;
     async fn favorite(&self, access: DocumentAccess, favorite: bool) -> Result<(), DomainError>;
     async fn start(
         &self,

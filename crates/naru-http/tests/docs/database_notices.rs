@@ -141,6 +141,43 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     assert_eq!(result["items"][0]["pageId"], json!(item));
     assert_eq!(result["items"].as_array().unwrap().len(), 1);
     assert_eq!(list(&owner).await["unread"], 0);
+    // 같은 알림함에 페이지 댓글이 섞이면 시간순 정렬과 읽음·미확인 수를 공유한다.
+    let sub = format!("{path}/subscription?pageId={item}");
+    let state = guest
+        .send(&app, "PUT", &sub, Some(&json!({"enabled":true})))
+        .await;
+    assert_eq!(state.0, 200);
+    assert_eq!(
+        owner
+            .request(
+                &app,
+                &format!("{path}/threads?pageId={item}"),
+                Some(&json!({"action":"create","text":"접수 확인","changeId":Uuid::new_v4()}))
+            )
+            .await
+            .0,
+        200
+    );
+    let mixed = list(&guest).await;
+    assert_eq!(mixed["unread"], 2);
+    assert_eq!(mixed["items"][0]["kind"], "comment");
+    assert_eq!(mixed["items"][1], result["items"][0]);
+    let first = &mixed["items"][0]["id"];
+    assert_eq!(mark(&guest, first).await.1["pageId"], json!(item));
+    assert_eq!(list(&guest).await["unread"], 1);
+    assert_eq!(
+        guest
+            .send(
+                &app,
+                "PUT",
+                &sub,
+                Some(&json!({"enabled":false,"version":state.1["version"]}))
+            )
+            .await
+            .0,
+        200
+    );
+    assert_eq!(list(&guest).await["items"], result["items"]);
     let last = guest
         .request(&app, &format!("{inbox}?offset=50"), None)
         .await

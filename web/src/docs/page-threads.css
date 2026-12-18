@@ -325,3 +325,31 @@ section.format-comparison {
   color: var(--nw-accent-text);
   font-weight: 600;
 }
+
+.thread-subscription {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--nw-border-subtle);
+}
+.thread-subscription button {
+  flex: none;
+  background: var(--nw-bg-sidebar);
+}
+.thread-subscription small {
+  line-height: 1.5;
+  color: var(--nw-text-secondary);
+}
+.thread-entry[tabindex='-1'] {
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--nw-bg-accent-soft);
+  outline: 2px solid var(--nw-accent-text);
+}
+@media (max-width: 480px) {
+  .thread-subscription {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

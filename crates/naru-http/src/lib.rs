@@ -165,6 +165,14 @@ pub fn build_router(state: AppState) -> Router {
                 .put(routes::docs::threads::set_subscription),
         )
         .route(
+            "/api/v1/docs/documents/{id}/versions",
+            get(routes::docs::versions::list_versions),
+        )
+        .route(
+            "/api/v1/docs/documents/{id}/versions/{revision}",
+            get(routes::docs::versions::preview_version),
+        )
+        .route(
             "/api/v1/docs/documents/{id}/outline",
             get(routes::docs::document_outline),
         )

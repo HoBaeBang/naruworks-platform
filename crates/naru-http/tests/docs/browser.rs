@@ -356,6 +356,19 @@ async fn verify_database_options(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_versions() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_versions).await;
+}
+async fn verify_versions(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::Versions).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_drive_outline() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
@@ -828,6 +841,7 @@ enum Suite {
     DatabaseRecords,
     DatabaseAssignees,
     DatabaseRows,
+    Versions,
     DriveOutline,
     RowConflictCopy,
     ConflictCopy,
@@ -1055,6 +1069,9 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     } else {
         app
     };
+    if matches!(suite, Suite::Versions) {
+        super::versions::seed(pool, &app, &owner, doc, [fixture.a, fixture.b], &store).await;
+    }
     let mut guide_file: Option<Uuid> = None;
     if matches!(suite, Suite::DriveOutline) {
         let (status, guide) = owner
@@ -1218,6 +1235,10 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     config["editorMentions"] = json!(matches!(suite, Suite::EditorMentions));
     config["commentMentions"] = json!(matches!(suite, Suite::CommentMentions));
     config["liveCursors"] = json!(matches!(suite, Suite::LiveCursors));
+    if matches!(suite, Suite::Versions) {
+        config["versions"] = json!(true);
+        config["otherDevice"] = json!(Client::new(pool, &key, owner.member).await.cookie);
+    }
     if let Some(guide_file) = guide_file {
         config["driveOutline"] = json!(guide_file);
         config["otherDevice"] = json!(Client::new(pool, &key, owner.member).await.cookie);
@@ -1286,6 +1307,23 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         std::fs::remove_dir_all(root).unwrap();
     }
     assert!(status.success(), "브라우저 통합 검사 실패");
+    if matches!(suite, Suite::Versions) {
+        let data: (i64, i64, i64, i64, String) = sqlx::query_as(
+            "SELECT d.head_seq,d.thread_seq,(SELECT count(*) FROM docs_changes),
+                (SELECT count(*) FROM docs_packages),b.body
+             FROM docs_documents d JOIN docs_blocks b ON b.document_id=d.id
+             WHERE d.id=$1 AND b.page_id IS NULL",
+        )
+        .bind(doc)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            data,
+            (2, 1, 2, 4, "금요일 오후 두 시에 회의를 시작합니다.".into())
+        );
+        return;
+    }
     if matches!(suite, Suite::DriveOutline) {
         let counts: (i64, i64, i64) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM drive_items WHERE kind='file'),

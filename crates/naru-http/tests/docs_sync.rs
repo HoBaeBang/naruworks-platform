@@ -1364,3 +1364,6 @@ async fn docs_wiki() {
 
 #[path = "docs/drive_outline.rs"]
 mod drive_outline;
+
+#[path = "docs/versions.rs"]
+mod versions;

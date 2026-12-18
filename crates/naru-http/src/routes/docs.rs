@@ -9,6 +9,8 @@ pub mod requests;
 pub mod suggestions;
 #[path = "docs_threads.rs"]
 pub mod threads;
+#[path = "docs_versions.rs"]
+pub mod versions;
 
 use axum::Json;
 use axum::extract::ws::WebSocketUpgrade;

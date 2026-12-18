@@ -75,6 +75,11 @@ use super::sharing_repo::PgSharingRepository;
 mod conflicts;
 #[path = "docs_guide.rs"]
 mod guide;
+#[path = "docs_versions.rs"]
+mod versions;
+use naru_core::application::docs::{
+    SavedVersion, VersionCounts, VersionHistory, VersionLine, VersionPreview,
+};
 #[path = "docs_home.rs"]
 mod home;
 #[path = "docs_wiki.rs"]
@@ -633,6 +638,18 @@ impl DocsRepository for PgDocsRepository {
         let state = subscriptions::configure(&mut tx, access, change).await?;
         tx.commit().await.map_err(db_error)?;
         Ok(state)
+    }
+
+    async fn versions(&self, access: DocumentAccess) -> Result<VersionHistory, DomainError> {
+        self.version_history(access).await
+    }
+
+    async fn preview_version(
+        &self,
+        access: DocumentAccess,
+        revision: Uuid,
+    ) -> Result<VersionPreview, DomainError> {
+        self.version_preview(access, revision).await
     }
 
     async fn outline(

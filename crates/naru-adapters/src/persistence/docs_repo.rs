@@ -6,8 +6,8 @@ use naru_core::application::docs::{
     Attachment, FileCell, FileUpload, ImageDescription, MAX_ATTACHMENT_BYTES, Media, PdfPage,
 };
 use naru_core::application::docs::{
-    DocsRepository, DocumentAccess, DocumentHead, DocumentSnapshot, Paragraph, ParagraphChange,
-    TextRange, resync,
+    DocsRepository, DocumentAccess, DocumentHead, DocumentOutline, DocumentSnapshot, OutlinePage,
+    Paragraph, ParagraphChange, TextRange, resync,
 };
 use naru_core::application::docs::{TableCells, validate_table};
 use naru_core::application::docs::{is_source, validate_source};
@@ -633,6 +633,48 @@ impl DocsRepository for PgDocsRepository {
         let state = subscriptions::configure(&mut tx, access, change).await?;
         tx.commit().await.map_err(db_error)?;
         Ok(state)
+    }
+
+    async fn outline(
+        &self,
+        access: DocumentAccess,
+        check: bool,
+    ) -> Result<DocumentOutline, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let (file_id, head) = self.authorize_document(&mut tx, access, false).await?;
+        // 공유받은 사람에게는 소유자의 폴더 경로를 주지 않는다.
+        let (folder_id, structure_seq): (Option<Uuid>, i64) = sqlx::query_as(
+            "SELECT CASE WHEN $2 THEN i.parent_id END, d.structure_seq
+             FROM docs_documents d JOIN drive_items i ON i.id=d.file_id WHERE d.id=$1",
+        )
+        .bind(access.document_id)
+        .bind(head.is_owner)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        // 표시 직전과 표시 중에는 본문이나 페이지 목록을 다시 읽지 않고 권한과 순번을 확인한다.
+        let revision = hex::encode(
+            Sha256::new()
+                .chain_update(access.session_id)
+                .chain_update(access.document_id)
+                .chain_update(structure_seq.to_be_bytes())
+                .chain_update(head.column_seq.to_be_bytes())
+                .chain_update(head.rows.seq.to_be_bytes())
+                .finalize(),
+        );
+        let pages = if check {
+            Vec::new()
+        } else {
+            let limits = rows::load(&mut tx, access, head.rows.seq).await?;
+            pages::outline(&mut tx, access.document_id, &limits.hidden).await?
+        };
+        tx.commit().await.map_err(db_error)?;
+        Ok(DocumentOutline {
+            file_id,
+            folder_id,
+            revision,
+            pages,
+        })
     }
 
     async fn notices(

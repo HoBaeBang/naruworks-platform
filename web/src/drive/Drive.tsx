@@ -5,7 +5,7 @@ import { ChevronRight, Ellipsis, FolderOpen, FolderPlus, House, Upload } from 'l
 import { FileRow } from './FileRow';
 import { Feedback } from '../Common';
 import { ApiError } from '../api';
-import { type Scope, useFolder } from './model';
+import { type DriveScope, useFolder } from './model';
 import { Icon, Details, description } from './Details';
 import { FolderDialog, More, type Task } from './FolderDialog';
 import { ConfirmTrash, Trash } from './Trash';
@@ -18,7 +18,7 @@ import './sharing.css';
 
 const path = (id: string) => '/drive?folder=' + encodeURIComponent(id);
 
-export function Drive({ services, ...scope }: Scope & { services: ReactNode }) {
+export function Drive({ services, ...scope }: DriveScope & { services: ReactNode }) {
   const { t } = useTranslation();
   const [params] = useSearchParams();
   const shared = params.get('tab') === 'shared';
@@ -57,7 +57,7 @@ export function Drive({ services, ...scope }: Scope & { services: ReactNode }) {
   );
 }
 
-function Items({ scope }: { scope: Scope }) {
+function Items({ scope }: { scope: DriveScope }) {
   const [params] = useSearchParams();
   const { t, i18n } = useTranslation();
   const [panel, setPanel] = useState<'share' | 'text' | 'link' | null>(null);
@@ -163,11 +163,10 @@ function Items({ scope }: { scope: Scope }) {
                           key={item.id}
                           item={item}
                           active={active}
-                          expire={scope.expire}
+                          scope={scope}
                           onClick={show}
-                        >
-                          <td>
-                            {folder || item.documentId ? (
+                          name={
+                            folder || item.documentId ? (
                               <Link
                                 className="item-name"
                                 to={item.documentId ? '/docs/' + item.documentId : path(item.id)}
@@ -179,12 +178,15 @@ function Items({ scope }: { scope: Scope }) {
                               <button className="item-name" aria-pressed={active}>
                                 {name}
                               </button>
-                            )}
-                            <small>
-                              {info.kind} · {info.modified}
-                              {item.shared ? ' · ' + info.sharing : ''}
-                            </small>
-                          </td>
+                            )
+                          }
+                          summary={
+                            info.kind +
+                            ' · ' +
+                            info.modified +
+                            (item.shared ? ' · ' + info.sharing : '')
+                          }
+                        >
                           <td>{info.kind}</td>
                           <td>{info.size}</td>
                           <td>{info.modified}</td>

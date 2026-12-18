@@ -76,6 +76,20 @@ pub struct ColumnMember {
     pub limits: std::collections::BTreeMap<Uuid, String>,
 }
 
+pub struct DocumentOutline {
+    pub file_id: Uuid,
+    pub folder_id: Option<Uuid>,
+    pub revision: String,
+    pub pages: Vec<OutlinePage>,
+}
+
+pub struct OutlinePage {
+    pub id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub title: String,
+    pub kind: &'static str,
+}
+
 pub struct HomeDocument {
     pub id: Uuid,
     pub title: String,
@@ -1227,6 +1241,11 @@ pub trait DocsRepository: Send + Sync {
         access: DocumentAccess,
         change: Option<Subscription>,
     ) -> Result<Subscription, DomainError>;
+    async fn outline(
+        &self,
+        access: DocumentAccess,
+        check: bool,
+    ) -> Result<DocumentOutline, DomainError>;
     async fn notices(&self, access: DocumentAccess, offset: u32)
     -> Result<NoticePage, DomainError>;
     async fn read_notice(

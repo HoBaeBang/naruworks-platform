@@ -621,3 +621,84 @@ main.drive-main {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.drive-doc-name,
+.drive-pages li > div,
+.drive-pages a,
+.drive-pages-status {
+  display: flex;
+  align-items: center;
+}
+.drive-doc-name .item-name {
+  min-width: 0;
+}
+.drive-expand,
+.drive-pages li > div > span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+}
+.drive-expand[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.drive-list tbody tr.drive-outline {
+  background: var(--nw-bg-sidebar);
+  height: auto;
+  cursor: default;
+}
+.drive-pages,
+.drive-pages-status {
+  padding: 6px 10px 6px 32px;
+}
+.drive-pages-status {
+  min-height: 52px;
+  gap: 10px;
+}
+.drive-list .drive-pages-status button {
+  width: auto;
+  color: var(--nw-accent-text);
+  padding: 0 10px;
+}
+.drive-pages a {
+  flex: 1;
+  gap: 10px;
+  min-height: 40px;
+  border-radius: 8px;
+  padding: 5px 8px;
+  color: var(--nw-text-primary);
+}
+.drive-pages a span:last-child {
+  margin-inline-start: auto;
+  color: var(--nw-text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.drive-pages a svg,
+.drive-pages a:hover,
+.drive-expand:hover {
+  color: var(--nw-accent-text);
+}
+.drive-pages a:hover,
+.drive-expand:hover {
+  background: var(--nw-bg-accent-soft);
+}
+@media (max-width: 900px) {
+  .drive-pages,
+  .drive-pages-status {
+    padding-inline: 6px;
+  }
+  .drive-pages a {
+    min-height: 44px;
+  }
+  .drive-expand,
+  .drive-pages li > div > span {
+    width: 44px;
+    height: 44px;
+  }
+  .drive-list td .drive-doc-name + small {
+    margin-inline-start: 75px;
+  }
+}

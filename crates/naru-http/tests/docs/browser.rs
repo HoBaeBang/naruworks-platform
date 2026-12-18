@@ -356,6 +356,20 @@ async fn verify_database_options(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_drive_outline() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_drive_outline).await;
+}
+
+async fn verify_drive_outline(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::DriveOutline).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_row_conflict_copy() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
@@ -814,6 +828,7 @@ enum Suite {
     DatabaseRecords,
     DatabaseAssignees,
     DatabaseRows,
+    DriveOutline,
     RowConflictCopy,
     ConflictCopy,
     ReconnectEdits,
@@ -991,13 +1006,18 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         sqlx::query("UPDATE docs_blocks SET body='전시 일정과 현장 운영 기준을 이곳에서 확인하세요.' WHERE document_id=$1 AND position=0")
             .bind(doc).execute(pool).await.unwrap();
     }
-    if matches!(suite, Suite::ConflictCopy | Suite::RowConflictCopy) {
+    if matches!(
+        suite,
+        Suite::ConflictCopy | Suite::RowConflictCopy | Suite::DriveOutline
+    ) {
         sqlx::query("INSERT INTO member_settings(member_id,language,theme) VALUES($1,'en','dark')")
-            .bind(if matches!(suite, Suite::RowConflictCopy) {
-                guest.member
-            } else {
-                owner.member
-            })
+            .bind(
+                if matches!(suite, Suite::RowConflictCopy | Suite::DriveOutline) {
+                    guest.member
+                } else {
+                    owner.member
+                },
+            )
             .execute(pool)
             .await
             .unwrap();
@@ -1035,6 +1055,36 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     } else {
         app
     };
+    let mut guide_file: Option<Uuid> = None;
+    if matches!(suite, Suite::DriveOutline) {
+        let (status, guide) = owner
+            .request(
+                &app,
+                "/api/v1/docs/getting-started",
+                Some(&json!({"copyId":Uuid::new_v4()})),
+            )
+            .await;
+        assert_eq!(status, 200);
+        let id: Uuid = serde_json::from_value(guide["documentId"].clone()).unwrap();
+        guide_file = Some(
+            sqlx::query_scalar(
+                "INSERT INTO member_file_shares(file_id,grantee_member_id,role,download_allowed)
+            SELECT file_id,$1,'view',true FROM docs_documents WHERE id=$2 RETURNING file_id",
+            )
+            .bind(guest.member)
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap(),
+        );
+        sqlx::query(
+            "UPDATE member_file_shares SET role='view',download_allowed=false WHERE file_id=$1",
+        )
+        .bind(file)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
     let worker_pool = pool.clone();
     let testing_reminder = matches!(suite, Suite::PageReminder);
     let testing_scheduled = matches!(suite, Suite::DatabaseScheduled | Suite::DatabaseNotices);
@@ -1168,6 +1218,10 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     config["editorMentions"] = json!(matches!(suite, Suite::EditorMentions));
     config["commentMentions"] = json!(matches!(suite, Suite::CommentMentions));
     config["liveCursors"] = json!(matches!(suite, Suite::LiveCursors));
+    if let Some(guide_file) = guide_file {
+        config["driveOutline"] = json!(guide_file);
+        config["otherDevice"] = json!(Client::new(pool, &key, owner.member).await.cookie);
+    }
     config["rowConflictCopy"] = json!(matches!(suite, Suite::RowConflictCopy));
     config["conflictCopy"] = json!(matches!(suite, Suite::ConflictCopy));
     config["reconnectEdits"] = json!(matches!(suite, Suite::ReconnectEdits));
@@ -1232,6 +1286,17 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         std::fs::remove_dir_all(root).unwrap();
     }
     assert!(status.success(), "브라우저 통합 검사 실패");
+    if matches!(suite, Suite::DriveOutline) {
+        let counts: (i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM drive_items WHERE kind='file'),
+            (SELECT count(*) FROM docs_documents), (SELECT count(*) FROM member_file_shares)",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(counts, (2, 2, 1));
+        return;
+    }
     if matches!(suite, Suite::RowConflictCopy) {
         let counts:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM docs_conflict_copies WHERE revoked AND copy_id IS NOT NULL),
             (SELECT count(*) FROM docs_documents), (SELECT count(*) FROM member_file_shares)")

@@ -16,6 +16,48 @@ pub(super) fn title(text: &str) -> Result<&str, DomainError> {
     Ok(name)
 }
 
+pub(super) async fn outline(
+    tx: &mut Transaction<'_, Postgres>,
+    document: Uuid,
+    hidden: &[Uuid],
+) -> Result<Vec<OutlinePage>, DomainError> {
+    // 제목 열에는 제한을 설정할 수 없다. 다른 속성이나 값, 본문은 조회하지 않는다.
+    let rows = sqlx::query(
+        "SELECT p.id, p.parent_id, p.title, d.id IS NOT NULL AS database, r.id IS NOT NULL AS row_page
+         FROM docs_pages p
+         LEFT JOIN docs_databases d ON d.document_id=p.document_id AND d.page_id=p.id
+         LEFT JOIN docs_rows r ON r.document_id=p.document_id AND r.page_id=p.id
+         WHERE p.document_id=$1 AND p.state IN ('active','locked') AND p.id<>ALL($2)
+         ORDER BY p.parent_id NULLS FIRST,p.position"
+    ).bind(document).bind(hidden).fetch_all(&mut **tx).await.map_err(db_error)?;
+    let mut children = std::collections::HashMap::<_, Vec<_>>::new();
+    for row in rows.into_iter().rev() {
+        let parent_id = row.get("parent_id");
+        children.entry(parent_id).or_default().push(OutlinePage {
+            id: row.get("id"),
+            parent_id,
+            title: row.get("title"),
+            kind: if row.get("database") {
+                "database"
+            } else if row.get("row_page") {
+                "row"
+            } else {
+                "page"
+            },
+        });
+    }
+    // 루트에서 도달 가능한 가지만 보내 보관·휴지통 아래의 활성 자손까지 제외한다.
+    let mut pages = Vec::new();
+    let mut stack = children.remove(&None).unwrap_or_default();
+    while let Some(page) = stack.pop() {
+        if let Some(nested) = children.remove(&Some(page.id)) {
+            stack.extend(nested);
+        }
+        pages.push(page);
+    }
+    Ok(pages)
+}
+
 pub(crate) async fn list(
     tx: &mut Transaction<'_, Postgres>,
     document: Uuid,

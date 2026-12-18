@@ -356,6 +356,20 @@ async fn verify_database_options(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_conflict_copy() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_conflict_copy).await;
+}
+
+async fn verify_conflict_copy(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::ConflictCopy).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_reconnect_edits() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
@@ -786,6 +800,7 @@ enum Suite {
     DatabaseRecords,
     DatabaseAssignees,
     DatabaseRows,
+    ConflictCopy,
     ReconnectEdits,
     DatabaseColumns,
     PublicLinks,
@@ -961,6 +976,13 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         sqlx::query("UPDATE docs_blocks SET body='전시 일정과 현장 운영 기준을 이곳에서 확인하세요.' WHERE document_id=$1 AND position=0")
             .bind(doc).execute(pool).await.unwrap();
     }
+    if matches!(suite, Suite::ConflictCopy) {
+        sqlx::query("INSERT INTO member_settings(member_id,language,theme) VALUES($1,'en','dark')")
+            .bind(owner.member)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
     if matches!(suite, Suite::KoreanIme) {
         sqlx::query("UPDATE docs_blocks SET body='🌊' WHERE document_id=$1 AND position=1")
             .bind(doc)
@@ -1127,6 +1149,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     config["editorMentions"] = json!(matches!(suite, Suite::EditorMentions));
     config["commentMentions"] = json!(matches!(suite, Suite::CommentMentions));
     config["liveCursors"] = json!(matches!(suite, Suite::LiveCursors));
+    config["conflictCopy"] = json!(matches!(suite, Suite::ConflictCopy));
     config["reconnectEdits"] = json!(matches!(suite, Suite::ReconnectEdits));
     config["livePresence"] = json!(matches!(suite, Suite::LivePresence));
     config["pageReminder"] = json!(matches!(suite, Suite::PageReminder));
@@ -1189,6 +1212,17 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         std::fs::remove_dir_all(root).unwrap();
     }
     assert!(status.success(), "브라우저 통합 검사 실패");
+    if matches!(suite, Suite::ConflictCopy) {
+        let counts: (i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM docs_conflict_copies),
+            (SELECT count(*) FROM docs_documents), (SELECT count(*) FROM member_file_shares)",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(counts, (2, 3, 2));
+        return;
+    }
     if matches!(suite, Suite::ReconnectEdits) {
         // 화면은 두 기기의 최종 순번을 검증한다. DB에서도 누락·중복과 이력, 사본 생성을 검사한다.
         let (head, total, unique, first, last): (i64, i64, i64, i64, i64) = sqlx::query_as(

@@ -1294,6 +1294,13 @@ pub trait DocsRepository: Send + Sync {
         access: DocumentAccess,
         change: BlockChange,
     ) -> Result<BlockApproval, DomainError>;
+    async fn conflict_copy(
+        &self,
+        access: DocumentAccess,
+        change: ParagraphChange,
+        base_text: String,
+        draft: Option<String>,
+    ) -> Result<(Uuid, String), DomainError>;
     async fn apply(
         &self,
         access: DocumentAccess,

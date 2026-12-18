@@ -31,7 +31,7 @@ import { SourceLinks } from './SourceLinks';
 import { DatabaseTable } from './DatabaseTable';
 import { Wiki } from './Wiki';
 import { PageTree } from './PageTree';
-import type { LivePerson, PageControls, PresentationView } from './editor';
+import type { ConflictCopy, LivePerson, PageControls, PresentationView } from './editor';
 import { DocsHome, type Home, type HomeDocument } from './DocsHome';
 import { Templates, type Template } from './Templates';
 import { mountEditor, type Snapshot, type State, type FindControls } from './editor';
@@ -459,6 +459,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   const [doc, opened] = useState<Pick<Snapshot, 'title' | 'isOwner' | 'driveFileId'>>();
   const [draft, set] = useState('');
   const [state, report] = useState<State>();
+  const [conflict, setConflict] = useState<ConflictCopy | 'saving'>();
   const dirtyTitle = useRef(false);
   const [history, showHistory] = useState<HistoryControls>();
   const [presentation, showPresentation] = useState<PresentationView>();
@@ -468,6 +469,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   useEffect(() => {
     let active = true;
     share(false);
+    setConflict(undefined);
     showHistory(undefined);
     showFind(undefined);
     showPresentation(undefined);
@@ -487,6 +489,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         report(s);
         if (s === '저장됨') warn((w) => (w === 'pending' ? undefined : w));
         if (s === '연결 종료') {
+          setConflict(undefined);
           share(false);
           opened(undefined);
           showPresentation(undefined);
@@ -510,6 +513,9 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
       {
         pageId,
         update: setPages,
+        conflict: (copy) => {
+          if (active) setConflict(copy);
+        },
         presence: (people) => {
           if (active) showPeople(people.length ? { key: locationKey, people } : undefined);
         },
@@ -763,8 +769,21 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         </p>
       )}
       {state === '저장 보류' && (
-        <p role="alert">
-          {label(
+        <p role="alert" className="doc-conflict">
+          {conflict === 'saving' ? label(
+            '충돌한 문단의 사본을 저장하고 있습니다. 이 탭을 열어 두세요.',
+            'Saving a copy of the conflicting paragraph. Keep this tab open.',
+          ) : conflict ? (
+            <>
+              {label(
+                '원본 폴더에 충돌한 문단의 텍스트만 저장했습니다. 다른 미저장 내용은 복사한 뒤 원본을 다시 열어 주세요.',
+                'Only the conflicting paragraph’s text was saved in the original folder. Copy any other unsaved edits before reopening the original.',
+              )}{' '}
+              <a href={'/docs/' + conflict.documentId} target="_blank" rel="noopener noreferrer">
+                {label('사본 열기', 'Open copy')} · {conflict.title} {label('(새 탭)', '(new tab)')}
+              </a>
+            </>
+          ) : label(
             '저장하지 못했습니다. 입력한 내용을 복사한 뒤 문서를 다시 열어 주세요.',
             'Copy your unsaved text before reopening this document.',
           )}

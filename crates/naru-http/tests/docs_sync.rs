@@ -362,6 +362,9 @@ async fn docs_concurrent_text_and_reconnect() {
     isolated(recovery::verify).await;
 }
 
+#[path = "docs/conflicts.rs"]
+mod conflicts;
+
 #[path = "docs/recovery.rs"]
 mod recovery;
 

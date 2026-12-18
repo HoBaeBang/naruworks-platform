@@ -76,6 +76,19 @@
   border-left: 3px solid var(--nw-status-danger);
   padding-left: 12px;
 }
+.doc-conflict {
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.doc-conflict a {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 4px;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .doc-paper {
   width: min(100%, 940px);
   min-height: 65vh;

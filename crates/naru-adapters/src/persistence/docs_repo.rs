@@ -71,6 +71,8 @@ pub(crate) mod properties;
 mod synced;
 use super::drive_repo::PgDriveRepository;
 use super::sharing_repo::PgSharingRepository;
+#[path = "docs_conflicts.rs"]
+mod conflicts;
 #[path = "docs_guide.rs"]
 mod guide;
 #[path = "docs_home.rs"]
@@ -88,7 +90,13 @@ pub struct PgDocsRepository {
     store: Arc<dyn ObjectStore>,
 }
 
-fn db_error(_: sqlx::Error) -> DomainError {
+fn db_error(error: sqlx::Error) -> DomainError {
+    if error.as_database_error().and_then(|db| db.constraint()) == Some("docs_conflict_reserved") {
+        return DomainError::Conflict {
+            code: "CHANGE_ID_REUSED",
+            message: "이미 충돌로 거절한 변경입니다.".into(),
+        };
+    }
     DomainError::Internal("나루닥스 저장소 처리 실패".into())
 }
 
@@ -202,10 +210,10 @@ impl PgDocsRepository {
         id: Uuid,
         change: &ParagraphChange,
         last_seq: i64,
-    ) -> Result<TextRange, DomainError> {
+    ) -> Result<Option<TextRange>, DomainError> {
         let mut range = change.range.ok_or_else(resync)?;
         if last_seq <= change.base_seq {
-            return Ok(range);
+            return Ok(Some(range));
         }
         // 페이지 명령은 기준 블록의 본문과 무관하므로 문자 좌표를 보정할 때 제외한다.
         const MAX_HISTORY: usize = 256;
@@ -226,6 +234,7 @@ impl PgDocsRepository {
             return Err(resync());
         }
         let mut previous = None;
+        let mut overlap = false;
         for row in rows {
             // 전체 교체 또는 중간 이력이 사라진 경우에는 위치를 추정하지 않는다.
             let parent = row
@@ -235,19 +244,26 @@ impl PgDocsRepository {
                 return Err(resync());
             }
             let start: i32 = row.get("applied_start");
-            range.rebase(
-                TextRange {
-                    start,
-                    end: start + row.get::<i32, _>("removed"),
-                },
-                row.get("inserted_units"),
-            )?;
+            if !overlap
+                && range
+                    .rebase(
+                        TextRange {
+                            start,
+                            end: start + row.get::<i32, _>("removed"),
+                        },
+                        row.get("inserted_units"),
+                    )
+                    .is_err()
+            {
+                // 겹침을 찾은 뒤에도 최신 순번까지 이력이 이어지는지 확인한다.
+                overlap = true;
+            }
             previous = Some(row.get::<i64, _>("seq"));
         }
         if previous != Some(last_seq) {
             return Err(resync());
         }
-        Ok(range)
+        Ok((!overlap).then_some(range))
     }
 
     // 세션 갱신 시에도 유지되는 기기별 세션 ID를 검사한다. 구독은 활동 시각을 연장하지 않는다.
@@ -1026,6 +1042,16 @@ impl DocsRepository for PgDocsRepository {
         self.apply_structure(access, change).await
     }
 
+    async fn conflict_copy(
+        &self,
+        access: DocumentAccess,
+        change: ParagraphChange,
+        base_text: String,
+        draft: Option<String>,
+    ) -> Result<(Uuid, String), DomainError> {
+        conflicts::save(self, access, change, base_text, draft).await
+    }
+
     async fn apply(
         &self,
         access: DocumentAccess,
@@ -1067,7 +1093,7 @@ impl DocsRepository for PgDocsRepository {
         let seq =
             Self::save_paragraph(&mut tx, access, file, head.head_seq, change, digest).await?;
         tx.commit().await.map_err(db_error)?;
-        Ok(seq)
+        seq.ok_or_else(resync)
     }
 }
 
@@ -1080,7 +1106,7 @@ impl PgDocsRepository {
         head_seq: i64,
         change: ParagraphChange,
         digest: Vec<u8>,
-    ) -> Result<i64, DomainError> {
+    ) -> Result<Option<i64>, DomainError> {
         let id = access.document_id;
         pages::ensure_body_editable(tx, id, access.page_id).await?;
         if change.base_seq > head_seq {
@@ -1154,7 +1180,13 @@ impl PgDocsRepository {
         let last_seq: i64 = block.get("last_seq");
         let original = block.get::<Json<Vec<InlineMark>>, _>("marks").0;
         let (body, applied_start, marks) = if change.range.is_some() {
-            let range = Self::rebase(tx, id, &change, last_seq).await?;
+            let Some(range) = Self::rebase(tx, id, &change, last_seq).await? else {
+                if block.get::<&str, _>("kind") == "paragraph" {
+                    conflicts::reject(tx, access, file, &change).await?;
+                }
+                // 거절 기록만 커밋하고 기존 409 응답을 유지한다.
+                return Ok(None);
+            };
             (
                 range.splice(block.get("body"), &change.text)?,
                 Some(range.start),
@@ -1227,6 +1259,6 @@ impl PgDocsRepository {
             .execute(&mut **tx)
             .await
             .map_err(db_error)?;
-        Ok(seq)
+        Ok(Some(seq))
     }
 }

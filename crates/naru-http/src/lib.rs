@@ -232,6 +232,10 @@ pub fn build_router(state: AppState) -> Router {
             post(routes::docs::edit_block),
         )
         .route(
+            "/api/v1/docs/documents/{id}/conflict-copies",
+            post(routes::docs::conflict_copy),
+        )
+        .route(
             "/api/v1/docs/documents/{id}/changes",
             post(routes::docs::apply_change),
         )

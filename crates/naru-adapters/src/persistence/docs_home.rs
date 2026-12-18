@@ -11,6 +11,17 @@ pub(super) async fn insert(
     let siblings =
         PgDriveRepository::fetch_active_sibling_names(tx, owner, Some(parent), None).await?;
     let name = resolve_conflict_name(&siblings, title, false);
+    let (doc, _) = insert_file(tx, owner, Some(parent), &name).await?;
+    insert_blocks(tx, doc, None, blocks).await?;
+    Ok(doc)
+}
+
+pub(super) async fn insert_file(
+    tx: &mut Transaction<'_, Postgres>,
+    owner: Uuid,
+    parent: Option<Uuid>,
+    name: &str,
+) -> Result<(Uuid, Uuid), DomainError> {
     let file = Uuid::new_v4();
     let doc = Uuid::new_v4();
     sqlx::query(
@@ -31,8 +42,7 @@ pub(super) async fn insert(
         .execute(&mut **tx)
         .await
         .map_err(db_error)?;
-    insert_blocks(tx, doc, None, blocks).await?;
-    Ok(doc)
+    Ok((doc, file))
 }
 pub(super) async fn insert_blocks(
     tx: &mut Transaction<'_, Postgres>,

@@ -247,7 +247,8 @@ async fn decide(
         let digest = Sha256::digest(change.text.as_bytes()).to_vec();
         Some(
             PgDocsRepository::save_paragraph(tx, a, rights.file, rights.head, change, digest)
-                .await?,
+                .await?
+                .ok_or_else(resync)?,
         )
     };
     sqlx::query(

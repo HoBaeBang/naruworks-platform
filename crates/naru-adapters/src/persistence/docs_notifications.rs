@@ -156,7 +156,7 @@ pub(super) async fn read(
     id: Uuid,
 ) -> Result<NoticeTarget, DomainError> {
     let fields = subscriptions::visible_fields(tx, access, head, Some(id)).await?;
-    let row=sqlx::query("SELECT page_id,comment_id FROM docs_inbox
+    let row=sqlx::query("SELECT page_id,comment_id,kind FROM docs_inbox
         WHERE document_id=$1 AND recipient_id=$2 AND id=$3 AND (property_id IS NULL OR property_id=ANY($4))")
         .bind(access.document_id).bind(access.member_id).bind(id).bind(fields)
         .fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(unavailable)?;
@@ -164,7 +164,9 @@ pub(super) async fn read(
         page_id: row.get("page_id"),
         comment_id: row.get("comment_id"),
     };
-    let update = if target.comment_id.is_some() {
+    let update = if row.get::<&str, _>("kind") == "mention" {
+        "UPDATE docs_comment_mentions SET read_at=COALESCE(read_at,clock_timestamp()) WHERE document_id=$1 AND id=$2"
+    } else if target.comment_id.is_some() {
         "UPDATE docs_comment_notifications SET read_at=COALESCE(read_at,clock_timestamp()) WHERE document_id=$1 AND id=$2"
     } else {
         "UPDATE docs_notifications SET read_at=COALESCE(read_at,clock_timestamp()) WHERE document_id=$1 AND id=$2"

@@ -420,7 +420,8 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
                             ) ORDER BY r.kind,r.member_id)
                             FROM docs_thread_reactions r WHERE r.document_id=c.document_id AND r.comment_id=c.id
                         ),'[]'::jsonb)
-                    ) ORDER BY c.id<>t.id,c.created_at,c.id)
+                    ) || CASE WHEN to_jsonb(c)->>'mentioned'='true' THEN jsonb_build_object('mentioned',true)
+                        ELSE '{}'::jsonb END ORDER BY c.id<>t.id,c.created_at,c.id)
                     FROM docs_thread_comments c WHERE c.document_id=t.document_id AND c.thread_id=t.id
                 )
              ) || CASE

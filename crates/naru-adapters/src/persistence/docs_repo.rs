@@ -14,6 +14,8 @@ use naru_core::application::docs::{is_source, validate_source};
 use naru_core::application::ports::{Clock, ObjectStore};
 #[path = "docs_attachments.rs"]
 mod attachments;
+#[path = "docs_comment_mentions.rs"]
+mod comment_mentions;
 #[path = "docs_access_requests.rs"]
 mod requests;
 #[path = "docs_suggestions.rs"]
@@ -417,6 +419,16 @@ impl DocsRepository for PgDocsRepository {
     ) -> Result<(), DomainError> {
         self.apply_suggestion(access, id, action).await
     }
+    async fn comment_choices(
+        &self,
+        a: DocumentAccess,
+        property: Option<Uuid>,
+        thread: Option<Uuid>,
+        name: &str,
+    ) -> Result<Vec<naru_core::application::docs::AssigneeChoice>, DomainError> {
+        self.find_comment_members(a, property, thread, name).await
+    }
+
     async fn threads(
         &self,
         access: DocumentAccess,

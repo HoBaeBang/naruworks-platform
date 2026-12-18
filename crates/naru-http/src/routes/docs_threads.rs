@@ -80,6 +80,8 @@ pub enum ThreadCommand {
         #[serde(rename = "changeId")]
         change_id: Uuid,
         text: String,
+        /// 이 댓글 대상에서 선택한 회원 한 명의 선택값
+        mention: Option<String>,
     },
     Reply {
         #[serde(rename = "changeId")]
@@ -87,6 +89,8 @@ pub enum ThreadCommand {
         #[serde(rename = "threadId")]
         thread_id: Uuid,
         text: String,
+        /// 이 댓글 대상에서 선택한 회원 한 명의 선택값
+        mention: Option<String>,
     },
     React {
         #[serde(rename = "changeId")]
@@ -112,11 +116,13 @@ impl ThreadCommand {
             Self::Create {
                 change_id,
                 text,
+                mention,
                 property_id,
                 anchor,
             } => (
                 change_id,
                 Action::Create {
+                    mention,
                     property_id,
                     text,
                     anchor: anchor.map(Into::into),
@@ -126,9 +132,11 @@ impl ThreadCommand {
                 change_id,
                 thread_id,
                 text,
+                mention,
             } => (
                 change_id,
                 Action::Reply {
+                    mention,
                     thread: thread_id,
                     text,
                 },
@@ -187,6 +195,8 @@ pub struct Discussion {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PageComment {
+    mentioned: bool,
+    mentioned_me: bool,
     id: Uuid,
     author: Option<String>,
     mine: bool,
@@ -219,6 +229,8 @@ fn render(session_id: Uuid, page: ThreadPage) -> Response {
                     id: c.id,
                     mine: c.mine,
                     author: c.author,
+                    mentioned: c.mentioned,
+                    mentioned_me: c.mentioned_me,
                     text: c.text,
                     created_at: c.created_at,
                     reactions: c
@@ -274,8 +286,8 @@ pub async fn list_threads(
         (status=200,body=Threads,description="댓글 작성·답글·반응·해결·재개 후 현재 상태"),
         (status=401,description="로그인 필요"),(status=403,description="댓글 작성·해결 권한 또는 위조 방지 확인 실패"),
         (status=404,description="원문을 열 수 없거나 다른 페이지·숨긴 열·삭제한 속성의 대상"),
-        (status=409,description="변경 번호 재사용, 처리 상태, 선택문 또는 버전 충돌"),
-        (status=422,description="댓글 내용·길이, 선택 범위, 속성과 선택 중복 또는 반응 오류")
+        (status=409,description="변경 번호 재사용, 처리 상태, 선택문·버전 충돌 또는 유효하지 않은 멘션 대상"),
+        (status=422,description="댓글 내용·길이, 선택 범위, 속성과 선택 중복 또는 멘션·반응 오류")
     )
 )]
 pub async fn change_thread(
@@ -283,8 +295,14 @@ pub async fn change_thread(
     session: CsrfVerifiedSession,
     Path(id): Path<Uuid>,
     Query(target): Query<Target>,
-    Json(input): Json<ThreadCommand>,
+    input: Result<Json<ThreadCommand>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response, ApiError> {
+    let Json(input) = input.map_err(|error| ApiError {
+        status: error.status(),
+        code: "INVALID_COMMENT",
+        message: "댓글과 멘션 입력 형식을 확인하세요.".into(),
+        request_id: session.request_id.clone(),
+    })?;
     let mut a = access(id, &session.context);
     a.page_id = target.page_id;
     let result = repository(state, &session.request_id)?
@@ -376,4 +394,66 @@ pub async fn set_subscription(
         .await
         .map_err(|e| ApiError::from_domain(e, session.request_id))?;
     Ok(subscription_result(a.session_id, result))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CommentSearch {
+    /// 표시 이름 전체만 검색한다.
+    name: String,
+    /// 속성 댓글 작성 시에만 지정한다.
+    property_id: Option<Uuid>,
+    /// 답글은 스레드에서 속성 대상을 확인한다.
+    thread_id: Option<Uuid>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentChoices {
+    session_id: Uuid,
+    items: Vec<AssigneeItem>,
+}
+
+#[utoipa::path(post,path="/api/v1/docs/documents/{id}/threads/mention-choices",tag="docs",
+    params(("id"=Uuid,Path),("pageId"=Option<Uuid>,Query)),request_body=CommentSearch,
+    responses(
+        (status=200,body=CommentChoices,description="표시 이름 전체가 일치하고 해당 댓글을 열 수 있는 다른 회원"),
+        (status=401,description="로그인 필요"),(status=403,description="작성 권한 또는 위조 방지 검사 실패"),
+        (status=404,description="열 수 없는 페이지·속성·대화"),(status=409,description="이미 해결된 대화"),
+        (status=422,description="잘못된 이름이나 중복 대상")
+    )
+)]
+pub async fn comment_choices(
+    State(state): State<AppState>,
+    session: CsrfVerifiedSession,
+    Path(id): Path<Uuid>,
+    Query(target): Query<Target>,
+    input: Result<Json<CommentSearch>, axum::extract::rejection::JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(query) = input.map_err(|error| ApiError {
+        status: error.status(),
+        code: "INVALID_COMMENT_SEARCH",
+        message: "표시 이름과 댓글 대상을 확인하세요.".into(),
+        request_id: session.request_id.clone(),
+    })?;
+    let mut a = access(id, &session.context);
+    a.page_id = target.page_id;
+    let items = repository(state, &session.request_id)?
+        .comment_choices(a, query.property_id, query.thread_id, &query.name)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?
+        .into_iter()
+        .map(|c| AssigneeItem {
+            label: c.label,
+            choice: c.choice,
+        })
+        .collect();
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(CommentChoices {
+            session_id: a.session_id,
+            items,
+        }),
+    )
+        .into_response())
 }

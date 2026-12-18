@@ -1,0 +1,96 @@
+import { expect } from '@playwright/test';
+import { viewControls } from './database-views.mjs';
+
+export async function commentMentions(owner, guest, second, address, step) {
+  const { dialog, saved, shot } = viewControls(owner);
+  const button = (scope, name) => scope.getByRole('button', { name, exact: true });
+  const press = async (scope, name) => {
+    await expect(button(scope, name)).toBeEnabled();
+    await button(scope, name).press('Enter');
+  };
+  const close = async (page) => {
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toHaveCount(0);
+  };
+  await owner.setViewportSize({ width: 1360, height: 960 });
+  await guest.setViewportSize({ width: 1360, height: 960 });
+  await second.setViewportSize({ width: 390, height: 844 });
+  await Promise.all([owner, guest, second].map((page) => page.goto(address)));
+  await saved();
+  for (const page of [guest, second]) await expect(page.locator('output')).toHaveText('보기 전용');
+  await press(guest, '댓글');
+  await press(dialog(guest), '페이지 구독');
+  await expect(button(dialog(guest), '페이지 구독 해제')).toBeVisible();
+  await close(guest);
+  step('표시 이름 전체로만 찾고 검색 결과 선택·취소·재선택');
+  await press(owner, '댓글');
+  const panel = dialog();
+  const text = '서쪽 전시실 조명을 확인해 주세요.';
+  await panel.getByLabel('댓글 작성').fill(text);
+  await press(panel, '멘션');
+  const name = panel.getByLabel('멘션할 표시 이름');
+  await expect(button(panel, '댓글 등록')).toBeDisabled();
+  await name.fill('서');
+  await name.press('Enter');
+  await expect(panel).toContainText('멘션할 회원을 찾지 못했습니다.');
+  await name.fill('＠');
+  await expect(button(panel, '회원 찾기')).toBeDisabled();
+  const choose = async () => {
+    await name.fill('서윤');
+    await name.press('Enter');
+    await panel.getByRole('button', { name: /^서윤 · [0-9A-F]{8}$/ }).press('Enter');
+    await expect(button(panel, '댓글 등록')).toBeEnabled();
+  };
+  await choose();
+  await press(panel, '멘션 제거');
+  await expect(panel.locator('.thread-mention')).toHaveCount(0);
+  await press(panel, '멘션');
+  await choose();
+  await shot(owner, 'select');
+  await press(panel, '댓글 등록');
+  await expect(panel.locator('.thread-mentioned')).toHaveText('회원 멘션');
+  step('구독 중인 회원에게도 멘션 한 건만 전달하고 다른 기기의 읽음을 반영');
+  await press(guest, '알림함');
+  await expect(dialog(guest)).toContainText('미확인 알림 · 1');
+  await expect(dialog(guest).locator('li')).toHaveCount(1);
+  await expect(dialog(guest)).toContainText('나를 멘션');
+  await expect(dialog(guest)).not.toContainText(text);
+  await shot(guest, 'inbox');
+  await press(second, '회원 메뉴');
+  for (const label of ['어둡게', 'EN']) {
+    const req = second.waitForResponse('**/api/v1/account/profile');
+    await press(second, label);
+    expect((await req).ok()).toBe(true);
+  }
+  await second.keyboard.press('Escape');
+  await press(second, 'Page tree');
+  await press(second, 'Notifications');
+  await expect(dialog(second)).toContainText('Mentioned you');
+  await press(dialog(second), 'Open comment');
+  const mobile = dialog(second);
+  await expect(mobile.locator('.thread-entry:focus')).toContainText(text);
+  await expect(mobile.locator('.thread-mentioned')).toHaveText('Mentioned you');
+  await expect(dialog(guest)).toContainText('미확인 알림 · 0');
+  await press(mobile, 'Unsubscribe from page');
+  await expect(button(mobile, 'Subscribe to page')).toBeVisible();
+  await expect(dialog(guest).locator('li')).toHaveCount(1);
+  step('영문 모바일 다크 화면에서 구독하지 않은 회원을 답글에 멘션');
+  await press(mobile, 'Reply');
+  const form = mobile.locator('.thread .thread-compose');
+  const reply = '조명 밝기를 조절했습니다.';
+  await form.getByLabel('Write a reply').fill(reply);
+  await press(form, 'Mention');
+  await form.getByLabel('Display name to mention').fill('지민');
+  await press(form, 'Search');
+  await form.getByRole('button', { name: /^지민 · [0-9A-F]{8}$/ }).press('Enter');
+  expect(await mobile.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await shot(second, 'mobile');
+  await press(form, 'Post reply');
+  await expect(mobile.locator('.thread-entry').last()).toContainText(reply);
+  await close(owner);
+  await press(owner, '알림함');
+  await expect(panel).toContainText('미확인 알림 · 1');
+  await expect(panel).toContainText('나를 멘션');
+  await press(panel, '댓글 열기');
+  await expect(panel.locator('.thread-entry:focus')).toContainText(reply);
+}

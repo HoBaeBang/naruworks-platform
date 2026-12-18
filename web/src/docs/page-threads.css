@@ -353,3 +353,55 @@ section.format-comparison {
     align-items: flex-start;
   }
 }
+
+.thread-mention {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--nw-border-subtle);
+}
+.thread-mention legend {
+  padding-right: 8px;
+  font-weight: 600;
+}
+.thread-mention p {
+  font-size: 13px;
+  color: var(--nw-text-secondary);
+}
+.thread-mention > div,
+.thread-mention strong,
+.thread-mentioned {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.thread-mention input {
+  min-width: 90px;
+  flex: 1;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--nw-border-subtle);
+  border-radius: 8px;
+  padding: 8px;
+  font: inherit;
+}
+.thread-mentioned,
+.thread-mention strong {
+  color: var(--nw-accent-text);
+}
+.thread-mentioned {
+  margin: 6px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.thread-compose .mention-open,
+.thread-compose .thread-mention button {
+  color: var(--nw-accent-text);
+  background: var(--nw-bg-accent-soft);
+}
+.thread-compose .mention-open:is(:hover, :focus-visible):enabled,
+.thread-compose .thread-mention button:is(:hover, :focus-visible):enabled {
+  background: var(--nw-bg-selected);
+}

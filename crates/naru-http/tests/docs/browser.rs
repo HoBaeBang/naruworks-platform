@@ -95,6 +95,17 @@ async fn verify_range_threads(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_editor_mentions() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    super::isolated(verify_editor_mentions).await;
+}
+
+async fn verify_editor_mentions(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::EditorMentions).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_comment_mentions() {
     assert!(std::env::var("DATABASE_URL").is_ok());
     super::isolated(verify_comment_mentions).await;
@@ -736,6 +747,7 @@ enum Suite {
     PageThreads,
     PageSubscriptions,
     CommentMentions,
+    EditorMentions,
     PropertyThreads,
     RangeThreads,
     TextSuggestions,
@@ -777,12 +789,21 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         Suite::AccessRequests
             | Suite::TextSuggestions
             | Suite::FormatSuggestions
+            | Suite::EditorMentions
             | Suite::CommentMentions
             | Suite::PageSubscriptions
             | Suite::PageThreads
             | Suite::RangeThreads
             | Suite::PropertyThreads
     ) {
+        if matches!(suite, Suite::EditorMentions) {
+            sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role,download_allowed) VALUES ($1,$2,'edit',true)").bind(file).bind(guest.member).execute(pool).await.unwrap();
+            sqlx::query("UPDATE members SET google_name='지민' WHERE id=$1")
+                .bind(owner.member)
+                .execute(pool)
+                .await
+                .unwrap();
+        }
         if matches!(suite, Suite::TextSuggestions | Suite::FormatSuggestions) {
             sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role,download_allowed,suggestion_allowed) VALUES ($1,$2,'view',true,true)").bind(file).bind(guest.member).execute(pool).await.unwrap();
         }
@@ -1034,6 +1055,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     config["formatSuggestions"] = json!(matches!(suite, Suite::FormatSuggestions));
     config["textSuggestions"] = json!(matches!(suite, Suite::TextSuggestions));
     config["rangeThreads"] = json!(matches!(suite, Suite::RangeThreads));
+    config["editorMentions"] = json!(matches!(suite, Suite::EditorMentions));
     config["commentMentions"] = json!(matches!(suite, Suite::CommentMentions));
     config["pageSubscriptions"] = json!(matches!(suite, Suite::PageSubscriptions));
     config["pageThreads"] = json!(matches!(suite, Suite::PageThreads));
@@ -1100,6 +1122,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             Suite::MemberSharing
                 | Suite::ReviewAccess
                 | Suite::AccessRequests
+                | Suite::EditorMentions
                 | Suite::CommentMentions
                 | Suite::PageSubscriptions
                 | Suite::PageThreads

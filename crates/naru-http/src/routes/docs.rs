@@ -2389,7 +2389,7 @@ pub struct NoticeItem {
     page_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     comment_id: Option<Uuid>,
-    /// comment, reply, mention, rowAdded, valueChanged, dateReached
+    /// comment, reply, mention, editorMention, rowAdded, valueChanged, dateReached
     kind: String,
     at: String,
     read: bool,

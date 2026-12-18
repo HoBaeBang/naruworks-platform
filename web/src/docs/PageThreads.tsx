@@ -24,6 +24,7 @@ type Target = ThreadView & {
   sessionId: string;
 };
 type Entry = {
+  editorMention: boolean;
   mentioned: boolean;
   mentionedMe: boolean;
   id: string;
@@ -46,6 +47,7 @@ type Discussion = {
   comments: Entry[];
 };
 type Result = {
+  canMentionEditors: boolean;
   sessionId: string;
   headSeq: number;
   writableProperties: string[];
@@ -298,7 +300,13 @@ function Panel(
             <Compose
               key={field}
               disabled={disabled || !!stale}
-              target={{ documentId, pageId, sessionId, propertyId: field || undefined }}
+              target={{
+                editors: page.canMentionEditors,
+                documentId,
+                pageId,
+                sessionId,
+                propertyId: field || undefined,
+              }}
               submit={(text, done, mention) =>
                 send(
                   {
@@ -317,15 +325,22 @@ function Panel(
       )}
       {update.isError && (
         <p role="alert">
-          {update.error instanceof ApiError && update.error.code === 'COMMENT_MENTION_UNAVAILABLE'
+          {update.error instanceof ApiError &&
+          ['EDITOR_GROUP_CHANGED', 'NO_SHARED_EDITORS'].includes(update.error.code)
             ? l(
-                '멘션할 회원을 다시 선택하거나 멘션을 제거하세요.',
-                'Choose the person again or remove the mention.',
+                '수신 대상이 바뀌었습니다. 공유 편집자를 다시 선택하거나 멘션을 제거하세요.',
+                'Recipients changed. Select shared editors again or remove the mention.',
               )
-            : l(
-                '저장하지 못했습니다. 최신 권한과 댓글 상태를 확인하세요.',
-                'Could not save. Check your access and the latest comments.',
-              )}
+            : update.error instanceof ApiError &&
+                update.error.code === 'COMMENT_MENTION_UNAVAILABLE'
+              ? l(
+                  '멘션할 회원을 다시 선택하거나 멘션을 제거하세요.',
+                  'Choose the person again or remove the mention.',
+                )
+              : l(
+                  '저장하지 못했습니다. 최신 권한과 댓글 상태를 확인하세요.',
+                  'Could not save. Check your access and the latest comments.',
+                )}
         </p>
       )}
       {!grouped.length && (
@@ -405,9 +420,11 @@ function Panel(
                 {c.mentioned && (
                   <span className="thread-mentioned">
                     <AtSign size={14} aria-hidden />
-                    {c.mentionedMe
-                      ? l('나를 멘션', 'Mentioned you')
-                      : l('회원 멘션', 'Member mentioned')}
+                    {c.editorMention
+                      ? l('공유 편집자 멘션', 'Shared editors mentioned')
+                      : c.mentionedMe
+                        ? l('나를 멘션', 'Mentioned you')
+                        : l('회원 멘션', 'Member mentioned')}
                   </span>
                 )}
                 <p>{c.text}</p>
@@ -472,7 +489,13 @@ function Panel(
             <Compose
               replying
               disabled={disabled}
-              target={{ documentId, pageId, sessionId, threadId: t.id }}
+              target={{
+                editors: page.canMentionEditors,
+                documentId,
+                pageId,
+                sessionId,
+                threadId: t.id,
+              }}
               submit={(text, done, mention) =>
                 send({ action: 'reply', threadId: t.id, text, mention }, done)
               }

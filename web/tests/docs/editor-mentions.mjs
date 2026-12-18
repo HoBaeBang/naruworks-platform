@@ -1,0 +1,84 @@
+import { expect } from '@playwright/test';
+import { viewControls } from './database-views.mjs';
+
+export async function editorMentions(owner, guest, second, address, step) {
+  const { dialog, saved, shot } = viewControls(owner);
+  const button = (scope, name) => scope.getByRole('button', { name, exact: true });
+  const press = async (scope, name) => {
+    await expect(button(scope, name)).toBeEnabled();
+    await button(scope, name).press('Enter');
+  };
+  const close = async (page) => {
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toHaveCount(0);
+  };
+  await owner.setViewportSize({ width: 1360, height: 960 });
+  await guest.setViewportSize({ width: 390, height: 844 });
+  await second.setViewportSize({ width: 1360, height: 960 });
+  await Promise.all([owner, guest, second].map((page) => page.goto(address)));
+  for (const page of [owner, guest, second]) await saved(page);
+  step('공유 편집자의 댓글 창에는 개인 멘션만 허용');
+  const mobile = dialog(guest);
+  await press(guest, '댓글');
+  await press(mobile, '페이지 구독');
+  await expect(button(mobile, '페이지 구독 해제')).toBeVisible();
+  await press(mobile, '멘션');
+  await expect(button(mobile, '공유 편집자')).toHaveCount(0);
+  await close(guest);
+  await press(guest, '회원 메뉴');
+  for (const label of ['어둡게', 'EN']) {
+    const req = guest.waitForResponse('**/api/v1/account/profile');
+    await press(guest, label);
+    expect((await req).ok()).toBe(true);
+  }
+  await guest.keyboard.press('Escape');
+  step('소유자가 범위를 확인한 뒤 명단 없이 키보드로 직접 선택');
+  const panel = dialog();
+  const text = '전시실 배치도를 오늘 중으로 확인해 주세요.';
+  await press(owner, '댓글');
+  await panel.getByLabel('댓글 작성').fill(text);
+  await press(panel, '멘션');
+  await expect(panel.locator('.mention-editors')).toContainText('보기 회원은 제외합니다.');
+  await expect(button(panel, '댓글 등록')).toBeDisabled();
+  await expect(panel).not.toContainText('서윤');
+  await shot(owner, 'scope');
+  await press(panel, '공유 편집자');
+  await expect(button(panel, '멘션 제거')).toBeVisible();
+  await expect(panel).not.toContainText('서윤');
+  await shot(owner, 'selected');
+  await press(panel, '댓글 등록');
+  await expect(panel.locator('.thread-mentioned')).toHaveText('공유 편집자 멘션');
+  step('기존 구독과 합쳐 한 번 알리고 영문 모바일 다크 모드에서 댓글로 이동');
+  await press(guest, 'Page tree');
+  await press(guest, 'Notifications');
+  await expect(mobile).toContainText('Unread in this document · 1');
+  await expect(mobile.locator('li')).toHaveCount(1);
+  await expect(mobile).toContainText('Shared editors mentioned');
+  await expect(mobile).not.toContainText(text);
+  expect(await mobile.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await shot(guest, 'mobile');
+  await press(mobile, 'Open comment');
+  await expect(mobile.locator('.thread-entry:focus')).toContainText(text);
+  step('다른 기기에서 편집자 공유를 회수하면 답글을 전송하지 않고 입력 유지');
+  await press(panel, '답글');
+  const reply = panel.locator('.thread .thread-compose');
+  const draft = '마지막 조명 점검을 부탁드립니다.';
+  await reply.getByLabel('답글 작성').fill(draft);
+  await press(reply, '멘션');
+  await press(reply, '공유 편집자');
+  await expect(button(reply, '멘션 제거')).toBeVisible();
+  await press(second, '회원 공유');
+  await press(dialog(second), '변경');
+  await press(dialog(second), '공유 취소');
+  await press(dialog(second), '공유 취소');
+  await expect(guest.locator('.doc-threads')).toHaveCount(0);
+  await press(reply, '답글 등록');
+  await expect(panel.getByRole('alert')).toContainText('수신 대상이 바뀌었습니다.');
+  await expect(reply.getByLabel('답글 작성')).toHaveValue(draft);
+  await expect(panel.locator('.thread-entry')).toHaveCount(1);
+  await press(reply, '멘션 제거');
+  await press(reply, '멘션');
+  await press(reply, '공유 편집자');
+  await expect(reply).toContainText('알림을 받을 공유 편집자가 없습니다.');
+  await expect(button(reply, '답글 등록')).toBeDisabled();
+}

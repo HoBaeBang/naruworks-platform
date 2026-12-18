@@ -90,7 +90,10 @@ impl Action {
             mention: Some(choice),
             ..
         } = self
-            && (choice.len() != 64 || !choice.bytes().all(|b| b.is_ascii_hexdigit()))
+            && {
+                let value = choice.strip_prefix("editors:").unwrap_or(choice);
+                value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit())
+            }
         {
             return Err(DomainError::Unprocessable {
                 code: "INVALID_MENTION",
@@ -123,6 +126,7 @@ impl Action {
 }
 
 pub struct ThreadPage {
+    pub can_mention_editors: bool,
     pub writable_properties: Vec<Uuid>,
     pub head_seq: i64,
     pub can_write: bool,
@@ -138,6 +142,7 @@ pub struct Thread {
     pub comments: Vec<Comment>,
 }
 pub struct Comment {
+    pub editor_mention: bool,
     pub mentioned: bool,
     pub mentioned_me: bool,
     pub id: Uuid,

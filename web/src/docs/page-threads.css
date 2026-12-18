@@ -405,3 +405,15 @@ section.format-comparison {
 .thread-compose .thread-mention button:is(:hover, :focus-visible):enabled {
   background: var(--nw-bg-selected);
 }
+
+.mention-editors {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--nw-border-subtle);
+}
+.mention-editors [role='status'] {
+  color: var(--nw-accent-text);
+  font-weight: 600;
+}

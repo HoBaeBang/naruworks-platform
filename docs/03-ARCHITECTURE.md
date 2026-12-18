@@ -790,7 +790,14 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 2. [후보 판정](../crates/naru-adapters/src/persistence/docs_comment_mentions.rs)은 담당자 선택의 이름 검사와 반환 형식을 따른다. 작성자를 제외하고 같은 문서의 소유자 또는 원문을 열 수 있는 공유 회원 중 현재 페이지와 상위 행·속성을 확인한다. 일치하는 이름과 문서별 8자리 구분 코드 `label`, 작성자·문서·페이지·속성·답글 대상·이름·공유 시점에 묶인 `choice`만 최대 10건 반환한다. 이메일·계정 ID·전화번호 형태는 표시하지 않는다. 후보가 없거나 볼 수 없으면 빈 목록이다.
 3. `POST /threads`의 `create`·`reply`에 선택값 `mention` 하나를 생략하거나 지정한다. [저장](../crates/naru-adapters/src/persistence/docs_threads.rs) 시 대상의 계정·공유를 잠그고 다시 확인한다. 오래된 선택값은 댓글과 알림을 함께 취소하고 409를 반환한다. 기존 요청은 재전송 지문을 유지한다. `mentioned`와 `mentionedMe`만 댓글 응답에 추가한다.
 4. [이행 SQL](../crates/naru-adapters/migrations/20261218000008_docs_comment_mentions.sql)은 문서별 구분값 `mention_scope`, 댓글의 `mentioned`, 댓글별 개인 수신 내역 `docs_comment_mentions`를 추가한다. [구독 전달](../crates/naru-adapters/src/persistence/docs_subscriptions.rs)에서 멘션 수신자를 빼고 기존 `docs_inbox`에서 `kind=mention`을 함께 집계한다. 열람과 읽음은 기존 페이지·상위 행·속성 정책을 거친다. 구독을 해제해도 수신 기록은 남으며 원문 공유 회수·회원 영구 삭제 시 폐기한다. [복원 ZIP](../crates/naru-adapters/src/persistence/docs_packages.rs)은 멘션한 댓글에만 `mentioned=true`를 넣는다.
-5. [입력 화면](../web/src/docs/CommentMention.tsx)은 이름을 바꾸거나 창을 닫으면 검색을 중단하고 세션이 다른 결과를 폐기한다. 그룹 선택, 자유 문구에서의 자동 인식과 외부 발송은 지원하지 않는다.
+5. [입력 화면](../web/src/docs/CommentMention.tsx)은 이름을 바꾸거나 창을 닫으면 검색을 중단하고 세션이 다른 결과를 폐기한다. 자유 문구에서의 자동 인식과 외부 발송은 지원하지 않는다.
+
+**4.6 댓글과 답글의 공유 편집자 멘션**
+
+1. [댓글 API](../crates/naru-http/src/routes/docs_threads.rs)는 댓글을 쓸 수 있는 소유자에게만 `canMentionEditors=true`를 돌려준다. 문서 아래 `POST /threads/editor-mention`에 빈 객체, 속성 댓글의 `propertyId` 또는 답글의 `threadId`를 보낸다. 하위 페이지는 `pageId` 쿼리를 붙인다. 세션과 요청 위조 방지, 서비스, 소유권, 페이지·상위 행·속성·답글 상태를 검사한다. 200 응답은 저장을 금지하며 세션 식별자와 `choice`만 담는다. 로그인 필요 401, 권한·위조 방지 실패 403, 접근 불가 404, 해결된 대화·수신자 없음 409, 대상 중복·임의 회원 지정 422다.
+2. [대상 확정](../crates/naru-adapters/src/persistence/docs_comment_mentions.rs)은 작성자를 제외한 활성 공유 편집자의 계정과 공유를 회원 순으로 잠근다. 숨긴 상위 행과 속성을 걸러내고 문서별 비공개 구분값, 작성자·페이지·속성·대화, 대상과 공유 생성·변경 시각을 묶은 선택값을 만든다. `POST /threads`의 `create`·`reply`는 기존 `mention` 하나에 개인 또는 그룹 선택값을 받는다. 소유권을 확인하고 전송 시점에 다시 계산한다. 수신자 없음은 `NO_SHARED_EDITORS`, 범위 변경은 `EDITOR_GROUP_CHANGED`로 409를 반환하며 댓글과 알림을 함께 취소한다. 성공 요청은 같은 변경 식별자로 재전송해도 다시 알리지 않는다.
+3. [이행 SQL](../crates/naru-adapters/migrations/20261218000009_docs_editor_mentions.sql)은 댓글과 수신 내역에 기본값이 거짓인 `editor_mention`을 추가한다. `docs_comment_mentions`의 기본 키에 수신자를 포함하고 개인 멘션은 부분 고유 인덱스로 댓글당 한 건만 허용한다. 같은 댓글의 수신자는 구독 발송에서 제외한다. `docs_inbox`는 현재 편집 공유를 검사하며 목록과 읽음 처리에 페이지·행·열 정책을 적용한다. 편집 역할을 잃으면 그룹 수신 내역을 지운다. 원문 열람 공유가 유지되면 개인 멘션은 남는다.
+4. 알림함에는 `kind=editorMention`을 반환한다. 댓글에는 `editorMention`과 본인의 `mentionedMe`만으로 그룹 여부와 수신 여부를 알린다. 수신자 명단과 인원수는 제공하지 않는다. 복원 ZIP에는 해당 댓글에만 `mentioned=true`, `editorMention=true`를 보존한다. 사본과 ZIP은 개인 수신 내역과 선택값을 제외한다.
 
 **4.6 문서 권한 요청**
 

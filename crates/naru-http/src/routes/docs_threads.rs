@@ -80,7 +80,7 @@ pub enum ThreadCommand {
         #[serde(rename = "changeId")]
         change_id: Uuid,
         text: String,
-        /// 이 댓글 대상에서 선택한 회원 한 명의 선택값
+        /// 회원 한 명 또는 소유자가 확인한 공유 편집자 그룹의 선택값 하나
         mention: Option<String>,
     },
     Reply {
@@ -89,7 +89,7 @@ pub enum ThreadCommand {
         #[serde(rename = "threadId")]
         thread_id: Uuid,
         text: String,
-        /// 이 댓글 대상에서 선택한 회원 한 명의 선택값
+        /// 회원 한 명 또는 소유자가 확인한 공유 편집자 그룹의 선택값 하나
         mention: Option<String>,
     },
     React {
@@ -174,6 +174,7 @@ impl ThreadCommand {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Threads {
+    can_mention_editors: bool,
     writable_properties: Vec<Uuid>,
     head_seq: i64,
     session_id: Uuid,
@@ -195,6 +196,7 @@ pub struct Discussion {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PageComment {
+    editor_mention: bool,
     mentioned: bool,
     mentioned_me: bool,
     id: Uuid,
@@ -230,6 +232,7 @@ fn render(session_id: Uuid, page: ThreadPage) -> Response {
                     mine: c.mine,
                     author: c.author,
                     mentioned: c.mentioned,
+                    editor_mention: c.editor_mention,
                     mentioned_me: c.mentioned_me,
                     text: c.text,
                     created_at: c.created_at,
@@ -253,6 +256,7 @@ fn render(session_id: Uuid, page: ThreadPage) -> Response {
             head_seq: page.head_seq,
             session_id,
             can_write: page.can_write,
+            can_mention_editors: page.can_mention_editors,
             threads,
         }),
     )
@@ -453,6 +457,60 @@ pub async fn comment_choices(
         Json(CommentChoices {
             session_id: a.session_id,
             items,
+        }),
+    )
+        .into_response())
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct EditorTarget {
+    /// 속성 댓글은 해당 열, 답글은 threadId를 지정한다.
+    property_id: Option<Uuid>,
+    thread_id: Option<Uuid>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorMention {
+    session_id: Uuid,
+    /// 현재 공유 편집자 범위를 확인한 뒤 댓글의 mention에 그대로 보낸다.
+    choice: String,
+}
+
+#[utoipa::path(post,path="/api/v1/docs/documents/{id}/threads/editor-mention",tag="docs",
+    params(("id"=Uuid,Path),("pageId"=Option<Uuid>,Query)),request_body=EditorTarget,
+    responses(
+        (status=200,body=EditorMention,description="해당 대화를 읽을 수 있는 공유 편집자 그룹의 선택값"),
+        (status=401,description="로그인 필요"),(status=403,description="소유자·작성 권한 또는 위조 방지 검사 실패"),
+        (status=404,description="열 수 없는 대상"),(status=409,description="해결된 대화 또는 수신할 편집자 없음"),
+        (status=422,description="잘못된 대상")
+    )
+)]
+pub async fn editor_mention(
+    State(state): State<AppState>,
+    session: CsrfVerifiedSession,
+    Path(id): Path<Uuid>,
+    Query(target): Query<Target>,
+    input: Result<Json<EditorTarget>, axum::extract::rejection::JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(query) = input.map_err(|error| ApiError {
+        status: error.status(),
+        code: "INVALID_EDITOR_TARGET",
+        message: "댓글 대상을 확인하세요.".into(),
+        request_id: session.request_id.clone(),
+    })?;
+    let mut a = access(id, &session.context);
+    a.page_id = target.page_id;
+    let choice = repository(state, &session.request_id)?
+        .editor_mention(a, query.property_id, query.thread_id)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(EditorMention {
+            session_id: a.session_id,
+            choice,
         }),
     )
         .into_response())

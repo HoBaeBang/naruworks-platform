@@ -1095,6 +1095,12 @@ pub trait DocsRepository: Send + Sync {
         id: Uuid,
         action: suggestions::Action,
     ) -> Result<(), DomainError>;
+    async fn editor_mention(
+        &self,
+        access: DocumentAccess,
+        property: Option<Uuid>,
+        thread: Option<Uuid>,
+    ) -> Result<String, DomainError>;
     async fn comment_choices(
         &self,
         access: DocumentAccess,

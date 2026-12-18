@@ -419,6 +419,14 @@ impl DocsRepository for PgDocsRepository {
     ) -> Result<(), DomainError> {
         self.apply_suggestion(access, id, action).await
     }
+    async fn editor_mention(
+        &self,
+        a: DocumentAccess,
+        property: Option<Uuid>,
+        thread: Option<Uuid>,
+    ) -> Result<String, DomainError> {
+        self.preview_editors(a, property, thread).await
+    }
     async fn comment_choices(
         &self,
         a: DocumentAccess,

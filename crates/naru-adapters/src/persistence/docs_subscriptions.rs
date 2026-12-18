@@ -46,7 +46,7 @@ pub(super) async fn deliver(
     a: DocumentAccess,
     thread: Uuid,
     comment: Uuid,
-    mentioned: Option<Uuid>,
+    mentioned: &[Uuid],
 ) -> Result<(), DomainError> {
     // 세션은 댓글 작성자의 요청에서만 확인한다. 받는 사람은 오프라인이어도 현재 원문을 읽을 수 있어야 한다.
     let subscribers=sqlx::query(
@@ -55,7 +55,7 @@ pub(super) async fn deliver(
          JOIN members m ON m.id=s.member_id AND m.withdrawn_at IS NULL AND NOT m.suspended AND m.purged_at IS NULL
          JOIN docs_threads t ON t.id=$3 AND t.document_id=s.document_id AND t.page_id IS NOT DISTINCT FROM s.page_id
          LEFT JOIN docs_rows r ON r.document_id=s.document_id AND r.page_id=s.page_id
-         WHERE s.document_id=$1 AND s.member_id<>$2 AND s.member_id IS DISTINCT FROM $4 AND NOT t.property_deleted
+         WHERE s.document_id=$1 AND s.member_id<>$2 AND s.member_id<>ALL($4::uuid[]) AND NOT t.property_deleted
          ORDER BY s.member_id FOR SHARE OF m")
         .bind(a.document_id).bind(a.member_id).bind(thread).bind(mentioned).fetch_all(&mut **tx).await.map_err(db_error)?;
     let mut versions = Vec::new();

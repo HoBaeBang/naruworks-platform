@@ -356,6 +356,19 @@ async fn verify_database_options(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_restore_paragraph() {
+    assert!(
+        std::env::var("DATABASE_URL").is_ok(),
+        "테스트용 PostgreSQL이 필요합니다."
+    );
+    super::isolated(verify_restore_paragraph).await;
+}
+async fn verify_restore_paragraph(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::RestoreParagraph).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_versions() {
     assert!(
         std::env::var("DATABASE_URL").is_ok(),
@@ -842,6 +855,7 @@ enum Suite {
     DatabaseAssignees,
     DatabaseRows,
     Versions,
+    RestoreParagraph,
     DriveOutline,
     RowConflictCopy,
     ConflictCopy,
@@ -1069,7 +1083,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     } else {
         app
     };
-    if matches!(suite, Suite::Versions) {
+    if matches!(suite, Suite::Versions | Suite::RestoreParagraph) {
         super::versions::seed(pool, &app, &owner, doc, [fixture.a, fixture.b], &store).await;
     }
     let mut guide_file: Option<Uuid> = None;
@@ -1239,6 +1253,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         config["versions"] = json!(true);
         config["otherDevice"] = json!(Client::new(pool, &key, owner.member).await.cookie);
     }
+    config["restoreParagraph"] = json!(matches!(suite, Suite::RestoreParagraph));
     if let Some(guide_file) = guide_file {
         config["driveOutline"] = json!(guide_file);
         config["otherDevice"] = json!(Client::new(pool, &key, owner.member).await.cookie);
@@ -1307,10 +1322,10 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         std::fs::remove_dir_all(root).unwrap();
     }
     assert!(status.success(), "브라우저 통합 검사 실패");
-    if matches!(suite, Suite::Versions) {
+    if matches!(suite, Suite::Versions | Suite::RestoreParagraph) {
         let data: (i64, i64, i64, i64, String) = sqlx::query_as(
             "SELECT d.head_seq,d.thread_seq,(SELECT count(*) FROM docs_changes),
-                (SELECT count(*) FROM docs_packages),b.body
+                (SELECT count(*) FROM docs_packages WHERE document_id=d.id),b.body
              FROM docs_documents d JOIN docs_blocks b ON b.document_id=d.id
              WHERE d.id=$1 AND b.page_id IS NULL",
         )
@@ -1320,7 +1335,11 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .unwrap();
         assert_eq!(
             data,
-            (2, 1, 2, 4, "금요일 오후 두 시에 회의를 시작합니다.".into())
+            if matches!(suite, Suite::RestoreParagraph) {
+                (4, 1, 4, 6, "목요일에 회의를 시작합니다.".into())
+            } else {
+                (2, 1, 2, 4, "금요일 오후 두 시에 회의를 시작합니다.".into())
+            }
         );
         return;
     }

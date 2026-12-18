@@ -70,7 +70,12 @@ pub struct Counts {
 }
 
 #[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct PreviewLine {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    block_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    page_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     change: Option<&'static str>,
     page: bool,
@@ -118,6 +123,8 @@ pub async fn preview_version(
                 .lines
                 .into_iter()
                 .map(|line| PreviewLine {
+                    block_id: line.paragraph.map(|(block, _)| block),
+                    page_id: line.paragraph.and_then(|(_, page)| page),
                     change: line.change,
                     page: line.page,
                     depth: line.depth,
@@ -125,6 +132,108 @@ pub async fn preview_version(
                 })
                 .collect(),
         }),
+    )
+        .into_response())
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewParagraph {
+    session_id: Uuid,
+    document_id: Uuid,
+    revision: Uuid,
+    block_id: Uuid,
+    page_id: Option<Uuid>,
+    position: i32,
+    current: Uuid,
+    base_seq: i64,
+    previous_text: String,
+    current_text: String,
+    review: String,
+}
+
+#[utoipa::path(get,path="/api/v1/docs/documents/{id}/versions/{revision}/paragraphs/{block}",tag="docs",
+    params(("id"=Uuid,Path),("revision"=Uuid,Path),("block"=Uuid,Path)),
+    responses((status=200,body=ReviewParagraph,description="이전 본문과 현재 발행된 본문 검토"),
+    (status=401,description="로그인 필요"),(status=403,description="회원 권한 부족"),
+    (status=404,description="소유자가 아니거나 열 수 없는 버전"),(status=409,description="발행 대기 또는 기준 변경"),
+    (status=422,description="복원할 수 없는 문단 또는 저장본")))]
+pub async fn review_paragraph(
+    State(state): State<AppState>,
+    session: PollingSession,
+    Path((id, revision, block)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Response, ApiError> {
+    let data = repository(state, &session.request_id)?
+        .review_paragraph(access(id, &session.context), revision, block)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(ReviewParagraph {
+            session_id: session.context.session.id,
+            document_id: id,
+            revision,
+            block_id: block,
+            page_id: data.page_id,
+            position: data.position,
+            current: data.current,
+            base_seq: data.base_seq,
+            previous_text: data.previous_text,
+            current_text: data.current_text,
+            review: data.review,
+        }),
+    )
+        .into_response())
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConfirmParagraph {
+    confirm: bool,
+    change_id: Uuid,
+    current: Uuid,
+    base_seq: i64,
+    review: String,
+}
+
+#[utoipa::path(post,path="/api/v1/docs/documents/{id}/versions/{revision}/paragraphs/{block}",tag="docs",
+    params(("id"=Uuid,Path),("revision"=Uuid,Path),("block"=Uuid,Path)),request_body=ConfirmParagraph,
+    responses((status=200,body=Approval,description="한 문단의 복원 승인 순번"),
+    (status=401,description="로그인 필요"),(status=403,description="회원 권한 또는 CSRF 확인 실패"),
+    (status=404,description="소유자가 아니거나 열 수 없는 버전"),(status=409,description="기준 변경 또는 변경 ID 재사용"),
+    (status=422,description="확인 누락, 복원할 수 없는 문단 또는 저장본")))]
+pub async fn restore_paragraph(
+    State(state): State<AppState>,
+    session: CsrfVerifiedSession,
+    Path((id, revision, block)): Path<(Uuid, Uuid, Uuid)>,
+    Json(req): Json<ConfirmParagraph>,
+) -> Result<Response, ApiError> {
+    if !req.confirm || req.review.len() != 64 || req.change_id.is_nil() {
+        return Err(ApiError::from_domain(
+            DomainError::Unprocessable {
+                code: "RESTORE_CONFIRMATION",
+                message: "복원할 문단을 확인해 주세요.".into(),
+            },
+            session.request_id,
+        ));
+    }
+    let seq = repository(state, &session.request_id)?
+        .restore_paragraph(
+            access(id, &session.context),
+            revision,
+            block,
+            naru_core::application::docs::RestoreParagraph {
+                change_id: req.change_id,
+                current: req.current,
+                base_seq: req.base_seq,
+                review: req.review,
+            },
+        )
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(Approval { seq }),
     )
         .into_response())
 }

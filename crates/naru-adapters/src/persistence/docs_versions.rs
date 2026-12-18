@@ -6,6 +6,8 @@ use tokio::sync::Semaphore;
 
 #[path = "docs_version_archive.rs"]
 mod archive;
+#[path = "docs_restore.rs"]
+mod restore;
 
 // 업로드 원본 합계 32 MiB와 읽기용 표현을 고려한다. 큰 파일은 목록에 남긴다.
 const MAX_ZIP: i64 = 64 * 1024 * 1024;
@@ -55,7 +57,18 @@ impl History {
 impl PgDocsRepository {
     async fn retained(&self, access: DocumentAccess) -> Result<History, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
-        let (file, head) = self.authorize_document(&mut tx, access, false).await?;
+        let result = self.retained_tx(&mut tx, access, false).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(result)
+    }
+
+    async fn retained_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        access: DocumentAccess,
+        write: bool,
+    ) -> Result<History, DomainError> {
+        let (file, head) = self.authorize_document(tx, access, write).await?;
         if !head.is_owner {
             return Err(unavailable());
         }
@@ -66,7 +79,7 @@ impl PgDocsRepository {
              WHERE d.id=$1 FOR SHARE OF f",
         )
         .bind(document)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await
         .map_err(db_error)?;
         // 발행 때와 같은 순위·기한을 적용한다. 다음 발행까지 남아 있는 만료본도 제외한다.
@@ -87,7 +100,7 @@ impl PgDocsRepository {
         .bind(pointer)
         .bind(MAX_FILE_REVISIONS as i64)
         .bind(FILE_REVISION_RETENTION_DAYS as i32)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await
         .map_err(db_error)?;
         let versions: Vec<_> = records
@@ -109,7 +122,6 @@ impl PgDocsRepository {
             })
             .collect();
         let current = pointer.filter(|id| versions.iter().any(|v| v.info.id == *id));
-        tx.commit().await.map_err(db_error)?;
         Ok(History {
             title,
             head_seq: head.head_seq,

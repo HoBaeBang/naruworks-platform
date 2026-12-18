@@ -1365,5 +1365,7 @@ async fn docs_wiki() {
 #[path = "docs/drive_outline.rs"]
 mod drive_outline;
 
+#[path = "docs/restore_paragraph.rs"]
+mod restore_paragraph;
 #[path = "docs/versions.rs"]
 mod versions;

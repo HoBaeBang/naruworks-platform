@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Clock3, FileClock, RefreshCw } from 'lucide-react';
 import { ApiError, get } from '../api';
 import { Modal } from '../Common';
 import type { Scope } from '../drive/model';
+import { RestoreParagraph, type RestoreEditor } from './RestoreParagraph';
 import './versions.css';
 
 type Version = {
@@ -25,10 +26,17 @@ type History = Identity & {
 };
 type Preview = Identity & {
   revision: string;
-  lines: { change?: 'added' | 'edited'; page: boolean; depth: number; text: string }[];
+  lines: {
+    blockId?: string;
+    pageId?: string;
+    change?: 'added' | 'edited';
+    page: boolean;
+    depth: number;
+    text: string;
+  }[];
   changes: { previous: string; added: number; edited: number; removed: number } | null;
 };
-type Props = { documentId: string; scope: Scope };
+type Props = { documentId: string; scope: Scope; editor: RestoreEditor };
 type Label = (ko: string, en: string) => string;
 
 function useLabel(): Label {
@@ -82,7 +90,7 @@ export function VersionsButton(props: Props) {
   );
 }
 
-function Versions({ documentId, scope }: Props) {
+function Versions({ documentId, scope, editor }: Props) {
   const label = useLabel();
   const { i18n, t } = useTranslation();
   const { sessionId, expire } = scope;
@@ -239,7 +247,14 @@ function Versions({ documentId, scope }: Props) {
                   </button>
                 )}
                 {version ? (
-                  <VersionText version={version} history={history} scope={scope} path={path} />
+                  <VersionText
+                    editor={editor}
+                    current={pending ? undefined : current}
+                    version={version}
+                    history={history}
+                    scope={scope}
+                    path={path}
+                  />
                 ) : (
                   <div className="version-state" role="status">
                     <Clock3 size={24} aria-hidden />
@@ -264,11 +279,15 @@ function Versions({ documentId, scope }: Props) {
 }
 
 function VersionText({
+  editor,
+  current,
   version,
   history,
   scope,
   path,
 }: {
+  editor: RestoreEditor;
+  current?: Version;
   version: Version;
   history: History;
   scope: Scope;
@@ -279,6 +298,13 @@ function VersionText({
   const { sessionId, expire } = scope;
   const { documentId } = history;
   const [data, display] = useState<Preview | null>();
+  const previewId = useId();
+  const [target, select] = useState<{ block: string; previous: string }>();
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const lastBlock = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!target) trigger.current?.focus();
+  }, [target]);
   const [attempt, retry] = useState(0);
   useEffect(() => {
     const cancel = new AbortController();
@@ -325,6 +351,23 @@ function VersionText({
         )}
       </div>
     );
+  if (target)
+    return (
+      <RestoreParagraph
+        editor={editor}
+        scope={scope}
+        path={path}
+        documentId={documentId}
+        version={version}
+        current={current}
+        block={target.block}
+        previous={target.previous}
+        cancel={() => select(undefined)}
+        label={label}
+      />
+    );
+  const prior = history.current !== version.id;
+  const ready = current && current.number > version.number && editor.ready(history.headSeq);
   const counts = data.changes;
   const before = history.versions.find((v) => v.id === counts?.previous);
   return (
@@ -350,20 +393,57 @@ function VersionText({
             'Only page titles and body text are compared and shown.',
           )}
         </p>
+        {prior && (
+          <p>
+            {!current
+              ? label(
+                  '최신 승인본이 발행되면 복원할 수 있습니다.',
+                  'Wait for the latest approval to be published before restoring.',
+                )
+              : !ready
+                ? label(
+                    '현재 페이지의 편집 권한과 저장·연결 상태를 확인해 주세요.',
+                    'Check edit access, saved changes and your connection.',
+                  )
+                : label(
+                    '문서 첫 화면이나 그 바로 아래의 일반 페이지를 열어 같은 위치의 문단 하나만 복원할 수 있습니다. 빈 본문이나 서식·참조·주석·제안이 있는 문단은 제외합니다.',
+                    'Open the document root or a direct child page to restore one paragraph in place. Empty text, formatting, references, anchored comments and suggestions are excluded.',
+                  )}
+          </p>
+        )}
       </div>
       <h3>{version.title}</h3>
       {data.lines.map((line, index) => {
         const style = { paddingInlineStart: Math.min(line.depth, 5) * 10 };
         const Element = line.page ? 'h4' : 'p';
         return (
-          <Element key={index} style={style}>
-            {before && line.change && (
-              <span className="version-mark">
-                {line.change === 'added' ? label('추가', 'Added') : label('수정', 'Changed')}
-              </span>
+          <Fragment key={index}>
+            <Element style={style} id={previewId + index}>
+              {before && line.change && (
+                <span className="version-mark">
+                  {line.change === 'added' ? label('추가', 'Added') : label('수정', 'Changed')}
+                </span>
+              )}
+              {line.text}
+            </Element>
+            {ready && line.blockId && line.pageId === editor.pageId && (
+              <button
+                className="version-review"
+                aria-describedby={previewId + index}
+                type="button"
+                ref={(node) => {
+                  if (node && lastBlock.current === line.blockId) trigger.current = node;
+                }}
+                onClick={() => {
+                  if (!line.blockId || !editor.ready(history.headSeq)) return;
+                  lastBlock.current = line.blockId;
+                  select({ block: line.blockId, previous: line.text });
+                }}
+              >
+                {label('이 문단 복원 검토', 'Review paragraph restoration')}
+              </button>
             )}
-            {line.text}
-          </Element>
+          </Fragment>
         );
       })}
     </article>

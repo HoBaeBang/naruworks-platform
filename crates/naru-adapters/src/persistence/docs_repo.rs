@@ -78,7 +78,8 @@ mod guide;
 #[path = "docs_versions.rs"]
 mod versions;
 use naru_core::application::docs::{
-    SavedVersion, VersionCounts, VersionHistory, VersionLine, VersionPreview,
+    ParagraphReview, RestoreParagraph, SavedVersion, VersionCounts, VersionHistory, VersionLine,
+    VersionPreview,
 };
 #[path = "docs_home.rs"]
 mod home;
@@ -223,7 +224,8 @@ impl PgDocsRepository {
         // 페이지 명령은 기준 블록의 본문과 무관하므로 문자 좌표를 보정할 때 제외한다.
         const MAX_HISTORY: usize = 256;
         let rows = sqlx::query(
-            "SELECT seq, previous_block_seq, applied_start, input_end - input_start AS removed, inserted_units
+            "SELECT seq, previous_block_seq, applied_start, input_end - input_start AS removed, inserted_units,
+                    coalesce(block_operation::jsonb->>'action'='restoreParagraph',false) AS restored
              FROM docs_changes WHERE document_id=$1 AND block_id=$2 AND seq>$3
                AND (block_operation IS NULL OR block_operation::jsonb->>'action' NOT IN ('wiki','database','createPage','createDatabase','createRow','duplicatePage','renamePage','movePage','setPageState'))
              ORDER BY seq LIMIT $4"
@@ -248,6 +250,8 @@ impl PgDocsRepository {
             if previous.map_or(parent > change.base_seq, |seq| seq != parent) {
                 return Err(resync());
             }
+            // 복원 이전의 경계 삽입도 복원된 문장에 자동으로 붙이지 않는다.
+            overlap |= row.get::<bool, _>("restored");
             let start: i32 = row.get("applied_start");
             if !overlap
                 && range
@@ -644,6 +648,23 @@ impl DocsRepository for PgDocsRepository {
         self.version_history(access).await
     }
 
+    async fn review_paragraph(
+        &self,
+        access: DocumentAccess,
+        revision: Uuid,
+        block: Uuid,
+    ) -> Result<ParagraphReview, DomainError> {
+        self.check_paragraph(access, revision, block).await
+    }
+    async fn restore_paragraph(
+        &self,
+        access: DocumentAccess,
+        revision: Uuid,
+        block: Uuid,
+        request: RestoreParagraph,
+    ) -> Result<i64, DomainError> {
+        self.restore_text(access, revision, block, request).await
+    }
     async fn preview_version(
         &self,
         access: DocumentAccess,
@@ -1149,8 +1170,8 @@ impl DocsRepository for PgDocsRepository {
             tx.commit().await.map_err(db_error)?;
             return Ok(row.get("seq"));
         }
-        let seq =
-            Self::save_paragraph(&mut tx, access, file, head.head_seq, change, digest).await?;
+        let seq = Self::save_paragraph(&mut tx, access, file, head.head_seq, change, digest, None)
+            .await?;
         tx.commit().await.map_err(db_error)?;
         seq.ok_or_else(resync)
     }
@@ -1165,6 +1186,7 @@ impl PgDocsRepository {
         head_seq: i64,
         change: ParagraphChange,
         digest: Vec<u8>,
+        operation: Option<&str>,
     ) -> Result<Option<i64>, DomainError> {
         let id = access.document_id;
         pages::ensure_body_editable(tx, id, access.page_id).await?;
@@ -1282,8 +1304,8 @@ impl PgDocsRepository {
         sqlx::query(
             "INSERT INTO docs_changes
              (document_id, seq, actor_id, change_id, block_id, base_seq, body, body_sha256,
-              input_start, input_end, applied_start, inserted_units, inserted_sha256, previous_block_seq,page_id)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)"
+              input_start, input_end, applied_start, inserted_units, inserted_sha256, previous_block_seq,page_id,block_operation)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)"
         )
         .bind(id)
         .bind(seq)
@@ -1298,7 +1320,7 @@ impl PgDocsRepository {
         .bind(applied_start)
         .bind(change.range.map(|_|change.text.encode_utf16().count() as i32))
         .bind(change.range.map(|_|digest))
-        .bind(change.range.map(|_|last_seq)).bind(access.page_id)
+        .bind(change.range.map(|_|last_seq)).bind(access.page_id).bind(operation)
         .execute(&mut **tx).await.map_err(db_error)?;
         history::record(
             tx,

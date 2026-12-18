@@ -157,8 +157,9 @@ export function saveFolder(
   });
 }
 
-export function change(sessionId: string, path: string, init: RequestInit) {
+export function change(sessionId: string, path: string, init: RequestInit, beforeSend?: () => boolean) {
   return withSession(sessionId, (headers) => {
+    if (beforeSend && !beforeSend()) throw new ApiError(409, 'LOCAL_CHANGES');
     const merged = new Headers(init.headers);
     merged.set('X-CSRF-Token', headers['X-CSRF-Token']);
     return request(path, { ...init, headers: merged });

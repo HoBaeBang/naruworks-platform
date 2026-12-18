@@ -85,15 +85,14 @@ export function ThreadButton(props: Target) {
     focusNotice(undefined);
     close();
   }
+  const title = en ? 'Comments' : '댓글';
   const label = props.property
     ? (en ? 'Property comments · ' : '속성 댓글 · ') + props.property.name
     : draft
       ? en
         ? 'Comment on selection'
         : '선택 영역에 댓글'
-      : en
-        ? 'Comments'
-        : '댓글';
+      : title;
   return (
     <>
       <button
@@ -109,11 +108,11 @@ export function ThreadButton(props: Target) {
         onClick={show}
       >
         <MessageSquare aria-hidden size={16} />
-        {!props.property && label}
+        {!props.property && title}
       </button>
       {(panel || notice) &&
         createPortal(
-          <Modal title={en ? 'Comments' : '댓글'} close={dismiss}>
+          <Modal title={title} close={dismiss}>
             <Panel
               key={props.row?.access}
               {...props}

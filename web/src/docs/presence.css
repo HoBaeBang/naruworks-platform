@@ -1,0 +1,45 @@
+/* 명단 대기, 인원수 변경, 재연결 중에도 도구 모음이 문단을 밀어내지 않는다. */
+.doc-presence-slot {
+  flex: none;
+  inline-size: calc(39px + 4ch);
+  block-size: 38px;
+}
+.doc-presence {
+  inline-size: 100%;
+  block-size: 100%;
+  justify-content: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--nw-bg-sidebar);
+  color: var(--nw-accent-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.doc-presence:hover,
+.doc-presence:focus-visible { background: var(--nw-bg-selected); }
+.doc-roster ul { padding: 0; margin: 12px 0; }
+.doc-roster li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding-block: 12px;
+  border-block-start: 1px solid var(--nw-border-subtle);
+}
+.doc-roster li:last-child { border-block-end: 1px solid var(--nw-border-subtle); }
+.doc-roster p, .doc-roster small { color: var(--nw-text-muted); font-size: 13px; }
+.doc-roster p { line-height: 1.6; }
+.doc-roster bdi { overflow-wrap: anywhere; }
+.doc-roster strong, .doc-roster span {
+  background: var(--nw-bg-accent-soft);
+  color: var(--nw-accent-text);
+  border-radius: 999px;
+}
+.doc-roster strong { margin-inline-start: 6px; padding: 2px 7px; font-size: 12px; }
+.doc-roster span { display: grid; place-items: center; width: 34px; height: 34px; }
+@media (max-width: 700px) {
+  .doc-presence-slot { block-size: 44px; }
+}

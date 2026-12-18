@@ -237,7 +237,8 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/docs/documents/{id}/live",
-            get(routes::docs::live_document),
+            get(routes::docs::live_document)
+                .layer(axum::Extension(routes::docs::presence::Rooms::default())),
         )
         // Drive
         .route("/api/v1/drive/items", get(list_drive_items))

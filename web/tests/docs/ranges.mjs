@@ -48,15 +48,50 @@ export async function ranges(page, step) {
   }
   const start = lines[0].indexOf('첫 화면'),
     end = lines[2].indexOf('는');
-  async function drag(back = false) {
+  async function drag(back = false, afterDown) {
     const a = await point(0, start),
       b = await point(2, end);
     await page.mouse.move(...(back ? b : a));
     await page.mouse.down();
+    await afterDown?.(a, b);
     await page.mouse.move(...(back ? a : b), { steps: 14 });
     await page.mouse.up();
     await expect(bar).toContainText('3문단');
   }
+  step('줄바꿈 경계에서 첫 접속자 명단이 드래그 도중 도착해도 문단 좌표 유지');
+  // 순번 메시지는 그대로 전달하고 첫 명단만 포인터를 누를 때까지 보류한다.
+  let release;
+  let hold = true;
+  await page.routeWebSocket('**/live', (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((data) => {
+      if (hold && Array.isArray(JSON.parse(data).presence)) {
+        release = () => {
+          hold = false;
+          socket.send(data);
+        };
+      } else socket.send(data);
+    });
+  });
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 1100, height: 840 });
+  await page.reload();
+  await saved();
+  await expect.poll(() => Boolean(release)).toBe(true);
+  const people = button('이 페이지 접속자');
+  await expect(people).toHaveCount(0);
+  await drag(false, async (a, b) => {
+    await expect(button('본문 수정 제안')).toHaveText('제안');
+    expect(await point(0, start)).toEqual(a);
+    release();
+    await expect(people).toHaveText('1');
+    expect(await point(0, start)).toEqual(a);
+    expect(await point(2, end)).toEqual(b);
+  });
+  await shot('presence-drag');
+  await page.mouse.click(...(await point(0, start)));
+  await page.setViewportSize(viewport);
+
   step('문단 일부부터 다음 문단 일부까지 드래그');
   await drag();
   await shot('desktop');

@@ -42,6 +42,12 @@ pub struct DocumentHead {
     pub can_edit: bool,
 }
 
+pub struct LiveMember {
+    pub name: Option<String>,
+    pub connections: usize,
+    pub mine: bool,
+}
+
 pub struct ColumnMember {
     pub id: Uuid,
     pub name: String,
@@ -1251,7 +1257,12 @@ pub trait DocsRepository: Send + Sync {
         source: Uuid,
         rows: bool,
     ) -> Result<Vec<ColumnMember>, DomainError>;
-    async fn head(&self, access: DocumentAccess) -> Result<DocumentHead, DomainError>;
+    /// 본문 순번은 문서 단위다. 참여 명단만 요청한 페이지의 현재 열람권으로 제한한다.
+    async fn live_head(
+        &self,
+        access: DocumentAccess,
+        sessions: &[Uuid],
+    ) -> Result<(DocumentHead, Vec<LiveMember>), DomainError>;
     async fn snapshot(
         &self,
         access: DocumentAccess,

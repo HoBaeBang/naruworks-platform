@@ -339,6 +339,8 @@ mod editor_mentions;
 mod page_reminder;
 #[path = "docs/page_subscriptions.rs"]
 mod page_subscriptions;
+#[path = "docs/presence.rs"]
+mod presence;
 #[path = "docs/property_threads.rs"]
 mod property_threads;
 #[path = "docs/range_threads.rs"]

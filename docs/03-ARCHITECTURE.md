@@ -110,6 +110,13 @@ naruworks-platform/
 - 문서 최초 열기(`GET /api/v1/docs/documents/{id}`)와 편집 요청은 활동으로 기록한다. 다른 사용자의 저장이나 연결 복구로 발생하는 `?afterSeq=…` 조회와 `/live` 구독·재연결은 세션을 검증하되 유휴 기한을 연장하지 않는다. 구독 서버는 1초마다 세션 ID로 문서 접근을 다시 확인한다. 세션 갱신으로 쿠키가 바뀌어도 세션 ID와 구독은 유지된다.
 - [관리 저장소](../crates/naru-adapters/src/persistence/admin_repo.rs)에서 오픈소스와 내장 나루닥스에 한해 노출을 제어한다. 기존 오픈소스 경로는 그대로 유지한다. 내장 서비스 변경은 같은 트랜잭션에서 `service_show` 또는 `service_hide`로 기록한다. 나루닥스를 숨기면 기존 Litpage 노출 설정을 다시 적용한다. 드라이브는 숨길 수 없다.
 
+**페이지 접속자 표시**
+
+1. [기존 실시간 연결](../crates/naru-http/src/routes/docs.rs) `GET /api/v1/docs/documents/{id}/live`는 동일 출처와 현재 문서 열람권을 확인한다. 이전 클라이언트에는 기존 순번 알림만 보낸다. [웹 편집기](../web/src/docs/editor.ts)는 접속할 때 한 번 `type=presence`와 `pageId`를 전송한다. 루트는 null이다. 별도 이름·회원 지정, 중복 참여 등 잘못된 메시지는 연결을 종료한다.
+2. [접속 관리](../crates/naru-http/src/routes/docs_presence.rs)는 Axum 라우터별 메모리에서 문서·페이지가 같은 연결만 모은다. 연결 종료·작업 취소 시 해당 항목을 제거한다. [접속자 판정](../crates/naru-adapters/src/persistence/docs_presence.rs)은 1초 주기로 현재 세션과 회원, 원문 공유, 페이지 존재·상위 행·보관 상태를 모든 대상과 수신자에 대해 확인한다. 문서를 읽을 수 없으면 연결을 닫는다. 페이지를 읽을 수 없으면 빈 목록을 보내고 기존 문서 변경 신호는 유지해 다시 권한을 확인한다.
+3. 회원별로 묶은 명단을 변경 시와 5초마다 `presence` 배열로 보낸다. 각 항목은 `name`, `mine`, `connections`만 포함한다. 이름을 표시할 수 없으면 null이다. 본문 순번, 회원·세션·페이지 식별자와 커서 정보는 이 프레임에 넣지 않는다. 서버는 5초마다 Ping을 보내고 Pong이 20초 이상 없으면 종료한다. 화면은 명단 수신이 15초 동안 끊기면 비우고 재연결한다.
+4. 접속자 명단은 DB·브라우저 저장소에 쓰지 않는다. 여러 API 인스턴스 사이에서는 명단을 합치지 않는다. 페이지를 바꾸면 새 연결로 참여한다. [접속자 창](../web/src/docs/Presence.tsx)은 끊긴 연결의 명단을 남기지 않는다.
+
 ### 3.3 열린 화면의 카탈로그 갱신
 
 - 서비스와 카테고리를 바꾸면 [PostgreSQL 트리거](../crates/naru-adapters/migrations/20261214000007_catalog_revision.sql)가 같은 트랜잭션에서 `catalog_revision`의 UUID를 교체한다. 여러 서버가 같은 값을 읽고, 롤백하면 기존 버전이 유지된다.

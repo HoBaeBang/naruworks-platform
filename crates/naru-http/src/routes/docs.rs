@@ -1,4 +1,6 @@
 use std::sync::Arc;
+#[path = "docs_presence.rs"]
+pub mod presence;
 #[path = "docs_reminders.rs"]
 pub mod reminders;
 #[path = "docs_access_requests.rs"]
@@ -7,10 +9,9 @@ pub mod requests;
 pub mod suggestions;
 #[path = "docs_threads.rs"]
 pub mod threads;
-use std::time::Duration;
 
 use axum::Json;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
@@ -20,7 +21,6 @@ use naru_core::application::docs::{
 use naru_core::domain::auth::ActiveSessionContext;
 use naru_core::domain::error::DomainError;
 use serde::{Deserialize, Serialize};
-use tokio::time::{MissedTickBehavior, interval, timeout};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -829,13 +829,15 @@ pub async fn apply_change(
 
 #[utoipa::path(get, path="/api/v1/docs/documents/{id}/live", tag="docs",
     params(("id" = Uuid, Path, description = "문서 ID")),
-    responses((status=101,description="접속·변경 시 headSeq 전송. 보기 회원의 댓글·제안 권한 변경 시 동일 순번으로도 재조회"),
+    responses((status=101,description="기존 headSeq 변경 알림 유지. 연결당 LiveJoin 한 번으로 현재 페이지의 LivePresence를 별도 수신. 루트 pageId는 null. 잘못된 메시지·세션 종료·접근 회수 시 연결 종료"),
+              (status=401,description="로그인 필요"),
               (status=403,description="허용되지 않은 출처"),(status=404,description="열 수 없는 문서")))]
 pub async fn live_document(
     State(state): State<AppState>,
     session: PollingSession,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
+    axum::Extension(rooms): axum::Extension<presence::Rooms>,
     ws: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     let scheme = if state.cookie_secure { "https" } else { "http" };
@@ -855,51 +857,16 @@ pub async fn live_document(
     }
     let repo = repository(state, &session.request_id)?;
     let access = access(id, &session.context);
-    let initial = repo
-        .head(access)
+    let (initial, _) = repo
+        .live_head(access, &[])
         .await
         .map_err(|e| ApiError::from_domain(e, session.request_id))?;
     Ok(ws
         .max_frame_size(1024)
         .max_message_size(1024)
-        .on_upgrade(move |socket| subscribe(socket, repo, access, initial.can_edit)))
-}
-
-// 별도 전용 DB 연결 없이 각 서버에서 커밋된 순번을 읽는다. 본문은 항상 조회 API를 거친다.
-async fn subscribe(
-    mut socket: WebSocket,
-    repo: Arc<dyn DocsRepository>,
-    access: DocumentAccess,
-    can_edit: bool,
-) {
-    let mut ticker = interval(Duration::from_secs(1));
-    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut sent = None;
-    loop {
-        tokio::select! {
-            incoming = socket.recv() => match incoming {
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-                _ => break,
-            },
-            _ = ticker.tick() => {
-                let Ok(head) = repo.head(access).await else { break };
-                if can_edit != head.can_edit { break; }
-                let current = (head.head_seq, head.review);
-                if sent == Some(current) { continue; }
-                let mut update = serde_json::json!({"headSeq":head.head_seq});
-                if head.rows.seq>0 {update["rowSeq"]=serde_json::json!(head.rows.seq);}
-                if head.column_seq>0 {
-                    update["columnSeq"]=serde_json::json!(head.column_seq);
-                }
-                let event = update.to_string();
-                if !matches!(timeout(Duration::from_secs(2), socket.send(Message::Text(event.into()))).await, Ok(Ok(()))) {
-                    break;
-                }
-                sent = Some(current);
-            }
-        }
-    }
-    let _ = timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
+        .on_upgrade(move |socket| {
+            presence::subscribe(socket, repo, access, initial.can_edit, rooms)
+        }))
 }
 
 #[derive(Serialize, ToSchema)]

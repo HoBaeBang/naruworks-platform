@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ApiError, change, get } from '../api';
 import { Feedback } from '../Common';
+import { Presence } from './Presence';
 import { ThreadButton } from './PageThreads';
 import { SuggestionButton } from './TextSuggestions';
 import { threadRow } from './threadProperty';
@@ -30,7 +31,7 @@ import { SourceLinks } from './SourceLinks';
 import { DatabaseTable } from './DatabaseTable';
 import { Wiki } from './Wiki';
 import { PageTree } from './PageTree';
-import type { PageControls, PresentationView } from './editor';
+import type { LivePerson, PageControls, PresentationView } from './editor';
 import { DocsHome, type Home, type HomeDocument } from './DocsHome';
 import { Templates, type Template } from './Templates';
 import { mountEditor, type Snapshot, type State, type FindControls } from './editor';
@@ -449,6 +450,8 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   const [sharing, share] = useState(false);
   const [generation, restart] = useState(0);
   const [pages, setPages] = useState<PageControls>();
+  const locationKey = [id, pageId, scope.sessionId, generation].join('/');
+  const [presence, showPeople] = useState<{ key: string; people: LivePerson[] }>();
   const [remoteSeq, setRemoteSeq] = useState<number>();
   const [warning, warn] = useState<'pending' | 'conflict'>();
   const { t, label, title } = useLabels();
@@ -469,6 +472,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
     showFind(undefined);
     showPresentation(undefined);
     setRemoteSeq(undefined);
+    showPeople(undefined);
     const stop = mountEditor(
       root.current!,
       id,
@@ -506,6 +510,9 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
       {
         pageId,
         update: setPages,
+        presence: (people) => {
+          if (active) showPeople(people.length ? { key: locationKey, people } : undefined);
+        },
         warn,
         reopen: () => { if (active) restart((n) => n + 1); },
         clearReview: () => {
@@ -532,7 +539,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
       active = false;
       stop();
     };
-  }, [id, scope.sessionId, pageId, generation]);
+  }, [id, scope.sessionId, pageId, generation, locationKey]);
   useEffect(() => {
     if (!pages?.checkingColumns) document.body.classList.remove('doc-checking-row');
   }, [pages]);
@@ -635,6 +642,9 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
             view={find} seq={synced && (state === '저장됨' || state === '보기 전용') ? pages.headSeq : undefined}
             selectable={pages.canEdit || pages.canSuggest} editor={pages.canEdit}
             title={current?.title ?? doc.title} sessionId={scope.sessionId} />
+        )}
+        {doc && pages && !inactive && !pages.checkingColumns && presence?.key === locationKey && (
+          <Presence people={presence.people} />
         )}
         {doc?.isOwner && (
           <button className="doc-share" type="button" onClick={() => share(true)}>

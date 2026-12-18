@@ -97,6 +97,7 @@ export type WikiAssignment = {
 };
 type Wiki = { assignments: WikiAssignment[]; choices: AssigneeChoice[] };
 type ReviewAccess = { canComment?: boolean; canSuggest?: boolean };
+export type LivePerson = { name: string | null; mine: boolean; connections: number };
 export type PageControls = ReviewAccess & {
   wiki?: Wiki;
   sessionId: string;
@@ -181,6 +182,7 @@ export function mountEditor(
   pages?: {
     pageId?: string;
     update: (controls: PageControls) => void;
+    presence: (people: LivePerson[]) => void;
     clearReview: () => void;
     redact: (seq: number, rowSeq: number, verified?: Snapshot) => void;
     reopen: () => void;
@@ -192,6 +194,11 @@ export function mountEditor(
   const abort = new AbortController();
   const paragraphs = new Map<string, Paragraph>();
   let socket: WebSocket | undefined;
+  let presenceTimer: number | undefined;
+  function clearPresence() {
+    window.clearTimeout(presenceTimer);
+    pages?.presence([]);
+  }
 
   let head = -1,
     target = -1;
@@ -671,6 +678,7 @@ export function mountEditor(
     const selection = window.getSelection();
     if (selection?.anchorNode && editor.contains(selection.anchorNode)) selection.removeAllRanges();
     abort.abort();
+    clearPresence();
     socket?.close();
     window.clearTimeout(scheduleId);
     window.clearTimeout(reconnectId);
@@ -1224,9 +1232,26 @@ export function mountEditor(
     const ws = new WebSocket(url);
     socket = ws;
     let received = false;
+    ws.onopen = () => {
+      if (pages && !stopped && ws === socket)
+        ws.send(JSON.stringify({ type: 'presence', pageId: pageId ?? null }));
+    };
+    let lastPresence: string | undefined;
     ws.onmessage = (event) => {
       if (stopped || ws !== socket) return;
       const update = JSON.parse(event.data);
+      // 명단은 본문 순번·검토 권한 재조회에 영향을 주지 않는다.
+      if (Array.isArray(update.presence)) {
+        if (lastPresence !== event.data) pages?.presence(update.presence);
+        lastPresence = event.data;
+        window.clearTimeout(presenceTimer);
+        presenceTimer = window.setTimeout(() => {
+          if (stopped || socket !== ws) return;
+          clearPresence();
+          ws.close();
+        }, 15000);
+        return;
+      }
       // 미승인 쓰기를 기다리는 동안에도 현재 권한을 별도로 확인한다.
       if (protectAccess(update)) {
         for (const p of ordered()) p.syncDraft = undefined;
@@ -1247,6 +1272,7 @@ export function mountEditor(
     };
     ws.onclose = async () => {
       if (stopped || ws !== socket) return;
+      clearPresence();
       onRemote?.(undefined);
       redactSynced();
       checkExpiry=true;

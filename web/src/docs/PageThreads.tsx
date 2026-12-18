@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { PageSubscription } from './PageSubscription';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -60,6 +61,23 @@ const reactions = [
 export function ThreadButton(props: Target) {
   const en = useTranslation().i18n.language === 'en';
   const { draft, panel, show, clear, close, jump } = useThreadTarget(props);
+  const [notice, focusNotice] = useState<string>();
+  useEffect(() => {
+    if (props.feed || props.property) return;
+    function visit() {
+      const id = /^#comment-([0-9a-f-]{36})$/.exec(location.hash)?.[1];
+      if (!id) return;
+      focusNotice(id);
+      history.replaceState(history.state, '', location.pathname + location.search);
+    }
+    visit();
+    window.addEventListener('hashchange', visit);
+    return () => window.removeEventListener('hashchange', visit);
+  }, [props.feed, props.property]);
+  function dismiss() {
+    focusNotice(undefined);
+    close();
+  }
   const label = props.property
     ? (en ? 'Property comments · ' : '속성 댓글 · ') + props.property.name
     : draft
@@ -86,16 +104,20 @@ export function ThreadButton(props: Target) {
         <MessageSquare aria-hidden size={16} />
         {!props.property && label}
       </button>
-      {panel &&
+      {(panel || notice) &&
         createPortal(
-          <Modal title={en ? 'Comments' : '댓글'} close={close}>
+          <Modal title={en ? 'Comments' : '댓글'} close={dismiss}>
             <Panel
               key={props.row?.access}
               {...props}
-              draft={panel.draft}
+              draft={panel?.draft}
+              notice={notice}
               clear={clear}
-              jump={jump}
-              close={close}
+              jump={(anchor) => {
+                focusNotice(undefined);
+                jump(anchor);
+              }}
+              close={dismiss}
             />
           </Modal>,
           document.body,
@@ -108,6 +130,7 @@ function Panel(
   props: Target & {
     close: () => void;
     draft?: TextAnchor;
+    notice?: string;
     clear: () => void;
     jump: (range: TextAnchor) => void;
   },
@@ -123,7 +146,8 @@ function Panel(
   const queryKey = ['docs-threads', sessionId, path, row?.access, row?.seq];
   const cache = useQueryClient();
   const [replyTo, reply] = useState<string>();
-  const [showClosed, filter] = useState(false);
+  const [closed, filter] = useState<boolean>();
+  const focused = useRef<string>(undefined);
   const query = useQuery({
     queryKey,
     retry: false,
@@ -184,11 +208,19 @@ function Panel(
     if (anchor?.state === 'deletedProperty') return current && !field;
     return !field;
   });
+  const match = props.notice
+    ? filtered.find((t) => t.comments.some((c) => c.id === props.notice))
+    : undefined;
+  const showClosed = closed ?? match?.resolved ?? false;
   const grouped = filtered.filter((t) => t.resolved === showClosed);
   const disabled = update.isPending;
   return (
     <section className="doc-threads">
       <strong className="thread-title">{title}</strong>
+      {!draft && <PageSubscription documentId={documentId} pageId={pageId} sessionId={sessionId} />}
+      {current && props.notice && !match && (
+        <p role="status">{l('현재 댓글을 열 수 없습니다.', 'This comment is unavailable.')}</p>
+      )}
       {row && !draft && (fields.size > 0 || field) && (
         <label className="thread-scope">
           {l('댓글 대상', 'Comment on')}
@@ -328,7 +360,18 @@ function Panel(
           {t.comments.map((c) => {
             const name = c.author ?? l('회원', 'Member');
             return (
-              <div className="thread-entry" key={c.id}>
+              <div
+                className="thread-entry"
+                key={c.id}
+                tabIndex={c.id === props.notice ? -1 : undefined}
+                ref={(node) => {
+                  if (node && c.id === props.notice && focused.current !== c.id) {
+                    focused.current = c.id;
+                    node.focus();
+                    node.scrollIntoView({ block: 'center' });
+                  }
+                }}
+              >
                 <div className="thread-by">
                   <span aria-hidden>{Array.from(name)[0]}</span>
                   <strong>

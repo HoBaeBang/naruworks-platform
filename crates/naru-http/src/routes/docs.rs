@@ -2385,7 +2385,11 @@ pub struct Favorite {
 #[serde(rename_all = "camelCase")]
 pub struct NoticeItem {
     id: Uuid,
-    page_id: Uuid,
+    /// 루트 페이지는 null이다.
+    page_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comment_id: Option<Uuid>,
+    /// comment, reply, rowAdded, valueChanged, dateReached
     kind: String,
     at: String,
     read: bool,
@@ -2409,10 +2413,12 @@ pub struct NoticeQuery {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NoticePageLink {
-    page_id: Uuid,
+    page_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comment_id: Option<Uuid>,
 }
 
-#[utoipa::path(get,path="/api/v1/docs/documents/{id}/notifications",tag="docs",params(("id"=Uuid,Path),("offset"=Option<u32>,Query)),responses((status=200,body=Inbox,description="본인이 지금 열 수 있는 알림과 미확인 수")))]
+#[utoipa::path(get,path="/api/v1/docs/documents/{id}/notifications",tag="docs",params(("id"=Uuid,Path),("offset"=Option<u32>,Query)),responses((status=200,body=Inbox,description="본인이 지금 열 수 있는 알림과 미확인 수"),(status=401,description="로그인 필요"),(status=403,description="회원 또는 요청 권한 부족"),(status=404,description="문서 또는 알림에 접근할 수 없음")))]
 pub async fn notices(
     State(state): State<AppState>,
     session: PollingSession,
@@ -2431,7 +2437,8 @@ pub async fn notices(
                 .into_iter()
                 .map(|item| NoticeItem {
                     id: item.id,
-                    page_id: item.page_id,
+                    page_id: item.target.page_id,
+                    comment_id: item.target.comment_id,
                     kind: item.kind,
                     at: item.at,
                     read: item.read,
@@ -2445,19 +2452,22 @@ pub async fn notices(
         .into_response())
 }
 
-#[utoipa::path(put,path="/api/v1/docs/documents/{id}/notifications/{notice}/read",tag="docs",params(("id"=Uuid,Path),("notice"=Uuid,Path)),responses((status=200,body=NoticePageLink,description="본인의 알림 읽음과 권한을 확인한 행 페이지")))]
+#[utoipa::path(put,path="/api/v1/docs/documents/{id}/notifications/{notice}/read",tag="docs",params(("id"=Uuid,Path),("notice"=Uuid,Path)),responses((status=200,body=NoticePageLink,description="본인의 알림 읽음과 권한을 확인한 페이지 및 댓글"),(status=401,description="로그인 필요"),(status=403,description="회원 또는 요청 권한 부족"),(status=404,description="문서 또는 알림에 접근할 수 없음")))]
 pub async fn read_notice(
     State(state): State<AppState>,
     session: CsrfVerifiedSession,
     Path((id, notice)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, ApiError> {
-    let page_id = repository(state, &session.request_id)?
+    let target = repository(state, &session.request_id)?
         .read_notice(access(id, &session.context), notice)
         .await
         .map_err(|e| ApiError::from_domain(e, session.request_id))?;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
-        Json(NoticePageLink { page_id }),
+        Json(NoticePageLink {
+            page_id: target.page_id,
+            comment_id: target.comment_id,
+        }),
     )
         .into_response())
 }

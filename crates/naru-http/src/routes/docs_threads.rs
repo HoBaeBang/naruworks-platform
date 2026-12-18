@@ -293,3 +293,87 @@ pub async fn change_thread(
         .map_err(|e| ApiError::from_domain(e, session.request_id))?;
     Ok(render(a.session_id, result))
 }
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetSubscription {
+    enabled: bool,
+    /// 마지막 조회에서 받은 설정 버전. 첫 구독에서는 null이다.
+    version: Option<Uuid>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PageSubscription {
+    enabled: bool,
+    version: Option<Uuid>,
+    session_id: Uuid,
+}
+
+fn subscription_result(
+    session_id: Uuid,
+    result: naru_core::application::docs::Subscription,
+) -> Response {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(PageSubscription {
+            session_id,
+            enabled: result.enabled,
+            version: result.version,
+        }),
+    )
+        .into_response()
+}
+
+#[utoipa::path(get,path="/api/v1/docs/documents/{id}/subscription",tag="docs",
+    params(("id"=Uuid,Path),("pageId"=Option<Uuid>,Query)),responses(
+        (status=200,body=PageSubscription,description="현재 회원의 페이지 댓글·답글 구독과 버전"),
+        (status=401,description="로그인 필요"),(status=403,description="정지된 회원"),
+        (status=404,description="원문을 열 수 없는 페이지")
+    )
+)]
+pub async fn get_subscription(
+    State(state): State<AppState>,
+    session: PollingSession,
+    Path(id): Path<Uuid>,
+    Query(target): Query<Target>,
+) -> Result<Response, ApiError> {
+    let mut a = access(id, &session.context);
+    a.page_id = target.page_id;
+    let result = repository(state, &session.request_id)?
+        .subscription(a, None)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok(subscription_result(a.session_id, result))
+}
+
+#[utoipa::path(put,path="/api/v1/docs/documents/{id}/subscription",tag="docs",
+    params(("id"=Uuid,Path),("pageId"=Option<Uuid>,Query)),request_body=SetSubscription,responses(
+        (status=200,body=PageSubscription,description="본인만 구독·해제, 같은 상태 재전송은 그대로 반환"),
+        (status=401,description="로그인 필요"),(status=403,description="회원 또는 위조 방지 확인 실패"),
+        (status=404,description="원문을 열 수 없는 페이지"),
+        (status=409,description="다른 기기에서 변경한 구독"),
+        (status=422,description="잘못된 상태 또는 버전")
+    )
+)]
+pub async fn set_subscription(
+    State(state): State<AppState>,
+    session: CsrfVerifiedSession,
+    Path(id): Path<Uuid>,
+    Query(target): Query<Target>,
+    Json(input): Json<SetSubscription>,
+) -> Result<Response, ApiError> {
+    let mut a = access(id, &session.context);
+    a.page_id = target.page_id;
+    let result = repository(state, &session.request_id)?
+        .subscription(
+            a,
+            Some(naru_core::application::docs::Subscription {
+                enabled: input.enabled,
+                version: input.version,
+            }),
+        )
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok(subscription_result(a.session_id, result))
+}

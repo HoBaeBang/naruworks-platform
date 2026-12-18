@@ -148,6 +148,11 @@ pub fn build_router(state: AppState) -> Router {
             put(routes::docs::requests::decide_access_request),
         )
         .route(
+            "/api/v1/docs/documents/{id}/subscription",
+            get(routes::docs::threads::get_subscription)
+                .put(routes::docs::threads::set_subscription),
+        )
+        .route(
             "/api/v1/docs/documents/{id}/notifications",
             get(routes::docs::notices),
         )

@@ -33,6 +33,9 @@ pub mod docs_repeat;
 mod forms;
 #[path = "docs_notifications.rs"]
 mod notifications;
+#[path = "docs_subscriptions.rs"]
+mod subscriptions;
+use naru_core::application::docs::{NoticeTarget, Subscription};
 #[path = "docs_rows.rs"]
 mod rows;
 use naru_core::application::docs::forms as form;
@@ -557,22 +560,43 @@ impl DocsRepository for PgDocsRepository {
         Ok(result)
     }
 
+    async fn subscription(
+        &self,
+        access: DocumentAccess,
+        change: Option<Subscription>,
+    ) -> Result<Subscription, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let (file, owner, seq) = self
+            .lock_document(&mut tx, access, change.is_some())
+            .await?;
+        let (_, head) = Self::authorize_locked(&mut tx, access, false, file, owner, seq).await?;
+        // 댓글을 읽을 수 있으면 잠긴 페이지나 읽기 전용 행도 구독할 수 있다.
+        thread_store::review_active(&mut tx, access, &head).await?;
+        let state = subscriptions::configure(&mut tx, access, change).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(state)
+    }
+
     async fn notices(
         &self,
         access: DocumentAccess,
         offset: u32,
     ) -> Result<naru_core::application::docs::NoticePage, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
-        self.authorize_document(&mut tx, access, false).await?;
-        let items = notifications::list(&mut tx, access, offset).await?;
+        let (_, mut head) = self.authorize(&mut tx, access, false).await?;
+        let items = notifications::list(&mut tx, access, &mut head, offset).await?;
         tx.commit().await.map_err(db_error)?;
         Ok(items)
     }
 
-    async fn read_notice(&self, access: DocumentAccess, notice: Uuid) -> Result<Uuid, DomainError> {
+    async fn read_notice(
+        &self,
+        access: DocumentAccess,
+        notice: Uuid,
+    ) -> Result<NoticeTarget, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
-        self.authorize_document(&mut tx, access, false).await?;
-        let page = notifications::read(&mut tx, access, notice).await?;
+        let (_, mut head) = self.authorize(&mut tx, access, false).await?;
+        let page = notifications::read(&mut tx, access, &mut head, notice).await?;
         tx.commit().await.map_err(db_error)?;
         Ok(page)
     }

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ApiError, change, get } from '../api';
 import { Feedback } from '../Common';
+import { VersionsButton } from './Versions';
 import { Presence } from './Presence';
 import { ThreadButton } from './PageThreads';
 import { SuggestionButton } from './TextSuggestions';
@@ -626,6 +627,9 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
               draft.trim() === doc.title
             }
           />
+        )}
+        {doc?.isOwner && !inactive && (
+          <VersionsButton key={locationKey} documentId={id} scope={scope} />
         )}
         {doc?.isOwner && (
           <PackageDownload

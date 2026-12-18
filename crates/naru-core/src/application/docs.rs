@@ -76,6 +76,43 @@ pub struct ColumnMember {
     pub limits: std::collections::BTreeMap<Uuid, String>,
 }
 
+pub struct VersionHistory {
+    pub title: String,
+    pub head_seq: i64,
+    pub thread_seq: i64,
+    pub current: Option<Uuid>,
+    pub versions: Vec<SavedVersion>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct SavedVersion {
+    pub id: Uuid,
+    pub number: i32,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub title: String,
+    pub snapshot_seq: i64,
+    pub thread_seq: i64,
+}
+
+pub struct VersionPreview {
+    pub lines: Vec<VersionLine>,
+    pub changes: Option<VersionCounts>,
+}
+
+pub struct VersionCounts {
+    pub previous: Uuid,
+    pub added: usize,
+    pub edited: usize,
+    pub removed: usize,
+}
+
+pub struct VersionLine {
+    pub change: Option<&'static str>,
+    pub page: bool,
+    pub depth: usize,
+    pub text: String,
+}
+
 pub struct DocumentOutline {
     pub file_id: Uuid,
     pub folder_id: Option<Uuid>,
@@ -1241,6 +1278,12 @@ pub trait DocsRepository: Send + Sync {
         access: DocumentAccess,
         change: Option<Subscription>,
     ) -> Result<Subscription, DomainError>;
+    async fn versions(&self, access: DocumentAccess) -> Result<VersionHistory, DomainError>;
+    async fn preview_version(
+        &self,
+        access: DocumentAccess,
+        revision: Uuid,
+    ) -> Result<VersionPreview, DomainError>;
     async fn outline(
         &self,
         access: DocumentAccess,

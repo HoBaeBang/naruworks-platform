@@ -694,6 +694,7 @@ export function mountEditor(
     socket?.close();
     window.clearTimeout(scheduleId);
     window.clearTimeout(reconnectId);
+    window.clearTimeout(reconnectRetry);
     window.clearTimeout(accessRetry);
     tools.close();
     for (const draft of drafts()) draft.destroy();
@@ -724,8 +725,9 @@ export function mountEditor(
     return true;
   }
 
-  async function read(after: number) {
-    const session = await getSession(abort.signal);
+  async function read(after: number, signal = abort.signal) {
+    const session = await getSession(signal);
+    signal.throwIfAborted();
     if (!session || (sessionId && session.sessionId !== sessionId))
       throw new ApiError(401, 'SESSION_CHANGED');
     sessionId = session.sessionId;
@@ -736,8 +738,9 @@ export function mountEditor(
           : after < 0
             ? ''
             : '?afterSeq=' + after),
-      abort.signal,
+      signal,
     );
+    signal.throwIfAborted();
     if (head >= 0 && (snapshot.canManagePages ?? snapshot.canEdit) !== canManagePages)
       throw new ApiError(403, 'ACCESS_CHANGED');
     if (!stopped) {
@@ -1239,7 +1242,31 @@ export function mountEditor(
       row.synced=undefined;
     }
   }
-  function connect() {
+  let reconnectCheck: AbortController | undefined;
+  let reconnectRetry: number | undefined;
+  // 조합·저장 대기·충돌 중에는 sync가 멈춰도 이 기기의 세션과 편집 권한을 확인한다.
+  async function checkReconnect() {
+    if (stopped) return;
+    window.clearTimeout(reconnectRetry);
+    reconnectCheck?.abort();
+    const check = new AbortController();
+    reconnectCheck = check;
+    const signal = AbortSignal.any([abort.signal, check.signal, AbortSignal.timeout(8000)]);
+    try {
+      const snapshot = await read(head, signal);
+      if (signal.aborted) return;
+      target = Math.max(target, snapshot.headSeq);
+      schedule();
+    } catch (error) {
+      if (stopped || check.signal.aborted) return;
+      if (fatal(error)) deny();
+      else reconnectRetry = window.setTimeout(checkReconnect, 800);
+    } finally {
+      if (reconnectCheck === check) reconnectCheck = undefined;
+    }
+  }
+
+  function connect(reconnecting = false) {
     if (stopped) return;
     const url = new URL('/api/v1' + path + '/live', location.href);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -1273,6 +1300,8 @@ export function mountEditor(
         }, 15000);
         return;
       }
+      // 같은 순번으로 재접속해도 세션이 바뀔 수 있다. 끊길 때 시작한 조회를 새 조회로 교체한다.
+      if (reconnecting && !received) void checkReconnect();
       // 미승인 쓰기를 기다리는 동안에도 현재 권한을 별도로 확인한다.
       if (protectAccess(update)) {
         for (const p of ordered()) p.syncDraft = undefined;
@@ -1294,26 +1323,16 @@ export function mountEditor(
       onRemote?.(target);
       if (!conflict) schedule();
     };
-    ws.onclose = async () => {
+    ws.onclose = () => {
       if (stopped || ws !== socket) return;
       clearPresence();
       onRemote?.(undefined);
       redactSynced();
-      checkExpiry=true;
-      // 0건 변경이라도 세션·권한을 재확인한다. 한글 조합 중에도 회수는 즉시 반영한다.
-      try {
-        const snapshot = await read(head);
-        target = Math.max(target, snapshot.headSeq);
-        if (!conflict) schedule();
-      } catch (error) {
-        if (fatal(error)) {
-          deny();
-          return;
-        }
-      }
-      if (stopped) return;
+      checkExpiry = true;
       if (!conflict) report('재연결 중');
-      reconnectId = window.setTimeout(connect, 800);
+      reconnectId = window.setTimeout(() => connect(true), 800);
+      // 연결이 계속 실패해도 진행 중인 권한 조회는 중단하지 않는다.
+      if (!reconnectCheck) void checkReconnect();
     };
   }
 

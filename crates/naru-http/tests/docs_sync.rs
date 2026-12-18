@@ -331,6 +331,8 @@ async fn verify_document_activity(pool: &PgPool, fixture: Fixture) {
 
 #[path = "docs/access_requests.rs"]
 mod access_requests;
+#[path = "docs/comment_mentions.rs"]
+mod comment_mentions;
 #[path = "docs/page_subscriptions.rs"]
 mod page_subscriptions;
 #[path = "docs/property_threads.rs"]

@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { CommentMention, type MentionTarget } from './CommentMention';
+import type { AssigneeChoice } from './editor';
+import { AtSign } from 'lucide-react';
 import { PageSubscription } from './PageSubscription';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -21,6 +24,8 @@ type Target = ThreadView & {
   sessionId: string;
 };
 type Entry = {
+  mentioned: boolean;
+  mentionedMe: boolean;
   id: string;
   author: string | null;
   mine: boolean;
@@ -48,8 +53,8 @@ type Result = {
   threads: Discussion[];
 };
 type Command =
-  | { action: 'create'; text: string; propertyId?: string; anchor?: TextAnchor }
-  | { action: 'reply'; threadId: string; text: string }
+  | { action: 'create'; text: string; mention?: string; propertyId?: string; anchor?: TextAnchor }
+  | { action: 'reply'; mention?: string; threadId: string; text: string }
   | { action: 'react'; commentId: string; kind: string; active: boolean }
   | { action: 'resolve'; threadId: string; version: number; resolved: boolean };
 const reactions = [
@@ -293,9 +298,16 @@ function Panel(
             <Compose
               key={field}
               disabled={disabled || !!stale}
-              submit={(text, done) =>
+              target={{ documentId, pageId, sessionId, propertyId: field || undefined }}
+              submit={(text, done, mention) =>
                 send(
-                  { action: 'create', text, anchor: draft, propertyId: field || undefined },
+                  {
+                    action: 'create',
+                    text,
+                    mention,
+                    anchor: draft,
+                    propertyId: field || undefined,
+                  },
                   done,
                 )
               }
@@ -305,10 +317,15 @@ function Panel(
       )}
       {update.isError && (
         <p role="alert">
-          {l(
-            '저장하지 못했습니다. 최신 권한과 댓글 상태를 확인하세요.',
-            'Could not save. Check your access and the latest comments.',
-          )}
+          {update.error instanceof ApiError && update.error.code === 'COMMENT_MENTION_UNAVAILABLE'
+            ? l(
+                '멘션할 회원을 다시 선택하거나 멘션을 제거하세요.',
+                'Choose the person again or remove the mention.',
+              )
+            : l(
+                '저장하지 못했습니다. 최신 권한과 댓글 상태를 확인하세요.',
+                'Could not save. Check your access and the latest comments.',
+              )}
         </p>
       )}
       {!grouped.length && (
@@ -385,6 +402,14 @@ function Panel(
                     })}
                   </time>
                 </div>
+                {c.mentioned && (
+                  <span className="thread-mentioned">
+                    <AtSign size={14} aria-hidden />
+                    {c.mentionedMe
+                      ? l('나를 멘션', 'Mentioned you')
+                      : l('회원 멘션', 'Member mentioned')}
+                  </span>
+                )}
                 <p>{c.text}</p>
                 <div className="thread-reactions">
                   {reactions.map(([kind, Icon, ko, english]) => {
@@ -447,7 +472,10 @@ function Panel(
             <Compose
               replying
               disabled={disabled}
-              submit={(text, done) => send({ action: 'reply', threadId: t.id, text }, done)}
+              target={{ documentId, pageId, sessionId, threadId: t.id }}
+              submit={(text, done, mention) =>
+                send({ action: 'reply', threadId: t.id, text, mention }, done)
+              }
             />
           )}
         </article>
@@ -491,17 +519,21 @@ function PropertyLink({
 }
 
 function Compose({
+  target,
   disabled,
   submit,
   replying = false,
 }: {
   disabled: boolean;
   replying?: boolean;
-  submit: (text: string, done: () => void) => void;
+  target: MentionTarget;
+  submit: (text: string, done: () => void, mention?: string) => void;
 }) {
   const en = useTranslation().i18n.language === 'en';
   const [text, set] = useState('');
   const size = Array.from(text).length;
+  const [member, choose] = useState<AssigneeChoice | null>();
+  const ready = !disabled && !!text.trim() && size <= 2000 && member !== null;
   const label = replying
     ? en
       ? 'Write a reply'
@@ -514,7 +546,15 @@ function Compose({
       className="thread-compose"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!disabled && text.trim() && size <= 2000) submit(text, () => set(''));
+        if (ready)
+          submit(
+            text,
+            () => {
+              set('');
+              choose(undefined);
+            },
+            member?.choice,
+          );
       }}
     >
       <textarea
@@ -526,9 +566,23 @@ function Compose({
         value={text}
         onChange={(e) => set(e.target.value)}
       />
+      {member !== undefined && (
+        <CommentMention target={target} disabled={disabled} selected={member} choose={choose} />
+      )}
       <div>
+        {member === undefined && (
+          <button
+            className="mention-open"
+            type="button"
+            disabled={disabled}
+            onClick={() => choose(null)}
+          >
+            <AtSign size={15} aria-hidden />
+            {en ? 'Mention' : '멘션'}
+          </button>
+        )}
         <small>{size.toLocaleString(en ? 'en' : 'ko')} / 2,000</small>
-        <button type="submit" disabled={disabled || !text.trim() || size > 2000}>
+        <button type="submit" disabled={!ready}>
           {replying ? (en ? 'Post reply' : '답글 등록') : en ? 'Post comment' : '댓글 등록'}
         </button>
       </div>

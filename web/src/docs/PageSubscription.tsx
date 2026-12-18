@@ -72,8 +72,8 @@ export function PageSubscription({
       <small>
         {current?.enabled
           ? en
-            ? 'Unsubscribing clears comment notifications for this page.'
-            : '해제하면 이 페이지의 댓글 알림이 사라집니다.'
+            ? 'Unsubscribing clears page notifications. Mentions stay in your inbox.'
+            : '해제하면 이 페이지의 구독 알림이 사라집니다. 멘션은 유지됩니다.'
           : en
             ? 'Get notifications for new comments and replies from others on this page.'
             : '이 페이지에 다른 사람이 쓴 새 댓글과 답글을 알림함에서 받습니다.'}

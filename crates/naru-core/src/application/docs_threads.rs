@@ -47,6 +47,8 @@ pub enum Anchor {
 pub enum Action {
     Create {
         text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mention: Option<String>,
         // 이전 페이지 댓글의 재전송 해시를 보존한다.
         #[serde(skip_serializing_if = "Option::is_none")]
         anchor: Option<Selection>,
@@ -56,6 +58,8 @@ pub enum Action {
     Reply {
         thread: Uuid,
         text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mention: Option<String>,
     },
     React {
         comment: Uuid,
@@ -77,6 +81,21 @@ impl Action {
         } = self
         {
             selection.validate()?
+        }
+        if let Self::Create {
+            mention: Some(choice),
+            ..
+        }
+        | Self::Reply {
+            mention: Some(choice),
+            ..
+        } = self
+            && (choice.len() != 64 || !choice.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(DomainError::Unprocessable {
+                code: "INVALID_MENTION",
+                message: "멘션할 회원을 다시 선택하세요.".into(),
+            });
         }
         let valid = match self {
             Self::Create {
@@ -119,6 +138,8 @@ pub struct Thread {
     pub comments: Vec<Comment>,
 }
 pub struct Comment {
+    pub mentioned: bool,
+    pub mentioned_me: bool,
     pub id: Uuid,
     pub author: Option<String>,
     pub mine: bool,

@@ -1,6 +1,13 @@
 use super::*;
 use naru_core::application::docs::AssigneeChoice;
 
+pub(crate) fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= 100
+        && !name.contains(['@', '＠'])
+        && !name.contains(char::is_control)
+}
+
 pub(crate) async fn search(
     tx: &mut Transaction<'_, Postgres>,
     access: DocumentAccess,
@@ -24,12 +31,7 @@ pub(crate) async fn search(
     columns::authorize(tx, doc, source, access.member_id, &cell, head).await?;
     pages::ensure_active(tx, doc, Some(target)).await?;
     let name = name.map(str::trim);
-    if name.is_some_and(|n| {
-        n.is_empty()
-            || n.chars().count() > 100
-            || n.contains(['@', '＠'])
-            || n.contains(char::is_control)
-    }) {
+    if name.is_some_and(|n| !valid_name(n)) {
         return Err(invalid());
     }
     let choices=sqlx::query(

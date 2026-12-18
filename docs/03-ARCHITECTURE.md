@@ -781,8 +781,16 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 1. [구독 API](../crates/naru-http/src/routes/docs_threads.rs)는 문서 아래 `GET /subscription`으로 현재 회원의 `enabled`·`version`·`sessionId`를 반환한다. 하위·행 페이지에는 `pageId`를 지정하고 루트는 생략한다. 최초 상태는 해제, 버전은 null이다. `PUT`으로 목표 상태와 마지막 버전을 보낸다. 본인만 변경할 수 있다. 같은 상태는 200으로 다시 반환하며 다른 기기에서 바뀐 설정을 오래된 버전으로 덮어쓰면 409다. 인증 실패 401, 정지 또는 위조 방지 검증 실패 403, 서비스·문서·페이지 접근 불가 404, 잘못된 입력 422다.
 2. [구독 이행](../crates/naru-adapters/migrations/20261218000007_docs_page_subscriptions.sql)은 `docs_page_subscriptions`에 문서·페이지·회원별 설정 한 건을 두고 `docs_comment_notifications`에 구독 버전과 댓글별 한 건을 기록한다. 공유 삭제·원문 열람 불가 전환과 구독 해제는 버전을 교체하고 이전 알림을 지운다. 버전은 오래된 변경을 막기 위해 해제 뒤에도 보관한다. 개인 기록은 본문·댓글 순번을 바꾸지 않고 사본·복원 ZIP에 싣지 않는다.
 3. [전달](../crates/naru-adapters/src/persistence/docs_subscriptions.rs)은 댓글·답글을 저장하는 거래 안에서 처리한다. 회원별 구독은 로그인 기기 수와 관계없이 유지한다. 작성자를 제외한 해당 페이지의 구독자 중 현재 계정·공유·상위 행을 검사하고 속성 댓글은 [댓글과 같은 열 판정](../crates/naru-adapters/src/persistence/docs_threads.rs)을 거친다. 공유 잠금 뒤 유효한 구독 버전만 다시 잠그므로 동시에 회수된 회원을 빼고 댓글을 저장할 수 있다.
-4. [통합 목록과 읽음](../crates/naru-adapters/src/persistence/docs_notifications.rs)은 본인에게 현재 보이는 항목만 집계·정렬·페이지 분할한다. `kind`가 `comment` 또는 `reply`이면 `commentId`가 포함되며 루트는 `pageId`가 null이다. 삭제된 속성, 보관·휴지통, 숨긴 상위 행과 열의 알림은 목록·미확인 수·읽음에서 함께 제외한다. 숨김 중에는 새 알림을 쌓지 않는다. 기존 수신분은 접근이 복구되면 다시 보인다.
+4. [통합 목록과 읽음](../crates/naru-adapters/src/persistence/docs_notifications.rs)은 본인에게 현재 보이는 항목만 집계·정렬·페이지 분할한다. `kind`가 `comment`, `reply` 또는 `mention`이면 `commentId`가 포함되며 루트는 `pageId`가 null이다. 삭제된 속성, 보관·휴지통, 숨긴 상위 행과 열의 알림은 목록·미확인 수·읽음에서 함께 제외한다. 숨김 중에는 새 알림을 쌓지 않는다. 기존 수신분은 접근이 복구되면 다시 보인다.
 5. [구독 버튼](../web/src/docs/PageSubscription.tsx)은 댓글 창에서 2초마다 본인의 설정을 확인한다. [알림함](../web/src/docs/Notifications.tsx)은 읽음 응답과 다시 조회한 현재 항목이 모두 일치할 때만 미저장 이동 검사를 거쳐 페이지를 연다. 주소 조각의 댓글 식별자는 화면에서 지우고, 현재 읽을 수 있는 대화 안에서만 해당 글에 초점을 둔다.
+
+**4.6 댓글과 답글의 회원 멘션**
+
+1. [후보 조회](../crates/naru-http/src/routes/docs_threads.rs)는 문서 아래 `POST /threads/mention-choices`에 표시 이름 전체 `name`을 보낸다. 하위·행 페이지는 `pageId` 쿼리를 지정한다. 속성에 새 글을 쓸 때는 본문에 `propertyId`, 답글은 `threadId`를 지정한다. 댓글 작성과 같은 권한을 확인하며 세션 식별자와 `items`를 저장 금지 응답으로 반환한다. 인증 실패 401, 위조 방지·작성 권한 실패 403, 접근 불가 404, 해결된 대화 409, 잘못된 입력 422다.
+2. [후보 판정](../crates/naru-adapters/src/persistence/docs_comment_mentions.rs)은 담당자 선택의 이름 검사와 반환 형식을 따른다. 작성자를 제외하고 같은 문서의 소유자 또는 원문을 열 수 있는 공유 회원 중 현재 페이지와 상위 행·속성을 확인한다. 일치하는 이름과 문서별 8자리 구분 코드 `label`, 작성자·문서·페이지·속성·답글 대상·이름·공유 시점에 묶인 `choice`만 최대 10건 반환한다. 이메일·계정 ID·전화번호 형태는 표시하지 않는다. 후보가 없거나 볼 수 없으면 빈 목록이다.
+3. `POST /threads`의 `create`·`reply`에 선택값 `mention` 하나를 생략하거나 지정한다. [저장](../crates/naru-adapters/src/persistence/docs_threads.rs) 시 대상의 계정·공유를 잠그고 다시 확인한다. 오래된 선택값은 댓글과 알림을 함께 취소하고 409를 반환한다. 기존 요청은 재전송 지문을 유지한다. `mentioned`와 `mentionedMe`만 댓글 응답에 추가한다.
+4. [이행 SQL](../crates/naru-adapters/migrations/20261218000008_docs_comment_mentions.sql)은 문서별 구분값 `mention_scope`, 댓글의 `mentioned`, 댓글별 개인 수신 내역 `docs_comment_mentions`를 추가한다. [구독 전달](../crates/naru-adapters/src/persistence/docs_subscriptions.rs)에서 멘션 수신자를 빼고 기존 `docs_inbox`에서 `kind=mention`을 함께 집계한다. 열람과 읽음은 기존 페이지·상위 행·속성 정책을 거친다. 구독을 해제해도 수신 기록은 남으며 원문 공유 회수·회원 영구 삭제 시 폐기한다. [복원 ZIP](../crates/naru-adapters/src/persistence/docs_packages.rs)은 멘션한 댓글에만 `mentioned=true`를 넣는다.
+5. [입력 화면](../web/src/docs/CommentMention.tsx)은 이름을 바꾸거나 창을 닫으면 검색을 중단하고 세션이 다른 결과를 폐기한다. 그룹 선택, 자유 문구에서의 자동 인식과 외부 발송은 지원하지 않는다.
 
 **4.6 문서 권한 요청**
 
@@ -813,7 +821,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 | **나루닥스 문서** | `docs_documents` · `docs_blocks` · `docs_attachments` | 드라이브 파일과 루트 문서 연결, 블록 계층·순서·참조, 첨부 객체와 해시 |
 | **편집·복원** | `docs_changes` · `docs_snapshots` | 문서별 순번·변경 ID 중복 방지, 드라이브 버전과 복원 시점 대응 |
 | **DB** | `docs_databases` · `docs_properties` · `docs_rows` · `docs_property_values` · `docs_views` · `docs_view_rules` · `docs_forms` | 속성·행 페이지·관계·보기·폼 정의, 개인·공용 구분 |
-| **협업** | `docs_access_rules` · `docs_threads` · `docs_suggestions` · `docs_notifications` · `docs_page_subscriptions` · `docs_comment_notifications` | 제한 규칙, 댓글·제안 대상과 상태, 구독·알림 |
+| **협업** | `docs_access_rules` · `docs_threads` · `docs_suggestions` · `docs_notifications` · `docs_page_subscriptions` · `docs_comment_notifications` · `docs_comment_mentions` | 제한 규칙, 댓글·제안 대상과 상태, 구독·알림 |
 | **업무** | `docs_automations` · `docs_runs` | 반복 템플릿·내부 작업의 조건, 실행 주체·중복 방지 키·결과 |
 | **카탈로그** | `categories` | `id`, `name`(UNIQUE, 규격 길이 제한), `sort_order` (초기 시드: 문서·저장소) |
 | | `catalog_revision` | `singleton`(항상 참인 기본 키), `revision`(UUID). 현재 버전 한 행을 보관한다. |

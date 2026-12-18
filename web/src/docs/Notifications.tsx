@@ -12,7 +12,7 @@ type Item = {
   id: string;
   pageId: string | null;
   commentId?: string;
-  kind: 'comment' | 'reply' | 'rowAdded' | 'valueChanged' | 'dateReached';
+  kind: 'mention' | 'comment' | 'reply' | 'rowAdded' | 'valueChanged' | 'dateReached';
   at: string;
   read: boolean;
 };
@@ -55,6 +55,7 @@ export function Notifications({
   });
   const data = query.isError ? undefined : query.data;
   const events = {
+    mention: label('나를 멘션', 'Mentioned you'),
     comment: label('새 댓글', 'New comment'),
     reply: label('새 답글', 'New reply'),
     rowAdded: label('행 추가', 'Row added'),

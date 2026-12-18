@@ -127,6 +127,10 @@ pub fn build_router(state: AppState) -> Router {
                 .post(routes::docs::suggestions::change_suggestion),
         )
         .route(
+            "/api/v1/docs/documents/{id}/threads/mention-choices",
+            post(routes::docs::threads::comment_choices),
+        )
+        .route(
             "/api/v1/docs/documents/{id}/threads",
             get(routes::docs::threads::list_threads).post(routes::docs::threads::change_thread),
         )

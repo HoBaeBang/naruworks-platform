@@ -102,17 +102,17 @@ pub(super) async fn fields(
 }
 
 impl PgDocsRepository {
-    pub(super) async fn page_threads(
+    async fn thread_policy(
         &self,
+        tx: &mut Transaction<'_, Postgres>,
         a: DocumentAccess,
-        change: Option<(Uuid, Action)>,
-    ) -> Result<ThreadPage, DomainError> {
-        let mut tx = self.pool.begin().await.map_err(db_error)?;
-        let (file, owner, seq) = self.lock_document(&mut tx, a, change.is_some()).await?;
+        write: bool,
+    ) -> Result<Policy, DomainError> {
+        let (file, owner, seq) = self.lock_document(tx, a, write).await?;
         // 댓글 권한으로 본문 쓰기 검사를 통과시키지 않는다. 원문 읽기와 상위 행 범위를 먼저 판정한다.
-        let (_, mut head) = Self::authorize_locked(&mut tx, a, false, file, owner, seq).await?;
+        let (_, mut head) = Self::authorize_locked(tx, a, false, file, owner, seq).await?;
         let can_write =
-            review_active(&mut tx, a, &head).await? && (head.can_edit || head.review.comment);
+            review_active(tx, a, &head).await? && (head.can_edit || head.review.comment);
         let mut policy = Policy {
             owner: head.is_owner,
             editor: head.can_edit,
@@ -121,7 +121,65 @@ impl PgDocsRepository {
             visible: Vec::new(),
             writable: Vec::new(),
         };
-        policy.row_fields(&mut tx, a, &mut head).await?;
+        policy.row_fields(tx, a, &mut head).await?;
+        Ok(policy)
+    }
+
+    pub(super) async fn find_comment_members(
+        &self,
+        a: DocumentAccess,
+        property: Option<Uuid>,
+        thread: Option<Uuid>,
+        name: &str,
+    ) -> Result<Vec<naru_core::application::docs::AssigneeChoice>, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let policy = self.thread_policy(&mut tx, a, false).await?;
+        if !policy.can_write {
+            return Err(forbidden());
+        }
+        let name = name.trim();
+        if !properties::assignees::valid_name(name) || (property.is_some() && thread.is_some()) {
+            return Err(DomainError::Unprocessable {
+                code: "INVALID_COMMENT_SEARCH",
+                message: "표시 이름 전체와 댓글 대상을 확인하세요.".into(),
+            });
+        }
+        let property = if let Some(id) = thread {
+            let row = sqlx::query(
+                "SELECT property_id,resolved FROM docs_threads WHERE document_id=$1 AND id=$2
+                AND page_id IS NOT DISTINCT FROM $3 AND NOT property_deleted",
+            )
+            .bind(a.document_id)
+            .bind(id)
+            .bind(a.page_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(unavailable)?;
+            let prop = row.get("property_id");
+            policy.check(prop)?;
+            if row.get("resolved") {
+                return Err(conflict());
+            }
+            prop
+        } else {
+            policy.check(property)?;
+            property
+        };
+        let items = comment_mentions::search(&mut tx, a, property, thread, name).await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(items)
+    }
+
+    pub(super) async fn page_threads(
+        &self,
+        a: DocumentAccess,
+        change: Option<(Uuid, Action)>,
+    ) -> Result<ThreadPage, DomainError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let policy = self.thread_policy(&mut tx, a, change.is_some()).await?;
+        let can_write = policy.can_write;
+        let seq = policy.seq;
         if let Some((id, action)) = change {
             if !can_write {
                 return Err(forbidden());
@@ -315,25 +373,35 @@ async fn apply(
         attach(tx, a, thread, policy.seq, selection).await?;
     }
     match action {
-        Action::Create { text, .. } | Action::Reply { text, .. } => {
+        Action::Create { text, mention, .. } | Action::Reply { text, mention, .. } => {
             let comment = if target.is_some() {
                 Uuid::new_v4()
             } else {
                 thread
             };
+            let recipient = if let Some(choice) = mention {
+                Some(comment_mentions::resolve(tx, a, thread, target, &choice).await?)
+            } else {
+                None
+            };
             sqlx::query(
-                "INSERT INTO docs_thread_comments(document_id,thread_id,id,author_id,body)
-                 VALUES ($1,$2,$3,$4,$5)",
+                "INSERT INTO docs_thread_comments(document_id,thread_id,id,author_id,body,mentioned)
+                 VALUES ($1,$2,$3,$4,$5,$6)",
             )
             .bind(doc)
             .bind(thread)
             .bind(comment)
             .bind(a.member_id)
             .bind(text)
+            .bind(recipient.is_some())
             .execute(&mut **tx)
             .await
             .map_err(db_error)?;
-            subscriptions::deliver(tx, a, thread, comment).await?;
+            if let Some(member) = recipient {
+                sqlx::query("INSERT INTO docs_comment_mentions(document_id,comment_id,recipient_id) VALUES ($1,$2,$3)")
+                    .bind(doc).bind(comment).bind(member).execute(&mut **tx).await.map_err(db_error)?;
+            }
+            subscriptions::deliver(tx, a, thread, comment, recipient).await?;
         }
         Action::React {
             comment,
@@ -419,9 +487,12 @@ async fn load(
     policy: &Policy,
 ) -> Result<Vec<Thread>, DomainError> {
     let rows = sqlx::query(
-        "SELECT t.id,t.version,t.resolved,t.property_id,t.property_deleted,c.id AS comment_id,c.body,
+        "SELECT t.id,t.version,t.resolved,t.property_id,t.property_deleted,c.id AS comment_id,c.body,c.mentioned,
+                EXISTS(SELECT 1 FROM docs_comment_mentions n WHERE n.document_id=c.document_id
+                    AND n.comment_id=c.id AND n.recipient_id=$3) AS mentioned_me,
                 t.anchor_state,t.anchor_block_id,t.anchor_start,t.anchor_end,b.body AS selected_body,
-                COALESCE(ms.display_name,m.google_name) AS author,
+                CASE WHEN COALESCE(ms.display_name,m.google_name) !~* '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+                     THEN COALESCE(ms.display_name,m.google_name) END AS author,
                 COALESCE(c.author_id=$3,false) AS mine,
                 EXTRACT(EPOCH FROM c.created_at)::bigint AS created_at,
                 COALESCE((
@@ -480,10 +551,12 @@ async fn load(
         thread.comments.push(Comment {
             id: comment_id,
             mine,
+            mentioned: row.get("mentioned"),
+            mentioned_me: row.get("mentioned_me"),
             text: row.get("body"),
             author: row
                 .get::<Option<String>, _>("author")
-                .filter(|name| !name.contains('@') && !name.trim().is_empty()),
+                .filter(|name| !name.contains(['@', '＠']) && !name.trim().is_empty()),
             created_at: row.get("created_at"),
             reactions: row.get::<Json<Vec<threads::Reaction>>, _>("reactions").0,
         });

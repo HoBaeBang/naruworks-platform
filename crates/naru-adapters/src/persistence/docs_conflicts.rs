@@ -193,10 +193,13 @@ pub(super) async fn save(
     let known: bool = sqlx::query_scalar(
         "WITH first_edit AS (
             SELECT seq,previous_block_seq FROM docs_changes WHERE document_id=$1 AND block_id=$2
-             AND page_id IS NOT DISTINCT FROM $3 AND seq>$4 AND block_operation IS NULL ORDER BY seq LIMIT 1
+             AND page_id IS NOT DISTINCT FROM $3 AND seq>$4
+             AND (block_operation IS NULL OR block_operation::jsonb->>'action'='restoreParagraph')
+             ORDER BY seq LIMIT 1
          ) SELECT EXISTS(
            SELECT FROM first_edit f JOIN docs_changes c ON c.document_id=$1 AND c.seq=f.previous_block_seq
-           WHERE c.block_id=$2 AND c.page_id IS NOT DISTINCT FROM $3 AND c.block_operation IS NULL AND c.body=$5
+           WHERE c.block_id=$2 AND c.page_id IS NOT DISTINCT FROM $3 AND c.body=$5
+             AND (c.block_operation IS NULL OR c.block_operation::jsonb->>'action'='restoreParagraph')
            UNION ALL
            SELECT FROM first_edit f JOIN docs_edit_history h ON h.document_id=$1 AND h.seq=f.seq,
                jsonb_array_elements(h.before_blocks) b WHERE b->>'id'=$2::text AND b->>'body'=$5

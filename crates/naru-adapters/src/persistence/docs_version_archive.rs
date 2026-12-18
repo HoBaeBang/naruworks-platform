@@ -39,7 +39,21 @@ struct Document {
     pages: Vec<Page>,
     blocks: Vec<Block>,
     #[serde(default)]
+    threads: Vec<ThreadRef>,
+    #[serde(default)]
+    suggestions: Vec<BlockRef>,
+    #[serde(default)]
     attachments: Vec<Attachment>,
+}
+
+#[derive(Deserialize)]
+struct ThreadRef {
+    anchor: Option<BlockRef>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BlockRef {
+    block_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +66,9 @@ struct Attachment {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Page {
+    position: Option<i32>,
+    source_id: Option<Uuid>,
+    row_id: Option<Uuid>,
     id: Uuid,
     parent_id: Option<Uuid>,
     title: String,
@@ -62,6 +79,14 @@ struct Page {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Block {
+    parent_id: Option<Uuid>,
+    synced_source_id: Option<Uuid>,
+    position: Option<i32>,
+    marks: Option<Vec<serde::de::IgnoredAny>>,
+    language: Option<serde::de::IgnoredAny>,
+    cells: Option<serde::de::IgnoredAny>,
+    image: Option<serde::de::IgnoredAny>,
+    media: Option<serde::de::IgnoredAny>,
     id: Uuid,
     page_id: Option<Uuid>,
     attachment_id: Option<Uuid>,
@@ -72,12 +97,29 @@ struct Block {
     last_seq: i64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Slot {
+    pub page: Option<Uuid>,
+    pub page_position: Option<i32>,
+    pub position: i32,
+}
+
 pub(super) struct Text {
+    plain: HashMap<Uuid, (Slot, i64)>,
     pub(super) lines: Vec<VersionLine>,
     index: HashMap<(bool, Uuid), usize>,
 }
 
 impl Text {
+    pub(super) fn paragraph(&self, id: Uuid) -> Option<(Slot, i64, &str)> {
+        let (slot, seq) = self.plain.get(&id)?;
+        Some((
+            *slot,
+            *seq,
+            &self.lines[*self.index.get(&(false, id))?].text,
+        ))
+    }
+
     pub(super) fn compare(&mut self, old: Self, previous: Uuid) -> VersionCounts {
         let mut added = 0;
         let mut edited = 0;
@@ -107,8 +149,11 @@ impl Text {
         self.lines.push(VersionLine {
             page,
             depth,
-            text,
             change: None,
+            paragraph: (!page && !text.trim().is_empty())
+                .then(|| self.plain.get(&id).map(|(slot, _)| (id, slot.page)))
+                .flatten(),
+            text,
         });
     }
 }
@@ -118,13 +163,38 @@ fn project(doc: Document) -> Option<Text> {
         return None;
     }
     let mut result = Text {
+        plain: HashMap::new(),
         lines: Vec::new(),
         index: HashMap::new(),
     };
+    // 첫 범위는 루트와 바로 아래의 일반 페이지에 놓인 독립 문단이다.
+    let mut regular = HashMap::new();
+    let mut used = HashSet::new();
+    used.extend(
+        doc.threads
+            .iter()
+            .filter_map(|t| t.anchor.as_ref()?.block_id),
+    );
+    used.extend(doc.suggestions.iter().filter_map(|s| s.block_id));
+    for block in &doc.blocks {
+        used.extend(block.parent_id);
+        used.extend(block.synced_source_id);
+        if block.kind == "synced" {
+            used.extend(block.text.parse::<Uuid>().ok());
+        }
+    }
     let mut depths = HashMap::new();
     let mut hidden = HashSet::new();
     let mut page_order = Vec::new();
     for page in doc.pages {
+        if page.state == PageState::Active
+            && page.parent_id.is_none()
+            && page.row_id.is_none()
+            && page.source_id.is_none()
+            && let Some(position) = page.position
+        {
+            regular.insert(page.id, position);
+        }
         let depth = match page.parent_id {
             Some(parent) => *depths.get(&parent)? + 1,
             None => 1,
@@ -166,6 +236,32 @@ fn project(doc: Document) -> Option<Text> {
             )
         {
             continue;
+        }
+        let page_position = block.page_id.and_then(|id| regular.get(&id).copied());
+        if block.kind == "paragraph"
+            && !block.checked
+            && block.parent_id.is_none()
+            && (block.page_id.is_none() || page_position.is_some())
+            && block.synced_source_id.is_none()
+            && !used.contains(&block.id)
+            && block.marks.as_ref().is_some_and(Vec::is_empty)
+            && block.language.is_none()
+            && block.cells.is_none()
+            && block.media.is_none()
+            && block.image.is_none()
+            && let Some(position) = block.position
+        {
+            result.plain.insert(
+                block.id,
+                (
+                    Slot {
+                        page: block.page_id,
+                        page_position,
+                        position,
+                    },
+                    block.last_seq,
+                ),
+            );
         }
         let text = if block.kind == "checklist" {
             format!("{} {}", if block.checked { "☑" } else { "☐" }, block.text)

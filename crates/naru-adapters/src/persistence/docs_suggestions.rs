@@ -246,7 +246,7 @@ async fn decide(
         change.validate()?;
         let digest = Sha256::digest(change.text.as_bytes()).to_vec();
         Some(
-            PgDocsRepository::save_paragraph(tx, a, rights.file, rights.head, change, digest)
+            PgDocsRepository::save_paragraph(tx, a, rights.file, rights.head, change, digest, None)
                 .await?
                 .ok_or_else(resync)?,
         )

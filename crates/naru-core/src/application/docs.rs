@@ -106,7 +106,23 @@ pub struct VersionCounts {
     pub removed: usize,
 }
 
+pub struct ParagraphReview {
+    pub page_id: Option<Uuid>,
+    pub position: i32,
+    pub current: Uuid,
+    pub base_seq: i64,
+    pub previous_text: String,
+    pub current_text: String,
+    pub review: String,
+}
+pub struct RestoreParagraph {
+    pub change_id: Uuid,
+    pub base_seq: i64,
+    pub current: Uuid,
+    pub review: String,
+}
 pub struct VersionLine {
+    pub paragraph: Option<(Uuid, Option<Uuid>)>,
     pub change: Option<&'static str>,
     pub page: bool,
     pub depth: usize,
@@ -1279,6 +1295,19 @@ pub trait DocsRepository: Send + Sync {
         change: Option<Subscription>,
     ) -> Result<Subscription, DomainError>;
     async fn versions(&self, access: DocumentAccess) -> Result<VersionHistory, DomainError>;
+    async fn review_paragraph(
+        &self,
+        access: DocumentAccess,
+        revision: Uuid,
+        block: Uuid,
+    ) -> Result<ParagraphReview, DomainError>;
+    async fn restore_paragraph(
+        &self,
+        access: DocumentAccess,
+        revision: Uuid,
+        block: Uuid,
+        request: RestoreParagraph,
+    ) -> Result<i64, DomainError>;
     async fn preview_version(
         &self,
         access: DocumentAccess,

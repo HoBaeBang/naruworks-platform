@@ -629,7 +629,16 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
           />
         )}
         {doc?.isOwner && !inactive && (
-          <VersionsButton key={locationKey} documentId={id} scope={scope} />
+          <VersionsButton key={locationKey} documentId={id} scope={scope}
+            editor={{
+              pageId, title: current?.title ?? doc.title,
+              ready: (seq) => Boolean(
+                synced && pages?.canEdit && pages.headSeq === seq && !pages.checkingColumns &&
+                state === '저장됨' && !rename.isPending && draft === doc.title &&
+                !database && !conflict && presentation?.canStart()
+              ),
+            }}
+          />
         )}
         {doc?.isOwner && (
           <PackageDownload

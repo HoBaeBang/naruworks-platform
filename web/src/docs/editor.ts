@@ -169,6 +169,7 @@ type StructuralEdit = {
   receipt?: { seq: number; createdBlockId: string | null };
 };
 
+export type ConflictCopy = { documentId: string; title: string };
 export type State = '저장 중' | '저장됨' | '보기 전용' | '연결 종료' | '저장 보류' | '재연결 중';
 export function mountEditor(
   editor: HTMLElement,
@@ -184,6 +185,7 @@ export function mountEditor(
   pages?: {
     pageId?: string;
     update: (controls: PageControls) => void;
+    conflict: (copy: ConflictCopy | 'saving' | undefined) => void;
     presence: (people: LivePerson[]) => void;
     clearReview: () => void;
     redact: (seq: number, rowSeq: number, verified?: Snapshot) => void;
@@ -788,6 +790,38 @@ export function mountEditor(
     for (const p of paragraphs.values()) p.view.setProps({ editable: () => false });
   }
 
+  // 저장 거절 후 재조회와 조합이 끝나면 입력을 잠그고, 응답 대기 중 덧붙인 글자까지 보존한다.
+  async function saveConflict(op: Pending) {
+    if (!pages || !op.paragraph.dirty) return;
+    const p = op.paragraph;
+    const original = JSON.parse(op.payload);
+    const body = JSON.stringify({
+      change: original,
+      ...(p.text !== op.after && { draft: p.text }),
+      baseText: p.base,
+    });
+    pages.conflict('saving');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await change(sessionId, path + '/conflict-copies', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.any([abort.signal, AbortSignal.timeout(8000)]),
+          body,
+        });
+        const copy: ConflictCopy = await response.json();
+        if (!stopped) pages.conflict(copy);
+        return;
+      } catch (error) {
+        if (stopped) return;
+        if (fatal(error)) return deny();
+        if (error instanceof ApiError && error.status < 500) break;
+        // 사본 승인 응답이 유실된 경우 같은 변경 ID와 입력으로만 다시 요청한다.
+      }
+    }
+    pages.conflict(undefined);
+  }
+
   function movingOrDeleting() {
     const op = task?.operation;
     return (
@@ -931,6 +965,9 @@ export function mountEditor(
             content.refreshToc();
           }
           hold();
+          if (!task && snapshot.canEdit && snapshot.blocks.some(
+            (b) => b.blockId === op.paragraph.id && b.kind === 'paragraph',
+          )) void saveConflict(op);
           return;
         }
         if (op && (!op.approved || snapshot.headSeq < op.approved)) return;
@@ -1434,6 +1471,7 @@ export function mountEditor(
       !e.ctrlKey &&
       e.target instanceof Element &&
       e.target.closest('a[href]') &&
+      !e.target.closest('.doc-conflict a[target="_blank"]') &&
       unsaved()
     ) {
       if (e.target.closest('[data-page-link]')) {

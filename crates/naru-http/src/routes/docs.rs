@@ -792,6 +792,65 @@ pub async fn get_document(
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(snapshot)).into_response())
 }
 
+impl Change {
+    fn paragraph(self) -> ParagraphChange {
+        ParagraphChange {
+            change_id: self.change_id,
+            block_id: self.block_id,
+            base_seq: self.base_seq,
+            text: self.text,
+            range: self.range.map(|r| TextRange {
+                start: r.start,
+                end: r.end,
+            }),
+        }
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConflictRequest {
+    change: Change,
+    base_text: String,
+    /// 원래 저장 요청 이후 같은 문단에 입력한 최종 초안.
+    draft: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictCopy {
+    document_id: Uuid,
+    title: String,
+}
+
+#[utoipa::path(post, path="/api/v1/docs/documents/{id}/conflict-copies", tag="docs",
+    params(("id" = Uuid, Path, description = "원본 문서 ID")), request_body=ConflictRequest,
+    responses((status=200, body=ConflictCopy, description="겹친 미승인 문단의 사본 또는 동일 요청의 기존 사본"),
+              (status=403,description="편집 권한 또는 CSRF 확인 실패"),
+              (status=404,description="열 수 없는 문서"),
+              (status=409,description="병합 불가를 입증할 수 없거나 이미 승인된 변경"),
+              (status=422,description="문단 또는 순번 형식 오류")))]
+pub async fn conflict_copy(
+    State(state): State<AppState>,
+    session: CsrfVerifiedSession,
+    Path(id): Path<Uuid>,
+    Json(request): Json<ConflictRequest>,
+) -> Result<Json<ConflictCopy>, ApiError> {
+    let (document_id, title) = repository(state, &session.request_id)?
+        .conflict_copy(
+            DocumentAccess {
+                page_id: request.change.page_id,
+                ..access(id, &session.context)
+            },
+            request.change.paragraph(),
+            request.base_text,
+            request.draft,
+        )
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok(Json(ConflictCopy { document_id, title }))
+}
+
 #[utoipa::path(post, path="/api/v1/docs/documents/{id}/changes", tag="docs",
     params(("id" = Uuid, Path, description = "문서 ID")), request_body=Change,
     responses((status=200, body=Approval, description="저장된 변경의 최초 승인 순번"),
@@ -811,16 +870,7 @@ pub async fn apply_change(
                 page_id: change.page_id,
                 ..access(id, &session.context)
             },
-            ParagraphChange {
-                change_id: change.change_id,
-                block_id: change.block_id,
-                base_seq: change.base_seq,
-                text: change.text,
-                range: change.range.map(|r| TextRange {
-                    start: r.start,
-                    end: r.end,
-                }),
-            },
+            change.paragraph(),
         )
         .await
         .map_err(|e| ApiError::from_domain(e, session.request_id))?;

@@ -30,7 +30,7 @@ use crate::routes::docs::presence::{
 };
 use crate::routes::docs::reading::{
     __path_manage_reading, __path_public_reading, __path_reading_preview, __path_retained_view,
-    ReadingAction, ReadingCommand,
+    __path_screen_view, ReadingAction, ReadingCommand,
 };
 use crate::routes::docs::reminders::{
     __path_get_reminder, __path_set_reminder, PageReminder, ReminderCommand,
@@ -119,7 +119,7 @@ use crate::routes::trash::{
         list_categories,
         list_services,
         get_legal_document,
-        reading_preview,manage_reading,retained_view,public_reading,change_form_link,read_public_form,submit_public_form,form_settings,configure_form,read_form,submit_form,list_threads,change_thread,comment_choices,editor_mention,get_subscription,set_subscription,get_reminder,set_reminder,list_suggestions,change_suggestion,my_access_request,submit_access_request,cancel_access_request,pending_access_requests,decide_access_request,list_versions,preview_version,review_paragraph,restore_paragraph,document_readership,document_outline,notices,read_notice,docs_home,start_guide,set_favorite,storage_folder, set_storage_folder, document_templates, create_document, rename_document, get_document, assignees, column_access,row_access, mention_targets, upload_attachment, download_attachment, preview_image, preview_pdf, edit_block, apply_change, conflict_copy, live_document,
+        reading_preview,manage_reading,retained_view,screen_view,public_reading,change_form_link,read_public_form,submit_public_form,form_settings,configure_form,read_form,submit_form,list_threads,change_thread,comment_choices,editor_mention,get_subscription,set_subscription,get_reminder,set_reminder,list_suggestions,change_suggestion,my_access_request,submit_access_request,cancel_access_request,pending_access_requests,decide_access_request,list_versions,preview_version,review_paragraph,restore_paragraph,document_readership,document_outline,notices,read_notice,docs_home,start_guide,set_favorite,storage_folder, set_storage_folder, document_templates, create_document, rename_document, get_document, assignees, column_access,row_access, mention_targets, upload_attachment, download_attachment, preview_image, preview_pdf, edit_block, apply_change, conflict_copy, live_document,
         list_drive_items,
         create_folder,
         update_folder,

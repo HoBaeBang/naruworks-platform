@@ -510,13 +510,14 @@ impl DocsRepository for PgDocsRepository {
     ) -> Result<form::LinkState, DomainError> {
         self.edit_link(access, source, change).await
     }
-    async fn retained_view(
+    async fn member_view(
         &self,
         session: &SessionRecord,
         document_id: Uuid,
+        mode: reading::ViewMode,
         check: bool,
-    ) -> Result<reading::RetainedView, DomainError> {
-        public_reading::retained(self, session, document_id, check).await
+    ) -> Result<reading::MemberView, DomainError> {
+        public_reading::member_view(self, session, document_id, mode, check).await
     }
     async fn reading_preview(
         &self,

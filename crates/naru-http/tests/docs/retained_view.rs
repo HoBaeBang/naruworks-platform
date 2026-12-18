@@ -40,14 +40,35 @@ async fn original(pool: &PgPool, f: Fixture) {
 
 #[tokio::test]
 async fn docs_retained_view_scope() {
-    isolated(scope).await;
+    isolated(async |pool, f| scope(pool, f, true).await).await;
 }
-async fn scope(pool: &PgPool, f: Fixture) {
-    seed(pool, &f).await;
+
+async fn screen_seed(pool: &PgPool, f: &Fixture) {
+    public_reading::seed(pool, f.doc, f.a, f.b).await;
+    sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role,download_allowed) VALUES ($1,$2,'view',false)")
+        .bind(f.file).bind(f.guest.member).execute(pool).await.unwrap();
+}
+
+#[tokio::test]
+async fn docs_screen_view_scope() {
+    isolated(async |pool, f| scope(pool, f, false).await).await;
+}
+
+async fn scope(pool: &PgPool, f: Fixture, retained: bool) {
+    if retained {
+        seed(pool, &f).await;
+    } else {
+        screen_seed(pool, &f).await;
+    }
     database_copy::seed(pool, f.doc).await;
     let app = router(pool, &f.key);
     let doc = format!("/api/v1/docs/documents/{}", f.doc);
-    let path = format!("{doc}/retained-view");
+    let (mode, other_mode) = if retained {
+        ("retained-view", "screen-view")
+    } else {
+        ("screen-view", "retained-view")
+    };
+    let path = format!("{doc}/{mode}");
     let get = async |path: &str| f.guest.request(&app, path, None).await;
     let untouched =
         async || {
@@ -57,7 +78,14 @@ async fn scope(pool: &PgPool, f: Fixture) {
           FROM sessions WHERE member_id=$1")
         .bind(f.guest.member).fetch_one(pool).await.unwrap()
         };
+    assert_eq!(get(&doc).await.0, 404);
+    // 원본을 여는 일반 요청과 달리 아래의 화면용 보기는 유휴 기한을 바꾸지 않는다.
     let before = untouched().await;
+    assert_eq!(get(&format!("{doc}/outline")).await.0, 404);
+    assert_eq!(get(&format!("{doc}/{other_mode}")).await.0, 404);
+    let item = get("/api/v1/drive/shared-with-me?poll=true").await.1;
+    assert_eq!(item["items"][0]["retainedView"], retained);
+    assert_eq!(item["items"][0]["downloadAllowed"], false);
     let (status, body) = get(&path).await;
     assert_eq!(status, 200);
     assert_eq!(
@@ -65,10 +93,12 @@ async fn scope(pool: &PgPool, f: Fixture) {
         json!({"title":"겨울 전시 안내","lines":["첫눈이 내리는 날 전시를 엽니다.","오전 열 시부터 오후 여섯 시까지 관람하실 수 있습니다."]})
     );
     assert_eq!(body.as_object().unwrap().len(), 4);
+    assert_eq!(body["remainingMs"].is_null(), !retained);
     let check = get(&format!("{path}?check=true")).await.1;
     assert!(check["text"].is_null());
     assert!(check["revision"] == body["revision"] && check["sessionId"] == body["sessionId"]);
     assert_eq!(before, untouched().await);
+    assert_eq!(get("/api/v1/drive/shared-with-me?poll=true").await.1, item);
     let other = Client::new(pool, &f.key, Uuid::new_v4()).await;
     assert_eq!(other.request(&app, &path, None).await.0, 404);
     let second = Client::new(pool, &f.key, f.guest.member).await;
@@ -87,6 +117,12 @@ async fn scope(pool: &PgPool, f: Fixture) {
     assert_eq!(
         f.guest
             .request(&app, &format!("{doc}/changes"), Some(&change))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        get(&format!("{doc}/attachments/{}", Uuid::new_v4()))
             .await
             .0,
         404
@@ -263,4 +299,120 @@ async fn midnight(pool: &PgPool, f: Fixture) {
             assert!(body.get("text").is_none());
         }
     }
+}
+
+#[tokio::test]
+async fn docs_screen_view_permissions() {
+    isolated(screen_permissions).await;
+}
+
+async fn screen_permissions(pool: &PgPool, f: Fixture) {
+    screen_seed(pool, &f).await;
+    let app = router(pool, &f.key);
+    let doc = format!("/api/v1/docs/documents/{}", f.doc);
+    let path = format!("{doc}/screen-view");
+    let view = async || f.guest.request(&app, &path, None).await;
+    let check = async || {
+        f.guest
+            .request(&app, &format!("{path}?check=true"), None)
+            .await
+    };
+    assert_eq!(f.owner.request(&app, &path, None).await.0, 404);
+    let first = view().await.1;
+    for (role, download) in [("view", true), ("edit", true)] {
+        sqlx::query("UPDATE member_file_shares SET role=$1,download_allowed=$2,updated_at=now()")
+            .bind(role)
+            .bind(download)
+            .execute(pool)
+            .await
+            .unwrap();
+        assert_eq!(view().await.0, 404);
+        assert_eq!(check().await.0, 404);
+        for url in [&doc, &format!("{doc}/outline")] {
+            assert_eq!(f.guest.request(&app, url, None).await.0, 200);
+        }
+    }
+    sqlx::query(
+        "UPDATE member_file_shares SET role='view',download_allowed=false,updated_at=now()",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    assert_eq!(view().await.0, 200);
+    assert!(check().await.1["revision"] != first["revision"]);
+    for member in [f.owner.member, f.guest.member] {
+        sqlx::query("UPDATE members SET suspended=true WHERE id=$1")
+            .bind(member)
+            .execute(pool)
+            .await
+            .unwrap();
+        assert!([401, 403, 404].contains(&view().await.0.as_u16()));
+        sqlx::query("UPDATE members SET suspended=false WHERE id=$1")
+            .bind(member)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE services SET visible=false WHERE slug='naru-docs'")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(check().await.0, 404);
+    sqlx::query("UPDATE services SET visible=true WHERE slug='naru-docs'")
+        .execute(pool)
+        .await
+        .unwrap();
+    let folder = Uuid::new_v4();
+    sqlx::query("INSERT INTO drive_items(id,owner_id,kind,name) VALUES ($1,$2,'folder','겨울')")
+        .bind(folder)
+        .bind(f.owner.member)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE drive_items SET parent_id=$1 WHERE id=$2")
+        .bind(folder)
+        .bind(f.file)
+        .execute(pool)
+        .await
+        .unwrap();
+    for item in [folder, f.file] {
+        sqlx::query("UPDATE drive_items SET trashed_at=now() WHERE id=$1")
+            .bind(item)
+            .execute(pool)
+            .await
+            .unwrap();
+        assert_eq!(view().await.0, 404);
+        sqlx::query("UPDATE drive_items SET trashed_at=NULL WHERE id=$1")
+            .bind(item)
+            .execute(pool)
+            .await
+            .unwrap();
+        assert_eq!(view().await.0, 200);
+    }
+    sqlx::query("UPDATE members SET withdrawn_at=now() WHERE id=$1")
+        .bind(f.owner.member)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(view().await.0, 404);
+    assert_eq!(check().await.0, 404);
+    assert_eq!(
+        f.guest
+            .request(&app, &format!("{doc}/retained-view"), None)
+            .await
+            .0,
+        200
+    );
+    sqlx::query("UPDATE members SET withdrawn_at=NULL WHERE id=$1")
+        .bind(f.owner.member)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(view().await.0, 200);
+    sqlx::query("DELETE FROM member_file_shares")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(view().await.0, 404);
+    assert_eq!(check().await.0, 404);
 }

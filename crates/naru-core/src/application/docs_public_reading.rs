@@ -7,10 +7,15 @@ pub struct Text {
     pub lines: Vec<String>,
 }
 
-pub struct RetainedView {
+pub enum ViewMode {
+    NoDownload,
+    Retained,
+}
+
+pub struct MemberView {
     pub text: Option<Text>,
     pub revision: String,
-    pub remaining_ms: i64,
+    pub remaining_ms: Option<i64>,
 }
 
 pub struct Preview {

@@ -45,6 +45,8 @@ const ko = {
   },
   share: {
     title: '회원 공유',
+    screen: '다운로드가 제한된 문서입니다. 첫 화면의 일반 문장만 표시하며 하위 페이지, 표, 첨부와 댓글은 볼 수 없습니다.',
+    screenDenied: '문서나 접근 권한이 바뀌었을 수 있습니다. 공유받은 파일 목록을 다시 확인해 주세요.',
     retained: '보관 기간에는 첫 화면의 일반 문장만 읽을 수 있습니다. 하위 페이지, 표, 첨부와 댓글은 표시되지 않습니다.',
     retainedEmpty: '표시할 수 있는 일반 문장이 없습니다.',
     retainedDenied: '이 보관 문서를 열 수 없습니다. 공유받은 파일 목록을 다시 확인해 주세요.',
@@ -257,6 +259,8 @@ const en: typeof ko = {
   },
   share: {
     title: 'Share file',
+    screen: 'Downloads are disabled. Only plain text from the first page is shown. Subpages, tables, attachments and comments are hidden.',
+    screenDenied: 'The document or your access may have changed. Check your shared files again.',
     retained: 'During retention, you can only read plain text from the first page. Subpages, tables, attachments and comments are hidden.',
     retainedEmpty: 'No plain text is available to display.',
     retainedDenied: 'This retained document is unavailable. Check your shared files again.',

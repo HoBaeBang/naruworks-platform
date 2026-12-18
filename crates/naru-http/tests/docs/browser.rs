@@ -369,6 +369,16 @@ async fn verify_restore_paragraph(pool: &PgPool, fixture: Fixture) {
 
 #[tokio::test]
 #[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_screen_view() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    super::isolated(verify_screen_view).await;
+}
+async fn verify_screen_view(pool: &PgPool, fixture: Fixture) {
+    run(pool, fixture, Suite::ScreenView).await;
+}
+
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
 async fn browser_live_retained_view() {
     assert!(std::env::var("DATABASE_URL").is_ok());
     super::isolated(verify_retained_view).await;
@@ -892,6 +902,7 @@ enum Suite {
     DatabaseRows,
     Versions,
     Readership,
+    ScreenView,
     RetainedView,
     PublicReading,
     RestoreParagraph,
@@ -1138,7 +1149,10 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     } else {
         app
     };
-    if matches!(suite, Suite::PublicReading | Suite::RetainedView) {
+    if matches!(
+        suite,
+        Suite::PublicReading | Suite::RetainedView | Suite::ScreenView
+    ) {
         super::public_reading::seed(pool, doc, fixture.a, fixture.b).await;
     }
     if matches!(suite, Suite::Readership) {
@@ -1310,7 +1324,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     config["editorMentions"] = json!(matches!(suite, Suite::EditorMentions));
     config["commentMentions"] = json!(matches!(suite, Suite::CommentMentions));
     config["liveCursors"] = json!(matches!(suite, Suite::LiveCursors));
-    if matches!(suite, Suite::RetainedView) {
+    if matches!(suite, Suite::RetainedView | Suite::ScreenView) {
         let mobile = Client::new(pool, &key, Uuid::new_v4()).await;
         sqlx::query("INSERT INTO member_file_shares(file_id,grantee_member_id,role,download_allowed) VALUES ($1,$2,'view',false)")
             .bind(file).bind(mobile.member).execute(pool).await.unwrap();
@@ -1319,7 +1333,10 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
             .execute(pool)
             .await
             .unwrap();
-        config["retainedView"] = json!(mobile.cookie);
+        config["memberViewer"] = json!(mobile.cookie);
+        if matches!(suite, Suite::ScreenView) {
+            config["screenView"] = json!({"block":fixture.a,"mobile":mobile.member});
+        }
         config["otherDevice"] = json!(Client::new(pool, &key, guest.member).await.cookie);
     }
     config["publicReading"] = json!(matches!(suite, Suite::PublicReading));
@@ -1400,7 +1417,7 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         std::fs::remove_dir_all(root).unwrap();
     }
     assert!(status.success(), "브라우저 통합 검사 실패");
-    if matches!(suite, Suite::RetainedView) {
+    if matches!(suite, Suite::RetainedView | Suite::ScreenView) {
         let records: (i64, i64, i64) = sqlx::query_as(
             // 문서 생성 트리거는 소유자 방문을 남긴다. 공유 회원의 방문만 센다.
             "SELECT (SELECT count(*) FROM docs_visits WHERE member_id<>$1),
@@ -1410,7 +1427,10 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         .fetch_one(pool)
         .await
         .unwrap();
-        assert_eq!(records, (0, 0, 0));
+        assert_eq!(
+            records,
+            (0, i64::from(matches!(suite, Suite::ScreenView)), 0)
+        );
         return;
     }
     if matches!(suite, Suite::PublicReading) {

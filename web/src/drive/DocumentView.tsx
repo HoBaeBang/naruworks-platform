@@ -7,14 +7,16 @@ import type { Scope } from './model';
 type Reading = {
   sessionId: string;
   revision: string;
-  remainingMs: number;
+  remainingMs: number | null;
   text: { title: string; lines: string[] } | null;
 };
 
-export function RetainedView({
+export function DocumentView({
+  retained,
   documentId,
   scope: { sessionId, expire },
 }: {
+  retained: boolean;
   documentId: string;
   scope: Scope;
 }) {
@@ -23,7 +25,7 @@ export function RetainedView({
   const [attempt, retry] = useState(0);
 
   useLayoutEffect(() => {
-    const path = '/docs/documents/' + documentId + '/retained-view';
+    const path = '/docs/documents/' + documentId + (retained ? '/retained-view' : '/screen-view');
     let timer: number;
     let deadline: number;
     let controller: AbortController;
@@ -54,7 +56,9 @@ export function RetainedView({
           expire();
           return;
         }
-        const remaining = current.remainingMs - (performance.now() - start);
+        const remaining = retained
+          ? (current.remainingMs ?? 0) - (performance.now() - start)
+          : 9000;
         if (current.revision !== view.revision || remaining <= 0) {
           block();
           return;
@@ -88,17 +92,20 @@ export function RetainedView({
       window.removeEventListener('pageshow', resume);
       window.removeEventListener('focus', resume);
     };
-  }, [documentId, sessionId, expire, attempt]);
+  }, [documentId, sessionId, expire, attempt, retained]);
 
   return (
     <div className="shared-view">
       {data === undefined ? (
         <Feedback text={t('loading')} />
       ) : data === null ? (
-        <Feedback text={t('share.retainedDenied')} retry={() => retry(attempt + 1)} />
+        <Feedback
+          text={t(retained ? 'share.retainedDenied' : 'share.screenDenied')}
+          retry={() => retry(attempt + 1)}
+        />
       ) : (
         <>
-          <p>{t('share.retained')}</p>
+          <p>{t(retained ? 'share.retained' : 'share.screen')}</p>
           {data.text ? (
             <article className="retained-text" aria-label={t('share.body')} tabIndex={0}>
               <h3>{data.text.title}</h3>

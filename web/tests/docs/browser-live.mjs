@@ -59,13 +59,13 @@ const url = 'http://127.0.0.1:' + vite.httpServer.address().port;
 const browser = await chromium.launch();
 let stage = '초기화';
 async function open(cookie, readOnly = false, observe, timezoneId) {
-  const context = await browser.newContext({ locale: 'ko-KR', timezoneId, hasTouch: !!input.retainedView || input.wikiSuite || input.presentation || input.databaseMapSuite || input.databaseNoticesSuite || input.databaseScheduledSuite || input.databaseAutomationsSuite || input.databaseRowRepeatSuite || input.databaseRowTemplatesSuite || input.databaseSprintsSuite || input.databaseTasksSuite || input.databaseFeedSuite,
+  const context = await browser.newContext({ locale: 'ko-KR', timezoneId, hasTouch: !!input.memberViewer || input.wikiSuite || input.presentation || input.databaseMapSuite || input.databaseNoticesSuite || input.databaseScheduledSuite || input.databaseAutomationsSuite || input.databaseRowRepeatSuite || input.databaseRowTemplatesSuite || input.databaseSprintsSuite || input.databaseTasksSuite || input.databaseFeedSuite,
     ...(input.wikiSuite || input.databaseActionsSuite || input.databaseNoticesSuite || input.databaseScheduledSuite || input.databaseAutomationsSuite || input.databaseRowRepeatSuite || input.databaseRowTemplatesSuite || input.databaseSprintsSuite || input.databaseTasksSuite || input.databaseCalendarSuite ? { timezoneId: cookie === input.owner ? 'Asia/Seoul' : 'America/Los_Angeles' } : {}) });
   const [name, value] = cookie.split('=');
   await context.addCookies([{ name, value, url, httpOnly: true, sameSite: 'Lax' }]);
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
-  if (input.retainedView || input.publicReading || input.readership || input.restoreParagraph || input.versions || input.driveOutline || input.rowConflictCopy || input.conflictCopy || input.reconnectEdits || input.formatSuggestions || input.textSuggestions || input.propertyThreads || input.rangeThreads || input.editorMentions || input.livePresence || input.liveCursors || input.pageReminder || input.commentMentions || input.pageSubscriptions || input.pageThreads || input.accessRequests || input.guides || input.respondent || input.publicForms) return page;
+  if (input.memberViewer || input.publicReading || input.readership || input.restoreParagraph || input.versions || input.driveOutline || input.rowConflictCopy || input.conflictCopy || input.reconnectEdits || input.formatSuggestions || input.textSuggestions || input.propertyThreads || input.rangeThreads || input.editorMentions || input.livePresence || input.liveCursors || input.pageReminder || input.commentMentions || input.pageSubscriptions || input.pageThreads || input.accessRequests || input.guides || input.respondent || input.publicForms) return page;
   if (input.recipient || input.publicLinks) {
     await page.goto(url + '/drive');
     return page;
@@ -489,13 +489,13 @@ try {
   } else if (input.restoreParagraph) {
     const { restoreParagraph } = await import('./restore-paragraph.mjs');
     await restoreParagraph(await open(input.owner), await open(input.guest), address, step);
-  } else if (input.retainedView) {
+  } else if (input.memberViewer) {
     const { retainedView } = await import('./retained-view.mjs');
     const guest = await open(input.guest);
-    await retainedView(await open(input.owner), guest, await open(input.retainedView), url, step, async () => {
+    await retainedView(await open(input.owner), guest, await open(input.memberViewer), url, step, async () => {
       const other = await open(input.otherDevice);
       await guest.context().addCookies(await other.context().cookies());
-    });
+    }, input.screenView && { ...input.screenView, doc: input.doc, file: input.file, guest: input.member });
   } else if (input.publicReading) {
     const { publicReading } = await import('./public-reading.mjs');
     const owner = await open(input.owner);

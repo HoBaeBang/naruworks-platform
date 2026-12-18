@@ -112,6 +112,10 @@ pub fn build_router(state: AppState) -> Router {
             post(routes::docs::change_form_link),
         )
         .route(
+            "/api/v1/docs/documents/{id}/screen-view",
+            get(routes::docs::reading::screen_view),
+        )
+        .route(
             "/api/v1/docs/documents/{id}/retained-view",
             get(routes::docs::reading::retained_view),
         )

@@ -1,4 +1,4 @@
-//! 공개 링크와 탈퇴 보관 중 회원 공유의 권한은 분리하고, 첫 화면 문장 선별만 함께 쓴다.
+//! 공개 링크와 회원 공유의 권한은 분리하고, 첫 화면 문장 선별만 함께 쓴다.
 use super::*;
 use form::LinkAction;
 use naru_core::domain::retention::is_retention_expired;
@@ -54,34 +54,39 @@ async fn project(
     }))
 }
 
-// 소유자가 탈퇴한 동안만 기존 공유를 보기로 제한한다. 공개 링크와 원본 권한은 사용하지 않는다.
-pub(super) async fn retained(
+// 회원 보기 경로마다 현재 허용되는 역할과 소유자 상태를 확인한다.
+pub(super) async fn member_view(
     repo: &PgDocsRepository,
     session: &SessionRecord,
     id: Uuid,
+    mode: reading::ViewMode,
     check: bool,
-) -> Result<reading::RetainedView, DomainError> {
+) -> Result<reading::MemberView, DomainError> {
     use naru_core::domain::retention::retention_expires_at;
     let mut tx = repo.pool.begin().await.map_err(db_error)?;
     repo.authorize_member(&mut tx, session).await?;
+    let retained = matches!(mode, reading::ViewMode::Retained);
     let row = sqlx::query(
         "SELECT d.file_id,d.head_seq,i.name,m.withdrawn_at,g.created_at,g.updated_at
          FROM docs_documents d
          JOIN drive_items i ON i.id=d.file_id AND i.kind='file' AND i.trashed_at IS NULL
-         JOIN members m ON m.id=i.owner_id AND NOT m.suspended AND m.withdrawn_at IS NOT NULL
+         JOIN members m ON m.id=i.owner_id AND NOT m.suspended
          JOIN member_file_shares g ON g.file_id=i.id AND g.grantee_member_id=$2
-         WHERE d.id=$1 AND d.schema_version=1 AND m.id<>$2 AND g.role IN ('view','edit')
+         WHERE d.id=$1 AND d.schema_version=1 AND m.id<>$2
+           AND (($3 AND m.withdrawn_at IS NOT NULL AND g.role IN ('view','edit'))
+             OR (NOT $3 AND m.withdrawn_at IS NULL AND g.role='view' AND NOT g.download_allowed))
          FOR SHARE OF d,i,m,g",
     )
     .bind(id)
     .bind(session.member_id)
+    .bind(retained)
     .fetch_optional(&mut *tx)
     .await
     .map_err(db_error)?
     .ok_or_else(unavailable)?;
-    let withdrawn = row.get::<chrono::DateTime<chrono::Utc>, _>("withdrawn_at");
-    let expiry = retention_expires_at(withdrawn);
-    if expiry <= repo.clock.now()
+    let withdrawn = row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("withdrawn_at");
+    let expiry = withdrawn.map(retention_expires_at);
+    if expiry.is_some_and(|end| end <= repo.clock.now())
         || !PgSharingRepository::is_item_active_chain_tx(&mut tx, row.get("file_id")).await?
     {
         return Err(unavailable());
@@ -92,7 +97,10 @@ pub(super) async fn retained(
     let mut hash = Sha256::new();
     hash.update(session.id.as_bytes());
     hash.update(id.as_bytes());
-    for field in ["withdrawn_at", "created_at", "updated_at"] {
+    if let Some(at) = withdrawn {
+        hash.update(at.timestamp_micros().to_be_bytes());
+    }
+    for field in ["created_at", "updated_at"] {
         hash.update(
             row.get::<chrono::DateTime<chrono::Utc>, _>(field)
                 .timestamp_micros()
@@ -107,14 +115,14 @@ pub(super) async fn retained(
         project(&mut tx, id, name).await?.map(|p| p.text)
     };
     let now = repo.clock.now();
-    let remaining_ms = (expiry - now).num_milliseconds();
-    if remaining_ms <= 0
+    let remaining_ms = expiry.map(|end| (end - now).num_milliseconds());
+    if remaining_ms.is_some_and(|ms| ms <= 0)
         || is_session_expired(session.login_started_at, session.last_activity_at, now)
     {
         return Err(unavailable());
     }
     tx.commit().await.map_err(db_error)?;
-    Ok(reading::RetainedView {
+    Ok(reading::MemberView {
         text,
         revision: hex::encode(hash.finalize()),
         remaining_ms,

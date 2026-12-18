@@ -156,6 +156,21 @@ export async function databaseRows(owner, editor, address, step) {
   await expect(editor.locator('body')).not.toHaveClass(/doc-checking-row/);
   expect(updates.some((event) => event.rowSeq > 0)).toBe(true);
   for (const event of updates) {
+    if ('cursors' in event) {
+      expect(Object.keys(event).sort()).toEqual(['baseSeq', 'cursors']);
+      expect(Number.isSafeInteger(event.baseSeq)).toBe(true);
+      for (const cursor of event.cursors) {
+        expect(Object.keys(cursor).sort()).toEqual(['backward', 'name', 'spans']);
+        expect(cursor.name === null || typeof cursor.name === 'string').toBe(true);
+        expect(typeof cursor.backward).toBe('boolean');
+        for (const span of cursor.spans) {
+          expect(Object.keys(span).sort()).toEqual(['blockId', 'blockSeq', 'end', 'start']);
+          expect(typeof span.blockId).toBe('string');
+          expect([span.blockSeq, span.start, span.end].every(Number.isSafeInteger)).toBe(true);
+        }
+      }
+      continue;
+    }
     if ('presence' in event) {
       expect(Object.keys(event)).toEqual(['presence']);
       for (const person of event.presence) {

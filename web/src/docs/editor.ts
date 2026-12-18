@@ -27,6 +27,7 @@ import { bindDescriptions, type ImageDescription } from './images';
 import { bindAttachments, upload, type Attachment } from './attachments';
 import { bindPaste } from './paste';
 import { bindMarkdown } from './markdown';
+import { bindCursors } from './cursors';
 import { bindFormatting } from './formatting';
 import { Paragraph, type InlineMark, type LocalEdit } from './paragraph';
 
@@ -133,6 +134,7 @@ export type Snapshot = ReviewAccess & {
   blocks: {
     synced?:import('./synced').Synced;
     blockId: string;
+    lastSeq: number;
     parentId: string | null;
     kind: string;
     marks: InlineMark[];
@@ -196,6 +198,7 @@ export function mountEditor(
   let socket: WebSocket | undefined;
   let presenceTimer: number | undefined;
   function clearPresence() {
+    cursors?.disconnect();
     window.clearTimeout(presenceTimer);
     pages?.presence([]);
   }
@@ -243,6 +246,15 @@ export function mountEditor(
     abort.signal,
     mentions.open,
   );
+  const cursors = pages
+    ? bindCursors(
+        editor,
+        paragraphs,
+        () => head >= Math.max(columnSeq, rowSeq) && viewReady(head),
+        formatting.multiple,
+        abort.signal,
+      )
+    : undefined;
   const attachments = bindAttachments(editor, ordered, issue, blockLocked, abort.signal);
   const tools = controls(
     id,
@@ -700,6 +712,7 @@ export function mountEditor(
   function protectAccess(update: Pick<Snapshot, 'columnSeq' | 'rowSeq'>) {
     const rowChanged = (update.rowSeq ?? 0) > rowSeq;
     if (!rowChanged && (update.columnSeq ?? 0) <= columnSeq) return false;
+    cursors?.clear();
     columnSeq = Math.max(columnSeq, update.columnSeq ?? 0);
     rowSeq = Math.max(rowSeq, update.rowSeq ?? 0);
     if (head < 0 || Math.max(columnSeq, rowSeq) <= head) return false;
@@ -1196,6 +1209,7 @@ export function mountEditor(
     } finally {
       busy = false;
       formatting.refresh();
+      cursors?.refresh();
       publishHistory();
       if (
         !stopped &&
@@ -1233,15 +1247,22 @@ export function mountEditor(
     socket = ws;
     let received = false;
     ws.onopen = () => {
-      if (pages && !stopped && ws === socket)
-        ws.send(JSON.stringify({ type: 'presence', pageId: pageId ?? null }));
+      if (pages && !stopped && ws === socket) {
+        ws.send(JSON.stringify({ type: 'presence', pageId: pageId ?? null, cursors: true }));
+        cursors?.open(ws);
+      }
     };
     let lastPresence: string | undefined;
     ws.onmessage = (event) => {
       if (stopped || ws !== socket) return;
       const update = JSON.parse(event.data);
+      if (Array.isArray(update.cursors)) {
+        cursors?.receive(update);
+        return;
+      }
       // 명단은 본문 순번·검토 권한 재조회에 영향을 주지 않는다.
       if (Array.isArray(update.presence)) {
+        if (!update.presence.length) cursors?.clear();
         if (lastPresence !== event.data) pages?.presence(update.presence);
         lastPresence = event.data;
         window.clearTimeout(presenceTimer);
@@ -1265,7 +1286,10 @@ export function mountEditor(
         if (received) pages?.clearReview();
       }
       received = true;
-      if(seq>head)redactSynced();
+      if (seq > head) {
+        cursors?.clear();
+        redactSynced();
+      }
       target = Math.max(target, seq);
       onRemote?.(target);
       if (!conflict) schedule();
@@ -1319,6 +1343,7 @@ export function mountEditor(
   }
   function publishPages(snapshot: Snapshot) {
     if (snapshot.headSeq < Math.max(columnSeq, rowSeq)) return;
+    cursors?.snapshot(snapshot);
     // 서버가 계산한 남은 시간으로 재조회한다. 기기의 날짜나 표준시로 검증을 판정하지 않는다.
     window.clearTimeout(expiryTimer);
     checkExpiry = false;

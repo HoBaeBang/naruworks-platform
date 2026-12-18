@@ -25,7 +25,9 @@ use crate::routes::catalog::{
     __path_list_services, CatalogRevision, CategoryDto, CategoryListResponse,
     LegalDocumentResponse, ServiceDto, ServiceListResponse,
 };
-use crate::routes::docs::presence::{LiveJoin, LivePerson, LivePresence};
+use crate::routes::docs::presence::{
+    LiveCursors, LiveJoin, LivePerson, LivePresence, LiveSpan, RemoteCursor,
+};
 use crate::routes::docs::reminders::{
     __path_get_reminder, __path_set_reminder, PageReminder, ReminderCommand,
 };
@@ -149,7 +151,7 @@ use crate::routes::trash::{
         list_admin_audit_logs
     ),
     components(schemas(
-        DocsHome,HomeDocument,StartGuide,SubmitAccess,DecideAccess,ThreadAnchor,ThreadSelection,ThreadCommand,Threads,EditorTarget,EditorMention,CommentSearch,CommentChoices,PageSubscription,SetSubscription,PageReminder,ReminderCommand,LiveJoin,LivePresence,LivePerson,Discussion,SuggestionCommand,Suggestion,Suggestions,SuggestedFormat,PageComment,CommentReaction,MyRequest,AccessResult,PendingAccess,PendingList,Inbox,NoticeItem,NoticePageLink,Favorite,FolderChoice, SelectFolder, DocumentTemplate, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, AssigneeQuery, AssigneeItem, ColumnMemberInfo, HistoryTarget, Block, AttachmentInfo, ImageInfo, MediaInfo, MentionItem, Mark, BlockCommand,BatchCommand,EditBlock,EditedBlock,Change, EditRange, FormatRange, Approval,
+        DocsHome,HomeDocument,StartGuide,SubmitAccess,DecideAccess,ThreadAnchor,ThreadSelection,ThreadCommand,Threads,EditorTarget,EditorMention,CommentSearch,CommentChoices,PageSubscription,SetSubscription,PageReminder,ReminderCommand,LiveJoin,LivePresence,LivePerson,LiveSpan,LiveCursors,RemoteCursor,Discussion,SuggestionCommand,Suggestion,Suggestions,SuggestedFormat,PageComment,CommentReaction,MyRequest,AccessResult,PendingAccess,PendingList,Inbox,NoticeItem,NoticePageLink,Favorite,FolderChoice, SelectFolder, DocumentTemplate, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, AssigneeQuery, AssigneeItem, ColumnMemberInfo, HistoryTarget, Block, AttachmentInfo, ImageInfo, MediaInfo, MentionItem, Mark, BlockCommand,BatchCommand,EditBlock,EditedBlock,Change, EditRange, FormatRange, Approval,
         HealthResponse,
         ErrorBody,
         SessionResponse,

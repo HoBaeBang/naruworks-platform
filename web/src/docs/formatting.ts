@@ -288,7 +288,8 @@ export function bindFormatting(
     },
     { signal },
   );
-  function select(t: Target) {
+  let backward = false;
+  function select(t: Target, reversed = false) {
     if (!valid(t)) return;
     close();
     if (t.length === 1) {
@@ -297,12 +298,16 @@ export function bindFormatting(
       refresh();
       return;
     }
+    backward = reversed;
     window.getSelection()?.removeAllRanges();
     show(t);
     bar.focus({ preventScroll: true });
     paint(t);
   }
-  const resetDrag = bindRanges(editor, ordered, locked, select, signal);
+  // 포인터를 놓기 전에 첫 문단의 서식 도구가 나타나 바로 다음 문단을 가리지 않게 한다.
+  const resetDrag = bindRanges(editor, ordered, locked, select, (dragging) => {
+    bar.style.visibility = dragging ? 'hidden' : '';
+  }, signal);
   document.addEventListener(
     'copy',
     (e) => {
@@ -325,6 +330,8 @@ export function bindFormatting(
     close,
     refresh,
     resetDrag,
+    multiple: () =>
+      target && target.length > 1 && current() === target ? { spans: target, backward } : undefined,
     blocks: (rows: Paragraph[]) =>
       select(rows.map((p) => ({ p, text: p.text, start: 0, end: p.text.length }))),
   };

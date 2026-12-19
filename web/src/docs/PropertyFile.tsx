@@ -123,7 +123,7 @@ export function FileDialog({ sourceId, row, property, view, ready, close }: {
   }
   return createPortal(
     <Modal title={label('첨부 편집', 'Edit file')} close={() => !saving && close()}>
-      <form className="page-form db-form" onSubmit={(e) => { e.preventDefault(); save(false); }}>
+      <form className="page-form db-form doc-property-detail" onSubmit={(e) => { e.preventDefault(); save(false); }}>
         {writable ? (
           <>
             <strong>{row.title} · {property.name}</strong>

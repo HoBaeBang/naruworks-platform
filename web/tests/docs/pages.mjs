@@ -1,4 +1,5 @@
 import { pageState, pendingState } from './page-state.mjs';
+import { pageStyle, mobileStyle } from './page-style.mjs';
 import { expect } from '@playwright/test';
 
 export async function pages(page, address, step, reader, file, member, editor) {
@@ -99,6 +100,7 @@ export async function pages(page, address, step, reader, file, member, editor) {
   await expect(body).toHaveText('미승인 관람 안내');
   await expect(guest.locator('.ProseMirror')).toHaveText('미승인 관람 안내');
   await page.unroute('**/changes');
+  await pageStyle(page, guest, other, step);
   await pageState(page, guest, other, address, step, shot);
   await title('방문 안내', '제목 변경');
   await expect(link('방문 안내', other)).toBeVisible();
@@ -227,6 +229,7 @@ export async function pages(page, address, step, reader, file, member, editor) {
   await page.goto(child);
   await expect(page.locator('output')).toHaveText('Saved');
   await expect(body).toHaveText('안내 데스크는 오전 10시에 문을 엽니다.');
+  await mobileStyle(page, step);
   await button('Page tree').click();
   await expect(link('방문 안내')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

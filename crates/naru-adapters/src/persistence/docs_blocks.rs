@@ -114,7 +114,8 @@ impl PgDocsRepository {
             // 승인 응답이 유실된 사이 권한이 줄어들었을 수 있다.
             if matches!(
                 change.operation,
-                BlockOperation::WrapColumns
+                BlockOperation::SetPageStyle { .. }
+                    | BlockOperation::WrapColumns
                     | BlockOperation::WrapTabs
                     | BlockOperation::AddPanel { .. }
                     | BlockOperation::RenamePanel { .. }
@@ -154,6 +155,7 @@ impl PgDocsRepository {
                     | BlockOperation::CreateDatabase { .. }
                     | BlockOperation::CreateRow { .. }
                     | BlockOperation::CreatePage { .. }
+                    | BlockOperation::SetPageStyle { .. }
                     | BlockOperation::SetPageState { .. }
                     | BlockOperation::DuplicatePage { .. }
                     | BlockOperation::RenamePage { .. }

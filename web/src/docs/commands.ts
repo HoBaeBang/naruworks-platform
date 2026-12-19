@@ -96,7 +96,14 @@ export type DatabaseChange =
   | { action: 'deleteProperty'; propertyId: string; confirm: true }
   | { action: 'setValue'; propertyId: string; rowId: string; value: PropertyValue }
   | { action: 'clearValue'; propertyId: string; rowId: string };
+export type PageStyle = {
+  icon: 'none' | 'book' | 'leaf' | 'star' | 'flag' | 'bulb';
+  cover: 'none' | 'sea' | 'forest' | 'sunset';
+  font: 'default' | 'serif' | 'mono';
+  width: 'normal' | 'narrow' | 'wide';
+};
 export type PageOperation =
+  | { action: 'setPageStyle'; style: PageStyle }
   | { action: 'setWiki'; enabled: boolean }
   | { action: 'assignWiki'; choice: string | null }
   | { action: 'verifyWiki'; expiresOn: string }

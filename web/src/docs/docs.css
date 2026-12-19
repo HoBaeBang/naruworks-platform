@@ -1947,3 +1947,48 @@
 .doc-review strong {
   color: var(--nw-accent-text);
 }
+
+/* 문서의 상세 창은 같은 모달을 유지한 채 표·트리와 같은 기준에서 방향만 바꾼다. */
+body:has(.doc-workspace) > dialog[open]:has(> .doc-threads, > .share-pane, > .doc-property-detail) {
+  position: fixed;
+  inset: auto 0 var(--detail-bottom, 0px) auto;
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  max-height: calc(var(--detail-height, 100dvh) * .9);
+  padding: 0 max(16px, env(safe-area-inset-right))
+    calc(18px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  border-radius: 20px 20px 0 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 66px 18px;
+
+  & > .dialog-heading {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-block: 7px;
+    margin-bottom: 16px;
+    background: var(--nw-bg-surface);
+    border-bottom: 1px solid var(--nw-border-subtle);
+    overflow-wrap: anywhere;
+  }
+  & button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  & :is(.grant-search input, .thread-compose textarea) { font-size: 16px; }
+  & .grant-row { gap: 10px; flex-wrap: wrap; }
+  & .grant-person { min-width: min(150px, 100%); }
+  & .grant-edit { grid-template-columns: minmax(0, 1fr); }
+  & :is(.grant-options select, .thread-scope select) { max-width: 100%; }
+
+  @media (min-width: 840px) {
+    width: min(480px, 54vw);
+    height: var(--detail-height, 100dvh);
+    max-height: none;
+    padding-inline: 22px max(22px, env(safe-area-inset-right));
+    border-radius: 20px 0 0 20px;
+  }
+}

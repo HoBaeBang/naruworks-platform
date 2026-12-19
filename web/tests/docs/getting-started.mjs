@@ -170,14 +170,16 @@ export async function gettingStarted(page, mobile, url, step) {
   await select(title + ' 즐겨찾기');
   await select('즐겨찾기');
   await expect(page.locator('.docs-recents a')).toHaveAttribute('href', new URL(guide).pathname);
+  const nextHome = page.waitForResponse('**/api/v1/docs/home');
   await page.reload();
+  const { sessionId } = await (await nextHome).json();
   await expect(button(title + ' 즐겨찾기')).toHaveAttribute('aria-pressed', 'true');
   await shot('home');
   const draft = page.getByRole('textbox', { name: '문서 제목' });
   await draft.fill('작성 중인 제목');
   await page.route(
     '**/api/v1/docs/home',
-    (route) => route.fulfill({ json: { firstVisit: false, documents: [] } }),
+    (route) => route.fulfill({ json: { sessionId, firstVisit: false, documents: [] } }),
     { times: 1 },
   );
   await expect(page.locator('.docs-recents a')).toHaveCount(0, { timeout: 15000 });

@@ -22,7 +22,19 @@ type Version = {
   threadSeq: number;
   title: string;
 };
+type ReviewBlock = {
+  start: number;
+  end: number;
+  position: number;
+  depth: number;
+  parentPosition: number | null;
+  moved: boolean;
+  cells: string[][] | null;
+};
+
 type Review = {
+  previousBlocks?: ReviewBlock[];
+  currentBlocks?: ReviewBlock[];
   sessionId: string;
   documentId: string;
   revision: string;
@@ -59,6 +71,7 @@ type Props = {
   paragraph?: { block: string; previous: string };
   label: (ko: string, en: string) => string;
   cancel: () => void;
+  dismiss: () => void;
 };
 
 export function RestoreParagraph({
@@ -71,6 +84,7 @@ export function RestoreParagraph({
   paragraph,
   label,
   cancel,
+  dismiss,
 }: Props) {
   const block = paragraph?.block;
   const previous = paragraph?.previous;
@@ -115,6 +129,8 @@ export function RestoreParagraph({
             ? (result.pageId ?? undefined) !== editor.pageId || result.previousText !== previous
             : !Number.isInteger(result.added) ||
               !Number.isInteger(result.removed) ||
+              !result.previousBlocks?.length ||
+              !result.currentBlocks?.length ||
               !Array.isArray(result.styleChanges) ||
               !Array.isArray(result.previousMarks) ||
               !Array.isArray(result.currentMarks)) ||
@@ -132,13 +148,17 @@ export function RestoreParagraph({
         review(result);
       } catch (error) {
         if (controller.signal.aborted) return;
+        if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+          dismiss();
+          return;
+        }
         if (error instanceof ApiError && error.status === 401) expire();
         fail(error instanceof ApiError ? error.code : 'UNAVAILABLE');
       }
     }
     void read();
     return () => controller.abort();
-  }, [endpoint, sessionId, documentId, editor.pageId, block, previous, path, version.id, expire]);
+  }, [endpoint, sessionId, documentId, editor.pageId, block, previous, path, version.id, expire, dismiss]);
 
   async function confirm() {
     if (!data || pending || !ready.current() || !active.current) return;
@@ -167,6 +187,10 @@ export function RestoreParagraph({
       if (!signal.aborted) approve(result.seq);
     } catch (error) {
       if (signal.aborted) return;
+      if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+        dismiss();
+        return;
+      }
       if (error instanceof ApiError && (error.status === 401 || error.code === 'SESSION_CHANGED'))
         expire();
       fail(error instanceof ApiError ? error.code : 'RETRY');
@@ -178,8 +202,8 @@ export function RestoreParagraph({
     switch (problem) {
       case 'RESTORE_UNCHANGED':
         return label(
-          '제목과 본문, 서식과 꾸미기가 현재 문서와 같습니다.',
-          'The title, content, formatting and page styles are unchanged.',
+          '제목, 본문, 구조, 표, 서식과 꾸미기가 현재 문서와 같습니다.',
+          'The title, content, structure, tables, formatting and page styles are unchanged.',
         );
       case 'NAME_CONFLICT':
         return label(
@@ -188,8 +212,8 @@ export function RestoreParagraph({
         );
       case 'RESTORE_UNSUPPORTED':
         return label(
-          '전체 복원을 지원하지 않는 문서입니다. 두 버전의 페이지 구성이 같고 모두 활성 상태여야 합니다. DB, 첨부, 중첩 블록, 링크·멘션, 위키, 본문 주석·제안, 잘못된 서식이나 꾸미기는 지원하지 않습니다.',
-          'Full restoration requires the same active pages. Databases, attachments, nested blocks, links, mentions, wikis, text comments, suggestions and invalid styles are unsupported.',
+          '전체 복원을 지원하지 않는 문서입니다. 두 버전의 페이지 구성이 같고 모두 활성 상태여야 합니다. DB, 첨부, 링크·멘션, 위키, 본문 주석·제안, 잘못된 구조·서식·꾸미기 또는 셀 합계가 2만 개를 넘는 발행본은 지원하지 않습니다.',
+          'Full restoration requires the same active pages. Databases, attachments, links, mentions, wikis, text comments, suggestions, invalid structures or styles and versions with over 20,000 cells are unsupported.',
         );
       case 'PARAGRAPH_UNCHANGED':
         return label('현재 본문과 같습니다.', 'The text is unchanged.');
@@ -260,8 +284,8 @@ export function RestoreParagraph({
                       'Save just this text as a new edit. The title, other blocks and comments stay the same.',
                     )
                   : label(
-                      '문서와 모든 페이지의 제목·순서·본문·서식·꾸미기를 복원합니다. 댓글과 회원 공유 권한은 유지됩니다. 실행 취소 기록은 초기화됩니다. 직전 발행본은 버전 기록에서 다시 열 수 있습니다.',
-                      'Restore all titles, page order, content, formatting and appearance. Comments and member sharing stay in place. Undo history resets. You can reopen the previous publication in version history.',
+                      '문서와 모든 페이지의 제목·순서·들여쓰기·본문·표·서식·꾸미기를 복원합니다. 댓글과 회원 공유 권한은 유지됩니다. 실행 취소 기록은 초기화됩니다. 직전 발행본은 버전 기록에서 다시 열 수 있습니다.',
+                      'Restore all titles, order, nesting, content, tables, formatting and appearance. Comments and member sharing stay in place. Undo history resets. You can reopen the previous publication in version history.',
                     )}
               </p>
               {!block &&
@@ -273,7 +297,8 @@ export function RestoreParagraph({
                   {label('현재 버전 ', 'Current version ')}
                   {current.number} · #{data.baseSeq}
                 </b>
-                <MarkedText
+                <ReviewContent
+                  blocks={data.currentBlocks}
                   text={data.currentText || label('빈 문단', 'Empty paragraph')}
                   marks={data.currentMarks}
                   label={label}
@@ -284,7 +309,12 @@ export function RestoreParagraph({
                   {label('복원할 버전 ', 'Restore from version ')}
                   {version.number} · #{version.snapshotSeq}
                 </b>
-                <MarkedText text={data.previousText} marks={data.previousMarks} label={label} />
+                <ReviewContent
+                  blocks={data.previousBlocks}
+                  text={data.previousText}
+                  marks={data.previousMarks}
+                  label={label}
+                />
               </div>
             </>
           )}
@@ -361,6 +391,80 @@ function StyleDifference({ entry, label }: { entry: StyleChange; label: Props['l
       </dl>
     </section>
   );
+}
+
+// 본문 자체의 줄바꿈, 구분 문자, 이모지와 관계없이 서버가 검증한 범위를 사용한다.
+function ReviewContent({
+  blocks,
+  text,
+  marks = [],
+  label,
+}: {
+  blocks?: ReviewBlock[];
+  text: string;
+  marks?: InlineMark[];
+  label: Props['label'];
+}) {
+  if (!blocks) return <p>{text}</p>;
+  let markIndex = 0;
+  return blocks.map((item, index) => {
+    const { position, parentPosition, depth, start, end, cells } = item;
+    const title = text.slice(blocks[index - 1]?.end ?? 0, start).trim();
+    const local: InlineMark[] = [];
+    while (markIndex < marks.length && marks[markIndex].start < end) {
+      const mark = marks[markIndex++];
+      local.push({ ...mark, start: mark.start - start, end: mark.end - start });
+    }
+    return (
+      <div key={index}>
+        {title && <h4>{title}</h4>}
+        <div
+          className="version-block"
+          data-moved={item.moved}
+          style={{ marginInlineStart: Math.min(depth * 14, 56) }}
+        >
+          <div className="version-position">
+            {label(`순서 ${position + 1} · ${depth + 1}단계`, `Block ${position + 1} · Level ${depth + 1}`)}
+            {parentPosition !== null &&
+              label(` · 상위 ${parentPosition + 1}번`, ` · Parent ${parentPosition + 1}`)}
+            {item.moved && <span className="version-mark">{label('위치 변경', 'Moved')}</span>}
+          </div>
+          {cells ? (
+            <div className="version-table" tabIndex={0}>
+              <table>
+                <caption>
+                  {label(
+                    `일반 표 · ${cells.length}행 ${cells[0].length}열`,
+                    `Table · ${cells.length} rows, ${cells[0].length} columns`,
+                  )}
+                </caption>
+                <tbody>
+                  {cells.map((row, r) => {
+                    const Cell = r === 0 ? 'th' : 'td';
+                    return (
+                      <tr key={r}>
+                        {row.map((value, c) => (
+                          <Cell key={c} scope={r === 0 ? 'col' : undefined}>
+                            {value || <i>{label('빈 셀', 'Empty cell')}</i>}
+                          </Cell>
+                        ))}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <MarkedText
+              text={text.slice(start, end) || label('빈 문단', 'Empty paragraph')}
+              marks={local}
+              label={label}
+            />
+          )}
+        </div>
+      </div>
+    );
+  });
 }
 
 // UTF-16 기준 경계에서만 나누고 겹치는 서식은 모두 보여 준다.

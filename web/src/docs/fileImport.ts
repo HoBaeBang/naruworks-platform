@@ -1,3 +1,4 @@
+import { planAppend } from './tableImport';
 import { fileTypes, ImportError, readImport, type FileOperation } from './importData';
 import type { Paragraph } from './paragraph';
 import { button, label } from './selection';
@@ -20,27 +21,92 @@ function preview(op: FileOperation) {
   return table;
 }
 
+function mapColumns(
+  controls: HTMLFieldSetElement,
+  original: string[][],
+  file: string[][],
+  update: (result?: string[][] | ImportError | null) => void,
+) {
+  const first = node('label', label('파일 첫 행', 'First file row'));
+  const mode = node('select');
+  mode.append(
+    new Option(label('처리 방법 선택', 'Choose how to use it'), ''),
+    new Option(label('열 제목으로 사용', 'Use as headers'), 'header'),
+    new Option(label('데이터로 추가', 'Append as data'), 'data'),
+  );
+  first.append(mode);
+  const list = node('div');
+  list.className = 'import-columns';
+  controls.append(first, list);
+  update(null);
+
+  function check(run: () => void) {
+    try {
+      run();
+    } catch (error) {
+      if (!(error instanceof ImportError)) throw error;
+      update(error);
+    }
+  }
+  mode.onchange = () => {
+    list.replaceChildren();
+    if (!mode.value) return update(null);
+    check(() => {
+      const header = mode.value === 'header';
+      const { targets, append } = planAppend(original, file, header);
+      for (const [i, value] of file[0].entries()) {
+        const pair = node('label');
+        const from = node('bdi', label(`${i + 1}열`, `Col. ${i + 1}`) + ' · ' +
+          (value || label('빈 값', 'Empty')));
+        from.title = from.textContent ?? '';
+        const arrow = node('span', '→');
+        arrow.setAttribute('aria-hidden', 'true');
+        const select = node('select');
+        select.setAttribute('aria-label', label(
+          `파일 ${i + 1}열의 대상 열 · ${value}`, `Target for file column ${i + 1} · ${value}`,
+        ));
+        select.append(new Option(label('대상 열 선택', 'Choose column'), '-1'));
+        original[0].forEach((name, j) => select.append(new Option(`${j + 1} · ${name}`, String(j))));
+        select.value = String(targets[i]);
+        select.onchange = () => {
+          targets[i] = Number(select.value);
+          check(() => update(append(targets)));
+        };
+        pair.append(from, arrow, select);
+        list.append(pair);
+      }
+      if (targets.includes(-1)) update();
+      else update(append(targets));
+    });
+  };
+}
+
 type Submit = (op: FileOperation, signal: AbortSignal, done: (error?: string) => void) => Promise<boolean>;
 
 export function bindFileImport(signal: AbortSignal) {
   let active: { close: () => void; invalidate: () => void } | undefined;
   signal.addEventListener('abort', () => active?.close(), { once: true });
 
-  function open(p: Paragraph, ready: () => boolean, submit: Submit) {
+  function open(p: Paragraph, original: string[][] | undefined, ready: () => boolean, submit: Submit) {
     if (active || signal.aborted) return;
     const controller = new AbortController();
     const dialog = node('dialog');
     dialog.className = 'doc-file-import';
-    const title = label('파일 가져오기', 'Import file');
+    const title = original
+      ? label('파일에서 행 추가', 'Append rows from file')
+      : label('파일 가져오기', 'Import file');
     dialog.setAttribute('aria-label', title);
     const heading = node('h2', title);
-    const hint = node('p', label(
+    const hint = node('p', original ? label(
+      'CSV·TSV의 각 열을 연결해 표 끝에 행을 추가합니다. 연결하지 않은 표의 열은 새 행에서 비워 둡니다.',
+      'Map every CSV or TSV column to append rows. Unmapped table columns stay blank in new rows.',
+    ) : label(
       '빈 본문에 텍스트·Markdown 원문 또는 CSV·TSV 일반 표를 넣습니다.',
       'Insert plain text, Markdown source or a CSV/TSV table in the empty paragraph.',
     ));
     const input = node('input');
     input.type = 'file';
-    input.accept = fileTypes;
+    input.accept = original ? '.csv,.tsv' : fileTypes;
     input.hidden = true;
     const pick = button(label('파일 선택', 'Choose file'), label('파일 선택', 'Choose file'));
     pick.onclick = () => input.click();
@@ -48,6 +114,9 @@ export function bindFileImport(signal: AbortSignal) {
     source.className = 'import-source';
     const name = node('bdi', label('UTF-8 · 최대 64 KiB', 'UTF-8 · Up to 64 KiB'));
     source.append(pick, name, input);
+    const controls = node('fieldset');
+    controls.className = 'import-mapping';
+    controls.setAttribute('aria-label', label('열 연결', 'Column mapping'));
     const note = node('p');
     note.setAttribute('role', 'status');
     const content = node('div');
@@ -60,10 +129,11 @@ export function bindFileImport(signal: AbortSignal) {
     const actions = node('div');
     actions.className = 'import-actions';
     const cancel = button(label('취소', 'Cancel'), label('취소', 'Cancel'));
-    const confirm = button(label('가져오기', 'Import'), label('가져오기', 'Import'));
+    const action = original ? label('행 추가', 'Append rows') : label('가져오기', 'Import');
+    const confirm = button(action, action);
     confirm.disabled = true;
     actions.append(cancel, confirm);
-    dialog.append(heading, hint, source, note, content, alert, actions);
+    dialog.append(heading, hint, source, controls, alert, note, content, actions);
 
     let operation: FileOperation | undefined;
     let generation = 0;
@@ -82,6 +152,7 @@ export function bindFileImport(signal: AbortSignal) {
       operation = undefined;
       input.value = '';
       note.textContent = alert.textContent = '';
+      controls.replaceChildren();
       content.replaceChildren();
       confirm.disabled = true;
     }
@@ -92,8 +163,8 @@ export function bindFileImport(signal: AbortSignal) {
       pick.disabled = true;
       name.textContent = '';
       alert.textContent = label(
-        '문서나 연결 상태가 바뀌었습니다. 저장이 끝나면 빈 본문에서 다시 시작해 주세요.',
-        'The document or connection changed. Wait for saving to finish and start again in an empty paragraph.',
+        '문서나 연결 상태가 바뀌었습니다. 저장이 끝나면 최신 내용을 확인하고 다시 시작해 주세요.',
+        'The document or connection changed. Wait for saving to finish and check the latest content before trying again.',
       );
       cancel.focus();
     }
@@ -120,6 +191,36 @@ export function bindFileImport(signal: AbortSignal) {
         const op = await readImport(file);
         if (generation !== current) return;
         if (!ready()) return invalidate();
+        if (original) {
+          if (op.action !== 'setTable')
+            throw new ImportError('일반 표에는 CSV·TSV 파일만 추가할 수 있습니다.', 'Choose a CSV or TSV file.');
+          const raw = preview(op);
+          raw.setAttribute('aria-label', label('파일 원문', 'Original file'));
+          mapColumns(controls, original, op.cells, (result) => {
+            if (generation !== current || controls.disabled) return;
+            const valid = Array.isArray(result);
+            operation = valid ? { action: 'setTable', cells: result } : undefined;
+            confirm.disabled = !valid;
+            alert.textContent = result instanceof ImportError ? label(result.message, result.en) : '';
+            if (valid) {
+              const added = result.slice(original.length);
+              note.textContent = label(
+                `추가할 ${added.length}행 미리보기 · 기존 ${original.length}행 유지 · 총 ${result.length}행`,
+                `Preview of ${added.length} new rows · Keep ${original.length} rows · ${result.length} total`,
+              );
+              content.replaceChildren(preview({ action: 'setTable', cells: [original[0], ...added] }));
+            } else {
+              note.textContent = result === null
+                ? label('파일 원문 · 첫 행의 처리 방법을 선택해 주세요.', 'Original file · Choose how to use the first row.')
+                : result instanceof ImportError
+                  ? label('파일 원문', 'Original file')
+                  : label('파일 원문 · 각 열의 대상을 선택해 주세요.', 'Original file · Choose a target for each column.');
+              content.replaceChildren(raw);
+            }
+            content.scrollTop = content.scrollLeft = 0;
+          });
+          return;
+        }
         note.textContent = op.action === 'paste'
           ? label('원문 미리보기 · 서식과 링크를 적용하지 않습니다.', 'Source preview · Formatting and links stay as text.')
           : label(
@@ -141,7 +242,7 @@ export function bindFileImport(signal: AbortSignal) {
     confirm.onclick = async () => {
       if (!operation || confirm.disabled) return;
       if (!ready()) return invalidate();
-      pick.disabled = confirm.disabled = true;
+      controls.disabled = pick.disabled = confirm.disabled = true;
       note.textContent = label('편집 권한 확인 중…', 'Checking edit access…');
       const current = generation;
       const accepted = await submit(operation, controller.signal, (error) => {

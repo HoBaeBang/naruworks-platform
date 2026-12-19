@@ -312,6 +312,11 @@ export function mountEditor(
   function openImport(p: Paragraph) {
     const seq = head;
     const connection = socket;
+    // 미리보기 기준 표를 분리해 두고, 권한 재조회 때도 같은 셀인지 대조한다.
+    const original = p.cells?.map((row) => row.slice());
+    const baseline = JSON.stringify(original);
+    const unchanged = (kind?: string, cells?: string[][]) =>
+      original ? kind === 'table' && JSON.stringify(cells) === baseline : kind === 'paragraph';
     const ready = () =>
       viewReady(seq) &&
       !busy &&
@@ -322,11 +327,11 @@ export function mountEditor(
       p.row.isConnected &&
       !p.row.hidden &&
       p.view.editable &&
-      p.row.dataset.kind === 'paragraph' &&
+      unchanged(p.row.dataset.kind, p.cells) &&
       !p.text &&
       !ordered().some((child) => child.parentId === p.id);
 
-    imports.open(p, ready, async (operation, signal, done) => {
+    imports.open(p, original, ready, async (operation, signal, done) => {
       try {
         // 미리보기 도중 바뀐 세션·권한·본문은 저장 대기열에 넣지 않는다.
         const snapshot = await read(-1, AbortSignal.any([signal, AbortSignal.timeout(8000)]));
@@ -336,7 +341,8 @@ export function mountEditor(
           !snapshot.fullSnapshot ||
           !snapshot.canEdit ||
           snapshot.headSeq !== seq ||
-          !snapshot.blocks.some((b) => b.blockId === p.id && b.kind === 'paragraph' && b.text === '') ||
+          !snapshot.blocks.some((b) => b.blockId === p.id && b.text === '' && unchanged(b.kind, b.cells)) ||
+          (original && operation.action !== 'setTable') ||
           snapshot.blocks.some((b) => b.parentId === p.id)
         )
           return false;

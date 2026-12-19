@@ -230,3 +230,38 @@ dialog[open]:has(.versions) {
   color: white;
   min-height: 44px;
 }
+
+.versions .version-review-all {
+  margin: 8px 0;
+  background: var(--nw-bg-accent-soft);
+  border: 1px solid var(--nw-accent-primary);
+}
+.version-restore > div {
+  min-width: 0;
+}
+.version-styles {
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--nw-accent-primary);
+}
+.version-styles dl {
+  margin: 6px 0 0;
+  display: flex;
+  gap: 4px 20px;
+  flex-wrap: wrap;
+}
+.version-styles dl > div {
+  display: flex;
+  gap: 8px;
+}
+.version-styles dt {
+  color: var(--nw-text-secondary);
+}
+.version-styles dd {
+  margin: 0;
+}
+.version-styles strong {
+  color: var(--nw-accent-text);
+}
+.version-restore .version-mark {
+  margin-left: 8px;
+}

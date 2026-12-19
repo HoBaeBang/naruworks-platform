@@ -9,7 +9,7 @@ fn unsupported() -> DomainError {
 }
 
 impl History {
-    fn pair(&self, revision: Uuid) -> Result<(&Stored, &Stored), DomainError> {
+    pub(super) fn pair(&self, revision: Uuid) -> Result<(&Stored, &Stored), DomainError> {
         let old = self.selected(revision)?.0;
         let current = self.selected(self.current.ok_or_else(resync)?)?.0;
         let info = &current.info;

@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Workflow, BadgeCheck, MousePointerClick, Calculator, Sigma, ArrowLeftRight, Paperclip, ArrowUpRight, LocateFixed, MapPin, UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
+import { Ellipsis, Workflow, BadgeCheck, MousePointerClick, Calculator, Sigma, ArrowLeftRight, Paperclip, ArrowUpRight, LocateFixed, MapPin, UserRoundCheck, ListOrdered, Clock, History, UserRound, UserRoundPen, CalendarDays, CalendarRange, Link2, Mail, Phone, CircleDot, Database, FileText, Hash, ListChecks, LockKeyhole, Plus, SquareCheck, Tag, Type } from 'lucide-react';
 import { displayField } from './propertyFields';
 import { stageNames, rowRecords } from './commands';
 import type { Page, PageControls, Property } from './editor';
@@ -30,7 +30,7 @@ const Automations = lazy(() => import('./Automations'));
 const RowTemplates = lazy(() => import('./RowTemplates'));
 const MapView = lazy(() => import('./MapView'));
 
-type Props = { linked?: boolean; embedded?: boolean; documentId: string; current?: Page; view: PageControls; ready: boolean };
+type Props = { rowSlot?: (node: HTMLDivElement | null) => void; linked?: boolean; embedded?: boolean; documentId: string; current?: Page; view: PageControls; ready: boolean };
 const timeFormat = (locale: string) => ({
   date: new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit' }),
   clock: new Intl.DateTimeFormat(locale, {
@@ -45,7 +45,7 @@ const icons = {
   date: CalendarDays, dateRange: CalendarRange, url: Link2, email: Mail, phone: Phone, location: LocateFixed, place: MapPin,
 };
 
-export function DatabaseTable({ documentId, current, view: parent, ready, linked, embedded: inline }: Props) {
+export function DatabaseTable({ rowSlot, documentId, current, view: parent, ready, linked, embedded: inline }: Props) {
   const embedded = inline || linked;
   // 현재 세션의 기준 블록·순번을 유지하고 표 명령을 선택한 원본에만 보낸다.
   const view: PageControls = embedded && current ? {
@@ -59,6 +59,8 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
   const { i18n } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
   const stages = stageNames[i18n.language === 'en' ? 'en' : 'ko'];
+  const more = useRef<HTMLButtonElement>(null);
+  const [expanded, expand] = useState(false);
   const [automation, showAutomation] = useState<number>();
   const [templates, showTemplates] = useState<number>();
   const [target, open] = useState<Target>();
@@ -78,6 +80,7 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
   const properties = source?.properties ?? [];
   if (!view.checkingColumns && checkedSeq !== accessSeq) {
     checked(accessSeq);
+    expand(false);
     showTemplates(undefined);
     showAutomation(undefined);
     if (target) {
@@ -95,6 +98,8 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
   const order = !embedded && canManage && source?.sourceId && properties.length > 1 && !current?.rowReadOnly && (
     <PropertyOrder key={source.sourceId} sourceId={source.sourceId} properties={properties} view={view} ready={ready} />
   );
+  // 요약은 이미 권한 확인을 거친 열 중 상태를 우선하며 원본 열 순서를 바꾸지 않는다.
+  const primary = properties.find(p => p.kind === 'status') ?? properties.find(p => p.kind === 'select') ?? properties[0];
   const rows = source
     ? view.pages.filter(
         (page) => page.rowId && page.sourceId === source.sourceId && page.parentId === source.id,
@@ -256,7 +261,14 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
         </>
       ) : (
         <>
-          <div className="db-heading">
+          <div className="db-heading db-actions" data-expanded={expanded}
+            onKeyDown={event => {
+              if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing ||
+                  !expanded || !more.current?.offsetWidth || !event.currentTarget.contains(event.target as Node)) return;
+              event.preventDefault();
+              expand(false);
+              more.current.focus();
+            }}>
             <span>
               <Database aria-hidden size={16} />
               {embedded ? (
@@ -268,6 +280,12 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
                 <LockKeyhole size={15} aria-label={label('잠김', 'Locked')} />
               )}
             </span>
+            <button type="button" ref={more} className="db-more" aria-expanded={expanded}
+              aria-label={label('데이터베이스 도구 더보기', 'More database tools')}
+              title={label('데이터베이스 도구 더보기', 'More database tools')}
+              onClick={() => expand(!expanded)}>
+              <Ellipsis size={20} aria-hidden />
+            </button>
             {view.canEdit && !restricted && !structureLocked && <>
               <button className="drive-btn" disabled={!ready} onClick={() => showAutomation(view.headSeq)}>
                 <Workflow size={16} aria-hidden />{label('자동화', 'Automations')}
@@ -285,9 +303,11 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
                   close={() => showTemplates(undefined)} />
               </Suspense>}
             </>}
-            {embedded && view.canEdit && current.sourceId && (
-              <InlineRow sourceId={current.sourceId} view={view} ready={ready} />
-            )}
+            <div className="db-add-row" ref={embedded ? undefined : rowSlot}>
+              {embedded && view.canEdit && current.sourceId && (
+                <InlineRow sourceId={current.sourceId} view={view} ready={ready} />
+              )}
+            </div>
             {view.isOwner && view.canEdit && !structureLocked && current.sourceId && current.titlePropertyId && (
               <FormBuilder key={current.sourceId} source={current} sessionId={view.sessionId} ready={ready}
                 path={'/docs/documents/' + documentId + '/forms/' + current.sourceId} />
@@ -372,7 +392,7 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
                 <table
                   className="doc-database"
                   aria-label={embedded ? current.title : label('데이터베이스', 'Database')}
-                  style={{ minWidth: 184 + 160 * properties.length }}
+                  style={{ minWidth: `var(--db-table-min, ${184 + 160 * properties.length}px)` }}
                 >
                   <thead>
                     <tr>
@@ -381,7 +401,7 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
                         {label('제목', 'Title')}
                       </th>
                       {properties.map((prop) => (
-                        <th key={prop.id} scope="col">
+                        <th key={prop.id} scope="col" data-primary={prop === primary}>
                           {canManage && !embedded ? (
                             <button
                               disabled={!ready}
@@ -430,7 +450,7 @@ export function DatabaseTable({ documentId, current, view: parent, ready, linked
                             {highlight && <ColorMark highlight={highlight} />}
                           </td>
                           {properties.map((prop) => (
-                            <td key={prop.id}>{cell(row, prop)}</td>
+                            <td key={prop.id} data-primary={prop === primary}>{cell(row, prop)}</td>
                           ))}
                         </tr>
                       );

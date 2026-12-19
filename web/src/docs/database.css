@@ -745,3 +745,78 @@ button.db-action > span {
 .db-card-field > button { overflow-wrap: anywhere; }
 .db-card-field > button:disabled { opacity: 0.6; }
 .db-card .db-file { flex-wrap: wrap; }
+
+/* 같은 표의 열을 접어 문서·검색 조건·셀 편집 상태를 유지한다. */
+.db-actions > .db-more,
+.db-views .db-summary-toggle,
+.db-views .db-filter-name { display: none; }
+.db-add-row { display: contents; }
+
+@media (width < 840px) {
+  .db-actions {
+    justify-content: flex-start;
+    gap: 6px;
+  }
+  .db-actions > span {
+    flex: 1 1 90px;
+    min-width: 0;
+    font-weight: 600;
+    color: var(--nw-text-primary);
+  }
+  .db-inline .db-actions > span { flex: 1 1 112px; }
+  .db-inline .db-actions a { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 44px; }
+  .db-panel .drive-btn,
+  .db-actions > .db-more,
+  .db-views :is(input, select, button),
+  .db-card-title a, .db-card summary {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .db-actions > .db-more {
+    justify-content: center;
+    align-items: center;
+    border-radius: 10px;
+    order: 1;
+  }
+  .db-actions:has(> button:not(.db-more), > .db-property-actions) > .db-more { display: flex; }
+  .db-actions > .db-more[aria-expanded=true],
+  .db-actions .db-add-row .drive-btn,
+  .db-views .db-summary-toggle {
+    color: var(--nw-accent-text);
+    background: var(--nw-bg-selected);
+  }
+  .db-actions > :is(button:not(.db-more), .db-property-actions) { order: 2; }
+  .db-actions[data-expanded=false] > :is(button:not(.db-more), .db-property-actions) { display: none; }
+  .db-actions .db-property-actions { margin-inline-start: 0; gap: 6px; }
+  .db-panel .drive-btn { padding-inline: 9px; }
+  .db-panel .db-views > .db-view-tools { gap: 6px; }
+  .db-panel .db-views .db-view-tools > select { flex: 1 1 23%; }
+  .db-panel .db-views .db-view-tools .db-search { flex: 1 1 37%; }
+  .db-view-tools .drive-btn { flex: 1 1 auto; justify-content: center; }
+  .db-views .db-filter-label { display: none; }
+  .db-views .db-filter-name { display: inline; }
+  .db-views .db-search input { min-width: 0; min-height: 42px; text-overflow: ellipsis; }
+  .db-views .db-summary-toggle { display: inline-flex; align-items: center; }
+  .db-views[data-summary=true] + .db-scroll,
+  .db-scroll:has(.doc-database thead th:only-child),
+  .db-scroll:has(.doc-database thead th:nth-child(2):last-child) {
+    --db-table-min: 0px;
+  }
+  .db-views[data-summary=true] + .db-scroll [data-primary=false] { display: none; }
+  .db-scroll .doc-database :is(th, td) { overflow-wrap: anywhere; }
+  .db-scroll .doc-database :is(td, th) > :is(button, a, div),
+  .db-scroll .doc-database th:not(:has(button)) { padding-inline: 10px; }
+  .db-scroll .doc-database a { font-weight: 600; }
+  .db-scroll .doc-database a small { flex: none; }
+  .db-views[data-summary=true] + .db-scroll thead th:first-child { width: 56%; }
+}
+@media (width < 700px) {
+  .db-panel .db-views .db-view-tools > select { flex: 1 1 40%; }
+  .db-panel .db-views .db-view-tools .db-search { flex: 1 1 76%; }
+}
+@media (width < 390px) {
+  .db-inline .db-actions > span { font-size: 16px; }
+  .db-inline .db-actions > span > svg:first-child,
+  .db-view-tools .chart-create svg { display: none; }
+  .db-panel .db-view-tools .drive-btn { padding-inline: 6px; }
+}

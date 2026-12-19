@@ -93,6 +93,7 @@ export async function databaseSprints(page, mobile, address, step) {
   await toggle(mobile);
   await board(mobile).getByLabel('내 작업만').check();
   await expect(board(mobile).getByRole('link')).toHaveCount(0);
+  await press('전체 표', mobile, panel(mobile));
   await press(third + ' · 담당자 · 비어 있음', mobile, table(mobile));
   await press('나에게 지정', mobile, dialog(mobile));
   await submit('저장', mobile);

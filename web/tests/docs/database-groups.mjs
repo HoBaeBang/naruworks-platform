@@ -113,6 +113,7 @@ export async function databaseGroups(page, mobile, address, step) {
   await saved(mobile);
   await expect(views(mobile)).not.toContainText('내 예약');
   await select('공용 · 공유 예약', mobile);
+  await expect(views(mobile).getByRole('button', { name: '행 요약', exact: true })).toBeVisible();
   await expect(mark('공연', mobile)).toHaveText('규칙 1 · 초록');
   await status('공연', '진행 중', mobile);
   await expect(groups().nth(0)).toContainText('예약 합계 12');
@@ -171,7 +172,7 @@ export async function databaseGroups(page, mobile, address, step) {
     await expect(target).toBeEnabled();
     await target.press('Enter');
   };
-  await english('View settings');
+  await english('Filters');
   await db.getByLabel('Group by', { exact: true }).selectOption({ label: '단계' });
   await english('Add calculation');
   await expect(db.locator('.db-total')).toContainText('예약 Sum 40');

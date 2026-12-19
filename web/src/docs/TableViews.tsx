@@ -44,17 +44,23 @@ export function TableViews(props: Props) {
       else sessionStorage.removeItem(key);
     } catch { /* 브라우저 저장이 차단되면 현재 화면에서만 선택을 유지한다. */ }
   }, [key, id]);
+  // 같은 보기에서 열이나 선택지가 바뀌어도 직접 펼친 표는 유지한다.
+  // 표시 선택은 검색·저장 설정에 넣지 않고 권한 순번과 함께 폐기한다.
+  const [display, setDisplay] = useState<{ id: string; full: boolean }>();
   // 다른 기기의 저장·삭제, 권한 회수 또는 참조 삭제 시 이전 초안을 새 설정에 덮어쓰지 않는다.
   const refs = source.properties?.map(p => [p.id, p.options?.map(o => o.id).sort()]).sort();
-  return <TableQuery {...props} key={JSON.stringify([current, refs, props.canShare, props.view.canEdit])} current={current} choose={choose} />;
+  return <TableQuery {...props} key={JSON.stringify([current, refs, props.canShare, props.view.canEdit])}
+    current={current} choose={choose} fullTable={display?.id === id ? display.full : Boolean(current)}
+    showTable={full => setDisplay({ id, full })} />;
 }
 
-function TableQuery({ source, view, rows, ready, canShare, current, choose, children }:
-  Props & { current?: DatabaseView; choose: (pick: PickView) => void }) {
+function TableQuery({ source, view, rows, ready, canShare, current, choose, fullTable, showTable, children }:
+  Props & { current?: DatabaseView; choose: (pick: PickView) => void; fullTable: boolean; showTable: (full: boolean) => void }) {
   const label = useLabel();
   const fields: Property[] = [{ id: source.titlePropertyId!, kind: 'text', name: label('제목', 'Title') },
     ...(source.properties ?? []).filter(p => p.kind !== 'button')];
   const [settings, set] = useState(current?.settings ?? blank);
+  const summarize = settings.kind === 'table' && (source.properties?.length ?? 0) > 1;
   const [expanded, expand] = useState(false);
   const [mode, manage] = useState<Mode>();
   const { filters, sorts, search, matchAny } = settings;
@@ -73,6 +79,7 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
   const lanes = fields.filter(p => p.kind === 'status' || p.kind === 'select');
   const basis = lanes.find(p => p.id === groupBy);
   const switchKind = (kind: ViewSettings['kind']) => {
+    if (kind === 'table') showTable(true);
     const lane = basis ?? lanes.find(p => p.kind === 'status') ?? lanes[0];
     const dateBy = kind === 'calendar' || kind === 'timeline'
       ? (schedule ? date?.id : dates[0]?.id) : undefined;
@@ -174,7 +181,7 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
   };
   const nextSort = fields.find(p => !sorts.some(s => s.propertyId === p.id));
   return <>
-    <div className="db-views" role="group" aria-label={source.title + label(' 표 보기', ' table views')}>
+    <div className="db-views" data-summary={summarize && !fullTable} role="group" aria-label={source.title + label(' 표 보기', ' table views')}>
       <div className="db-view-tools">
         <select aria-label={label('보기 선택', 'Select view')} value={current?.id ?? ''}
           onChange={e => choose({ id: e.target.value })}>
@@ -207,8 +214,13 @@ function TableQuery({ source, view, rows, ready, canShare, current, choose, chil
           onClick={() => manage('chart')}>
           <ChartColumn size={17} aria-hidden />{label('차트 만들기', 'Create chart')}
         </button>
-        <button aria-expanded={expanded} className="drive-btn" onClick={() => expand(!expanded)}>
-          <ListFilter size={16} aria-hidden />{label('보기 설정', 'View settings')}{count > 0 && ' (' + count + ')'}
+        {summarize && <button className="drive-btn db-summary-toggle" onClick={() => showTable(!fullTable)}>
+          {fullTable ? label('행 요약', 'Summary') : label('전체 표', 'Full table')}
+        </button>}
+        <button aria-expanded={expanded} className="drive-btn db-filter" onClick={() => expand(!expanded)}>
+          <ListFilter size={16} aria-hidden />
+          <span className="db-filter-label">{label('보기 설정', 'View settings')}</span>
+          <span className="db-filter-name">{label('필터', 'Filters')}</span>{count > 0 && ' (' + count + ')'}
         </button>
         {(search || count > 0) && <button aria-label={extra ? label('모든 보기 설정 초기화', 'Clear all view settings') : label('검색·필터·정렬 초기화', 'Clear search, filters and sorts')}
           onClick={clear}><RotateCcw size={16} aria-hidden /></button>}

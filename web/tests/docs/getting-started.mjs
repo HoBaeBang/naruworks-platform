@@ -1,3 +1,4 @@
+import { mobileDatabase, englishDatabase } from './mobile-database.mjs';
 import { mobileInput } from './mobile-input.mjs';
 import { mobileNavigation, mobileCreation } from './mobile-nav.mjs';
 import { adaptiveTree } from './adaptive-tree.mjs';
@@ -186,6 +187,7 @@ export async function gettingStarted(page, mobile, url, step) {
   await saved();
   expect(page.url()).not.toBe(guide);
   await expect(page.getByRole('checkbox').first()).not.toBeChecked();
+  await mobileDatabase(page, step, shot);
   await mobileCreation(page, step);
   await mobileInput(page, step, shot);
   step('영문 계정과 모바일 페이지 트리');
@@ -199,14 +201,15 @@ export async function gettingStarted(page, mobile, url, step) {
   );
   await checkReader(mobile, 390);
   await shot('mobile', mobile);
-  await button('Page tree', mobile).click();
-  await mobile.locator('.doc-tree').getByText('Using databases').click();
-  await expect(mobile.locator('.doc-body')).toContainText('Charts and dashboard');
   step('영문 다크 모드에서 본문 편집 도구와 가로 폭 확인');
   await button('Account menu', mobile).click();
   await button('Dark', mobile).click();
   await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
   await mobile.keyboard.press('Escape');
+  await englishDatabase(mobile, shot);
+  await button('Page tree', mobile).click();
+  await mobile.locator('.doc-tree').getByText('Using databases').click();
+  await expect(mobile.locator('.doc-body')).toContainText('Charts and dashboard');
   await mobile.locator('.doc-body .ProseMirror[contenteditable=true]').first().click();
   const inputBar = mobile.getByRole('group', { name: 'Mobile text editing' });
   await expect(inputBar.getByRole('button')).toHaveText(['Add block', 'Format', 'Checklist', 'Undo']);

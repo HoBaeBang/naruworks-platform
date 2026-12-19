@@ -31,6 +31,13 @@ export async function whileCheckingAccess(mobile, save, verify) {
   }
 }
 
+export async function expandDatabaseTools(panel) {
+  const more = panel.getByRole('button', { name: /^(데이터베이스 도구 더보기|More database tools)$/ });
+  await expect(more).toBeVisible();
+  if (await more.getAttribute('aria-expanded') === 'false') await more.press('Enter');
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+}
+
 export function viewControls(page) {
   const source = '전시 준비';
   const host = '업무 목록';
@@ -44,6 +51,8 @@ export function viewControls(page) {
   const press = async (name, tab = page, scope = tab) => {
     const button = scope.getByRole('button', { name, exact: true });
     await saved(tab);
+    if (tab.viewportSize().width < 840 && ['자동화', '행 템플릿'].includes(name))
+      await expandDatabaseTools(scope);
     await expect(button).toBeEnabled();
     await button.press('Enter');
   };
@@ -56,7 +65,7 @@ export function viewControls(page) {
   const search = (tab = page) => field('표 검색', tab);
   const select = (name, tab = page) => field('보기 선택', tab).selectOption({ label: name });
   const settings = async (tab = page) => {
-    const toggle = views(tab).getByRole('button', { name: /^보기 설정/ });
+    const toggle = views(tab).getByRole('button', { name: tab.viewportSize().width < 840 ? /^필터( \(\d+\))?$/ : /^보기 설정/ });
     await saved(tab);
     await expect(toggle).toBeEnabled();
     if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.press('Enter');

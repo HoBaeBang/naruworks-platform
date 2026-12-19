@@ -122,5 +122,6 @@ export async function databaseCopy(page, address, step, reader, editor) {
   await saved();
   await expect(table).toContainText('장소');
   await expect(table.getByRole('link')).toHaveCount(0);
+  await button('데이터베이스 도구 더보기').press('Enter');
   await expect(button('구조 잠금 해제')).toBeVisible();
 }

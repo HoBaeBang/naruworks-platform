@@ -132,6 +132,7 @@ export async function databaseColumns(owner, editor, address, step) {
   await choose('예산', 'inherit', 'hidden');
   await editor.goto(owner.url());
   await saved(editor);
+  await button(editor, '전체 표').press('Enter');
   await button(editor, '예산').click();
   await dialog(editor).getByLabel('속성 이름').fill('미승인 금액');
   let update;

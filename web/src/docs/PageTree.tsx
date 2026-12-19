@@ -71,6 +71,7 @@ function MobileNavigation({ navigation, inbox, newDocument }: {
 
 type Task = 'create' | 'database' | 'row' | 'duplicate' | 'rename' | 'move';
 type Props = {
+  rowSlot: HTMLDivElement | null;
   mobileHistory?: HistoryControls;
   newDocument: () => void;
   pendingNavigation: boolean;
@@ -83,7 +84,7 @@ type Props = {
   clearWarning: () => void;
 };
 
-export function PageTree({ mobileHistory, newDocument, pendingNavigation, linked, documentId, title, pageId, view, ready, clearWarning }: Props) {
+export function PageTree({ rowSlot, mobileHistory, newDocument, pendingNavigation, linked, documentId, title, pageId, view, ready, clearWarning }: Props) {
   const { i18n, t } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
   const openInbox = useRef<() => void>(null);
@@ -226,6 +227,12 @@ export function PageTree({ mobileHistory, newDocument, pendingNavigation, linked
     children.get(page.id)?.forEach((child) => collect(child, depth + 1));
   }
   if (task?.kind === 'move') collect(root, 0);
+  // 전체 페이지에서도 같은 행 추가 버튼과 기존 입력·승인 절차를 사용한다.
+  const addRow = database && !linked && !view.checkingColumns && (
+    <button className={!navigation.wide ? 'drive-btn' : undefined} disabled={!ready} onClick={() => begin('row')}>
+      <Plus size={16} aria-hidden />{actions.row}
+    </button>
+  );
   return (
     <>
       {!navigation.wide && !view.checkingColumns && (
@@ -350,12 +357,7 @@ export function PageTree({ mobileHistory, newDocument, pendingNavigation, linked
               </>
             )}
             {database ? (
-              !linked && (
-                <button disabled={!ready} onClick={() => begin('row')}>
-                  <Plus size={16} />
-                  {actions.row}
-                </button>
-              )
+              !navigation.wide && rowSlot ? createPortal(addRow, rowSlot) : addRow
             ) : (
               <>
                 <button disabled={!ready} onClick={() => begin('create')}>

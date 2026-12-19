@@ -256,7 +256,7 @@ export function PropertyDialog({
   return createPortal(
     <Modal title={title} close={() => !saving && close()}>
       <form
-        className="page-form db-form"
+        className="page-form db-form doc-property-detail"
         onSubmit={(e) => {
           e.preventDefault();
           submit();

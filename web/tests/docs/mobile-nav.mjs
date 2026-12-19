@@ -3,6 +3,8 @@ import { expect } from '@playwright/test';
 
 export async function mobileNavigation(page, step, shot) {
   const size = (width, height) => page.setViewportSize({ width, height });
+  const afterLayout = () => page.evaluate(() =>
+    new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const button = name => page.getByRole('button', { name, exact: true });
   const nav = page.getByRole('navigation', { name: '문서 탐색' });
   const tree = page.getByRole('dialog', { name: '페이지 트리' });
@@ -34,6 +36,25 @@ export async function mobileNavigation(page, step, shot) {
     expect(footer.y + footer.height).toBeLessThanOrEqual((await nav.boundingBox()).y);
     await page.evaluate(() => window.scrollTo(0, 0));
   }
+  step('창 크기가 바뀐 직후 직접 이동한 본문과 푸터를 이전 문단 위치로 되돌리지 않음');
+  for (const target of [160, 'footer']) {
+    await size(738, 819);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await afterLayout();
+    // 이전 문단을 기억한 상태에서 새 배치의 위치 보정보다 먼저 스크롤한다.
+    await page.evaluate(target => {
+      window.addEventListener('resize', () => {
+        window.scrollTo(0, target === 'footer' ? document.documentElement.scrollHeight : target);
+      }, { once: true });
+    }, target);
+    await size(839, 520);
+    await afterLayout();
+    if (target !== 'footer') expect(await page.evaluate(() => scrollY)).toBe(target);
+  }
+  const end = await page.locator('footer').boundingBox();
+  expect(end.y + end.height).toBeLessThanOrEqual((await nav.boundingBox()).y);
+  await shot('nav-footer');
+  await page.evaluate(() => window.scrollTo(0, 0));
   for (const [wide, narrow] of [[840, 839], [960, 320], [1440, 416], [960, 738], [960, 816]]) {
     step(wide + 'px에서 ' + narrow + 'px로 접은 첫 배치와 하단 탐색');
     await size(wide, 840);
@@ -48,7 +69,7 @@ export async function mobileNavigation(page, step, shot) {
   await size(360, 840);
   await expect(nav).toBeVisible();
   // 회전 직후 본문 줄바꿈과 위치 보정이 끝난 다음 독자가 스크롤한 위치를 비교한다.
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await afterLayout();
   await page.evaluate(() => scrollTo(0, 160));
   const currentY = await page.evaluate(() => scrollY);
   expect(currentY).toBe(160);

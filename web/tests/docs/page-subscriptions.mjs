@@ -59,6 +59,24 @@ export async function pageSubscriptions(owner, guest, second, address, step) {
   await expect(inbox).toContainText('새 댓글');
   await expect(inbox).not.toContainText(question);
   await shot(guest, 'inbox');
+  step('읽음 처리 중 전환할 다른 문서를 만들고 원래 알림함으로 복귀');
+  await close(guest);
+  await guest.setViewportSize({ width: 390, height: 844 });
+  await press(guest, '새 문서');
+  const other = '전시 비품 목록';
+  await dialog(guest).locator('input').fill(other);
+  const created = guest.waitForResponse('**/api/v1/docs/documents');
+  await press(dialog(guest), '문서 만들기');
+  expect((await created).ok()).toBe(true);
+  await expect(guest.getByLabel('문서 제목')).toHaveValue(other);
+  await saved(guest);
+  const destination = guest.url();
+  await guest.setViewportSize({ width: 1360, height: 960 });
+  await guest.goBack();
+  await expect(guest).toHaveURL(address);
+  await expect(guest.locator('output')).toHaveText('보기 전용');
+  await press(guest, '알림함');
+  await expect(inbox.locator('li')).toHaveCount(2);
   await press(second, '회원 메뉴');
   for (const name of ['어둡게', 'EN']) {
     const profile = second.waitForResponse('**/api/v1/account/profile');
@@ -74,8 +92,42 @@ export async function pageSubscriptions(owner, guest, second, address, step) {
   await shot(second, 'mobile');
   await button(inbox, '읽음 표시').last().press('Enter');
   await expect(dialog(second)).toContainText('Unread in this document · 1');
+  step('다른 문서로 전환한 뒤 도착한 읽음 응답이 기존 댓글을 열지 않음');
+  await press(dialog(), '진행 중 · 0');
+  await post('행사 포스터도 확인해 주세요.');
+  await expect(inbox.locator('li')).toHaveCount(3);
+  await expect(dialog(second)).toContainText('Unread in this document · 2');
+  let complete;
+  await guest.route(
+    '**/notifications/*/read',
+    async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      complete = () => route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await button(inbox, '댓글 열기').first().press('Enter');
+  await expect.poll(() => Boolean(complete)).toBe(true);
+  await guest.goForward();
+  await expect(guest.getByLabel('문서 제목')).toHaveValue(other);
+  await saved(guest);
+  await complete();
+  await expect(dialog(second)).toContainText('Unread in this document · 1');
+  await press(guest, '알림함');
+  await expect(inbox).toContainText('표시할 알림이 없습니다.');
+  await expect(guest).toHaveURL(destination);
+  await close(guest);
+  await guest.goBack();
+  await expect(guest).toHaveURL(address);
+  await expect(guest.locator('output')).toHaveText('보기 전용');
+  await press(guest, '알림함');
+  await expect(inbox.locator('li')).toHaveCount(3);
+  await expect(inbox).toContainText('미확인 알림 · 1');
+  await expect(button(inbox, '읽음 표시')).toHaveCount(1);
   step('해결된 스레드의 해당 답글로 바로 이동');
-  await button(dialog(second), 'Open comment').first().press('Enter');
+  const replyNotice = dialog(second).locator('li').filter({ hasText: 'New reply' });
+  await press(replyNotice, 'Open comment');
   await expect(dialog(second).locator('.thread-entry:focus')).toContainText(reply);
   await expect(inbox).toContainText('미확인 알림 · 0');
   step('다른 기기에서 해제한 뒤 이전 읽음 응답이 돌아와도 이동하지 않음');

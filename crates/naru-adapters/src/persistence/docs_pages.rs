@@ -341,6 +341,22 @@ pub(super) async fn apply(
         .bind(doc).bind(change.block_id).bind(current).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or_else(resync)?;
     let current = database_target(tx, access, &change.operation, head, false).await?;
     match &change.operation {
+        BlockOperation::SetPageStyle { style } => {
+            if current.is_some()
+                && sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT FROM docs_databases WHERE document_id=$1 AND page_id=$2)
+                    OR EXISTS(SELECT FROM docs_rows WHERE document_id=$1 AND page_id=$2)",
+                )
+                .bind(doc)
+                .bind(current)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(db_error)?
+            {
+                return Err(database_guard());
+            }
+            return page_styles::save(tx, access, style).await;
+        }
         op if wiki::handles(op) => return wiki::apply(tx, access, head, op).await,
         BlockOperation::Database {
             source_id, change, ..

@@ -167,9 +167,25 @@ pub struct Wiki {
     choices: Vec<AssigneeItem>,
 }
 
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PageStyle {
+    /// none, book, leaf, star, flag, bulb
+    icon: String,
+    /// none, sea, forest, sunset
+    cover: String,
+    /// default, serif, mono
+    font: String,
+    /// normal, narrow, wide
+    width: String,
+}
+
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(inline)]
+    page_style: Option<PageStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     wiki: Option<Wiki>,
     row_seq: i64,
@@ -781,6 +797,12 @@ pub async fn get_document(
         state: p.state,
     };
     let snapshot = Snapshot {
+        page_style: doc.page_style.map(|s| PageStyle {
+            icon: s.icon,
+            cover: s.cover,
+            font: s.font,
+            width: s.width,
+        }),
         wiki: doc.wiki.map(|wiki| Wiki {
             assignments: wiki
                 .assignments
@@ -1814,6 +1836,10 @@ pub enum BlockCommand {
         id: Uuid,
         title: String,
     },
+    SetPageStyle {
+        #[schema(inline)]
+        style: PageStyle,
+    },
     SetWiki {
         enabled: bool,
     },
@@ -2009,6 +2035,14 @@ pub async fn edit_block(
             source_id,
         },
         BlockCommand::CreatePage { id, title } => BlockOperation::CreatePage { id, title },
+        BlockCommand::SetPageStyle { style } => BlockOperation::SetPageStyle {
+            style: naru_core::application::docs::PageStyle {
+                icon: style.icon,
+                cover: style.cover,
+                font: style.font,
+                width: style.width,
+            },
+        },
         BlockCommand::SetWiki { enabled } => BlockOperation::SetWiki { enabled },
         BlockCommand::AssignWiki { choice } => BlockOperation::AssignWiki { choice },
         BlockCommand::VerifyWiki { expires_on } => BlockOperation::VerifyWiki { expires_on },

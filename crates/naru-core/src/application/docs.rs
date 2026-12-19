@@ -740,7 +740,16 @@ pub struct Wiki {
     pub assignments: Vec<WikiPage>,
     pub choices: Vec<AssigneeChoice>,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct PageStyle {
+    pub icon: String,
+    pub cover: String,
+    pub font: String,
+    pub width: String,
+}
+
 pub struct DocumentSnapshot {
+    pub page_style: Option<PageStyle>,
     pub wiki: Option<Wiki>,
     pub page_state: PageState,
     pub inactive_pages: Vec<Page>,
@@ -947,6 +956,9 @@ pub enum BlockOperation {
     CreatePage {
         id: Uuid,
         title: String,
+    },
+    SetPageStyle {
+        style: PageStyle,
     },
     SetWiki {
         enabled: bool,

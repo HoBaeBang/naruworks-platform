@@ -448,3 +448,6 @@ async fn guards(pool: &PgPool, f: Fixture) {
     assert_eq!(post().await.0, 401);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[path = "restore_version.rs"]
+mod restore_version;

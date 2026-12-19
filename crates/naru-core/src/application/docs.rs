@@ -116,6 +116,38 @@ pub struct VersionCounts {
     pub removed: usize,
 }
 
+pub struct VersionStyleChange {
+    pub page_title: Option<String>,
+    pub current: Option<PageStyle>,
+    pub previous: Option<PageStyle>,
+}
+
+// 본문과 서식이 공유하는 UTF-16 범위로 검토 화면의 블록을 구분한다.
+pub struct VersionReviewBlock {
+    pub start: i32,
+    pub end: i32,
+    pub position: i32,
+    pub depth: usize,
+    pub parent_position: Option<i32>,
+    pub moved: bool,
+    pub cells: Option<TableCells>,
+}
+
+pub struct VersionReview {
+    pub previous_blocks: Vec<VersionReviewBlock>,
+    pub current_blocks: Vec<VersionReviewBlock>,
+    pub style_changes: Vec<VersionStyleChange>,
+    pub previous_marks: Vec<inline::InlineMark>,
+    pub current_marks: Vec<inline::InlineMark>,
+    pub current: Uuid,
+    pub base_seq: i64,
+    pub previous_text: String,
+    pub current_text: String,
+    pub added: usize,
+    pub removed: usize,
+    pub review: String,
+}
+
 pub struct ParagraphReview {
     pub page_id: Option<Uuid>,
     pub position: i32,
@@ -1374,6 +1406,17 @@ pub trait DocsRepository: Send + Sync {
     ) -> Result<Subscription, DomainError>;
     async fn readership(&self, access: DocumentAccess) -> Result<Readership, DomainError>;
     async fn versions(&self, access: DocumentAccess) -> Result<VersionHistory, DomainError>;
+    async fn review_version(
+        &self,
+        access: DocumentAccess,
+        revision: Uuid,
+    ) -> Result<VersionReview, DomainError>;
+    async fn restore_version(
+        &self,
+        access: DocumentAccess,
+        revision: Uuid,
+        request: RestoreParagraph,
+    ) -> Result<i64, DomainError>;
     async fn review_paragraph(
         &self,
         access: DocumentAccess,

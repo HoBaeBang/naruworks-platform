@@ -8,6 +8,8 @@ use tokio::sync::Semaphore;
 mod archive;
 #[path = "docs_restore.rs"]
 mod restore;
+#[path = "docs_restore_version.rs"]
+mod restore_version;
 
 // 업로드 원본 합계 32 MiB와 읽기용 표현을 고려한다. 큰 파일은 목록에 남긴다.
 const MAX_ZIP: i64 = 64 * 1024 * 1024;
@@ -146,6 +148,14 @@ impl PgDocsRepository {
     }
 
     async fn read_version(&self, stored: &Stored) -> Result<archive::Text, DomainError> {
+        self.read_checked(stored, |text, _| Ok(text)).await
+    }
+
+    async fn read_checked<T: Send + 'static>(
+        &self,
+        stored: &Stored,
+        decode: impl FnOnce(archive::Text, Vec<u8>) -> Result<T, DomainError> + Send + 'static,
+    ) -> Result<T, DomainError> {
         if stored.key
             != format!(
                 "docs-packages/{}/{}.naru-meta.zip",
@@ -164,7 +174,8 @@ impl PgDocsRepository {
         let stored = stored.clone();
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            archive::verify(&data, &stored).ok_or_else(invalid)
+            let (text, json) = archive::verify(&data, &stored).ok_or_else(invalid)?;
+            decode(text, json)
         })
         .await
         .map_err(|_| invalid())?

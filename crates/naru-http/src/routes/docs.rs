@@ -7,6 +7,8 @@ pub mod reading;
 pub mod reminders;
 #[path = "docs_access_requests.rs"]
 pub mod requests;
+#[path = "docs_search.rs"]
+pub mod search;
 #[path = "docs_suggestions.rs"]
 pub mod suggestions;
 #[path = "docs_threads.rs"]
@@ -2445,6 +2447,7 @@ pub async fn preview_pdf(
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DocsHome {
+    session_id: Uuid,
     first_visit: bool,
     documents: Vec<HomeDocument>,
 }
@@ -2642,6 +2645,7 @@ pub async fn docs_home(
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(DocsHome {
+            session_id: session.context.session.id,
             first_visit: home.first_visit,
             documents: home
                 .documents

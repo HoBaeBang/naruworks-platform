@@ -186,3 +186,6 @@ pub(super) async fn verify(pool: &PgPool, fixture: Fixture) {
     assert_eq!(download(&owner, &app, file).await.0, 404);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[path = "package_integrity.rs"]
+mod integrity;

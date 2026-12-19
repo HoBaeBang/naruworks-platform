@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 import { viewControls } from './database-views.mjs';
+import { feedComments } from './feed-comments.mjs';
 
 export async function pageThreads(owner, guest, address, step) {
   const { add, source, panel, dialog, field, press, submit, saved, shot } = viewControls(owner);
@@ -109,6 +110,7 @@ export async function pageThreads(owner, guest, address, step) {
   await open(guest);
   await expect(dialog(guest).getByText(answer)).toBeVisible();
   await close(guest);
+  await feedComments(owner, guest, address, title, step);
   step('영문 모바일 다크 모드와 댓글 작성 권한·원문 회수');
   await click(guest, '회원 메뉴');
   for (const name of ['어둡게', 'EN']) {
@@ -119,7 +121,8 @@ export async function pageThreads(owner, guest, address, step) {
   await expect(guest.locator('html')).toHaveAttribute('data-theme', 'dark');
   await guest.keyboard.press('Escape');
   await open(guest, 'Comments');
-  await expect(button(dialog(guest), 'Reply')).toBeVisible();
+  await expect(button(dialog(guest), 'Reply')).toHaveCount(2);
+  await expect(button(dialog(guest).locator('.thread').filter({ hasText: answer }), 'Reply')).toBeVisible();
   expect(await dialog(guest).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await shot(guest, 'mobile');
   await click(owner, '회원 공유');

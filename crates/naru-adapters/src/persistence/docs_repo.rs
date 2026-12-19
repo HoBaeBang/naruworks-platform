@@ -44,6 +44,9 @@ mod reminder_store;
 #[path = "docs_subscriptions.rs"]
 mod subscriptions;
 use naru_core::application::docs::{NoticeTarget, Subscription};
+#[path = "docs_search.rs"]
+mod search;
+use naru_core::application::docs::{SearchHit, SearchRequest};
 #[path = "docs_rows.rs"]
 mod rows;
 use naru_core::application::docs::forms as form;
@@ -636,6 +639,14 @@ impl DocsRepository for PgDocsRepository {
         self.download_attachment(access, attachment, cell.map(attachments::Preview::Cell))
             .await
     }
+    async fn search(
+        &self,
+        session: &SessionRecord,
+        search: SearchRequest,
+    ) -> Result<Vec<SearchHit>, DomainError> {
+        search::search(self, session, search).await
+    }
+
     async fn home(&self, session: &SessionRecord) -> Result<DocsHome, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         self.authorize_member(&mut tx, session).await?;

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Clock3, FileClock, RefreshCw } from 'lucide-react';
@@ -66,6 +66,7 @@ function check(data: Identity, documentId: string, sessionId: string) {
 
 export function VersionsButton(props: Props) {
   const [open, show] = useState(false);
+  const dismiss = useCallback(() => show(false), []);
   const label = useLabel();
   const title = label('버전 기록', 'Version history');
   return (
@@ -81,8 +82,8 @@ export function VersionsButton(props: Props) {
       </button>
       {open &&
         createPortal(
-          <Modal title={title} close={() => show(false)}>
-            <Versions {...props} />
+          <Modal title={title} close={dismiss}>
+            <Versions {...props} dismiss={dismiss} />
           </Modal>,
           document.body,
         )}
@@ -90,7 +91,7 @@ export function VersionsButton(props: Props) {
   );
 }
 
-function Versions({ documentId, scope, editor }: Props) {
+function Versions({ documentId, scope, editor, dismiss }: Props & { dismiss: () => void }) {
   const label = useLabel();
   const { i18n, t } = useTranslation();
   const { sessionId, expire } = scope;
@@ -131,6 +132,10 @@ function Versions({ documentId, scope, editor }: Props) {
         timer = window.setTimeout(() => refresh(cancel), 5000);
       } catch (error) {
         if (cancel.aborted) return;
+        if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+          dismiss();
+          return;
+        }
         show(undefined);
         fail(true);
         if (error instanceof ApiError && error.status === 401) expire();
@@ -156,7 +161,7 @@ function Versions({ documentId, scope, editor }: Props) {
       window.removeEventListener('pagehide', stop);
       window.removeEventListener('pageshow', resume);
     };
-  }, [documentId, path, sessionId, expire, attempt]);
+  }, [documentId, path, sessionId, expire, attempt, dismiss]);
 
   useEffect(() => {
     if (selected && matchMedia('(max-width: 700px)').matches) back.current?.focus();
@@ -248,6 +253,7 @@ function Versions({ documentId, scope, editor }: Props) {
                 )}
                 {version ? (
                   <VersionText
+                    dismiss={dismiss}
                     editor={editor}
                     current={pending ? undefined : current}
                     version={version}
@@ -279,6 +285,7 @@ function Versions({ documentId, scope, editor }: Props) {
 }
 
 function VersionText({
+  dismiss,
   editor,
   current,
   version,
@@ -286,6 +293,7 @@ function VersionText({
   scope,
   path,
 }: {
+  dismiss: () => void;
   editor: RestoreEditor;
   current?: Version;
   version: Version;
@@ -322,13 +330,17 @@ function VersionText({
         display(preview);
       } catch (error) {
         if (cancel.signal.aborted) return;
+        if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+          dismiss();
+          return;
+        }
         if (error instanceof ApiError && error.status === 401) expire();
         display(null);
       }
     }
     void read();
     return () => cancel.abort();
-  }, [documentId, version.id, path, sessionId, expire, attempt]);
+  }, [documentId, version.id, path, sessionId, expire, attempt, dismiss]);
 
   if (!data)
     return (
@@ -354,6 +366,7 @@ function VersionText({
   if (target)
     return (
       <RestoreParagraph
+        dismiss={dismiss}
         editor={editor}
         scope={scope}
         path={path}
@@ -421,8 +434,8 @@ function VersionText({
                     'Check edit access, saved changes and your connection.',
                   )
                 : label(
-                    '전체 복원은 활성 일반 페이지와 꾸미기, 기본 서식이 있는 텍스트 블록을 지원합니다. 문서 첫 화면이나 바로 아래 페이지에서는 독립 문단 하나만 선택할 수도 있습니다.',
-                    'Full restoration supports active regular pages, page styles and basic text formatting. On the root or a direct child page you can also restore one independent paragraph.',
+                    '전체 복원 검토에서 일반 페이지의 꾸미기, 서식, 들여쓰기와 일반 표의 셀을 확인할 수 있습니다. 문서 첫 화면이나 바로 아래 페이지에서는 독립 문단 하나만 선택할 수도 있습니다.',
+                    'Review page styles, text formatting, nesting and simple tables before restoring regular pages. On the root or a direct child page you can also restore one independent paragraph.',
                   )}
           </p>
         )}

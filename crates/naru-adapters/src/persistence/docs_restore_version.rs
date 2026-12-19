@@ -1,10 +1,14 @@
 //! 일반 문서의 두 발행본 전체를 대조한다. 일부 블록만 골라 적용하지 않는다.
 use super::*;
 use crate::persistence::docs_packages::{PackagedStyle, valid_styles};
-use naru_core::application::docs::{PageStyle, VersionStyleChange};
+use naru_core::application::docs::{
+    PageStyle, TableCells, VersionReviewBlock, VersionStyleChange, validate_table,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt::Write;
+
+const MAX_REVIEW_CELLS: usize = 20_000;
 
 fn unsupported() -> DomainError {
     DomainError::Unprocessable {
@@ -52,12 +56,23 @@ struct Block {
     position: i32,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     parent_id: Option<Uuid>,
+    #[serde(skip)]
+    depth: usize,
+    #[serde(skip)]
+    parent_position: Option<i32>,
+    #[serde(default, deserialize_with = "read_cells")]
+    cells: Option<TableCells>,
     kind: String,
     checked: bool,
     #[serde(deserialize_with = "read_marks")]
     marks: Vec<InlineMark>,
     last_seq: i64,
     text: String,
+}
+
+// 발행기는 표가 아닌 블록에서 cells를 생략한다. 명시적인 null은 허용하지 않는다.
+fn read_cells<'de, D: serde::Deserializer<'de>>(source: D) -> Result<Option<TableCells>, D::Error> {
+    TableCells::deserialize(source).map(Some)
 }
 
 // 기존 편집기의 UTF-16 경계·색상·겹침 규칙을 그대로 적용한다.
@@ -86,8 +101,19 @@ fn read_marks<'de, D: serde::Deserializer<'de>>(source: D) -> Result<Vec<InlineM
 
 impl Block {
     fn valid(&self) -> bool {
-        !self.id.is_nil()
-            && self.parent_id.is_none()
+        if self.id.is_nil() {
+            return false;
+        }
+        if self.kind == "table" {
+            return self.text.is_empty()
+                && !self.checked
+                && self.marks.is_empty()
+                && self
+                    .cells
+                    .as_ref()
+                    .is_some_and(|cells| validate_table(cells).is_ok());
+        }
+        self.cells.is_none()
             && (self.marks.is_empty()
                 || inline::paste(
                     String::new(),
@@ -155,13 +181,41 @@ impl Snapshot {
             *next += 1;
             ranks.insert(Some(page.id), index + 1);
         }
-        // ZIP 검증에서 ID 중복과 존재하지 않는 페이지 연결을 이미 거절했다.
+        doc.validate_blocks(&ranks)?;
+        doc.page_styles.sort_by_key(|entry| entry.page_id);
+        Ok(doc)
+    }
+
+    // 각 페이지에서 직전 블록의 조상 경로만 부모가 될 수 있다.
+    // 경로에서 제거한 블록은 이미 닫힌 하위 트리이므로 다시 찾아 연결하지 않는다.
+    fn validate_blocks(&mut self, ranks: &HashMap<Option<Uuid>, usize>) -> Result<(), DomainError> {
+        let mut ancestors: Vec<(Uuid, i32)> = Vec::new();
+        let mut cells = 0;
         let mut counts = vec![0; ranks.len()];
         let mut last = 0;
-        for block in &doc.blocks {
-            let rank = ranks[&block.page_id];
+        for block in &mut self.blocks {
+            let rank = *ranks.get(&block.page_id).ok_or_else(unsupported)?;
             if !block.valid() || rank < last || block.position != counts[rank] {
                 return Err(unsupported());
+            }
+            if rank != last || block.parent_id.is_none() {
+                ancestors.clear();
+            }
+            if let Some(parent) = block.parent_id {
+                while ancestors.last().is_some_and(|(id, _)| *id != parent) {
+                    ancestors.pop();
+                }
+                block.parent_position = Some(ancestors.last().ok_or_else(unsupported)?.1);
+            }
+            block.depth = ancestors.len();
+            if let Some(rows) = &block.cells {
+                // 두 발행본의 셀을 검토 화면에 렌더링할 수 있는 범위로 제한한다.
+                cells += rows.iter().map(Vec::len).sum::<usize>();
+                if cells > MAX_REVIEW_CELLS {
+                    return Err(unsupported());
+                }
+            } else {
+                ancestors.push((block.id, block.position));
             }
             counts[rank] += 1;
             last = rank;
@@ -169,8 +223,7 @@ impl Snapshot {
         if counts.contains(&0) {
             return Err(unsupported());
         }
-        doc.page_styles.sort_by_key(|entry| entry.page_id);
-        Ok(doc)
+        Ok(())
     }
 
     fn styles(&self) -> impl Iterator<Item = &PackagedStyle> {
@@ -179,7 +232,9 @@ impl Snapshot {
             .filter(|entry| !entry.style.is_default())
     }
 
-    fn display(&self) -> (String, Vec<InlineMark>) {
+    fn display(&self, other: &Self) -> (String, Vec<InlineMark>, Vec<VersionReviewBlock>) {
+        let peers: HashMap<_, _> = other.blocks.iter().map(|b| (b.id, b)).collect();
+        let mut blocks = Vec::with_capacity(self.blocks.len());
         let mut marks = Vec::new();
         let mut units = 0;
         let mut counted = 0;
@@ -203,23 +258,38 @@ impl Snapshot {
                 "numbered" => "1. ",
                 "checklist" if b.checked => "☑ ",
                 "checklist" => "☐ ",
-                "toggle" => "▸ ",
+                "toggle" => "▾ ",
+                "table" => "▦",
                 "callout" => "💡 ",
                 _ => "",
             };
-            let _ = write!(text, "\n{prefix}");
-            if !b.marks.is_empty() {
-                units += text[counted..].encode_utf16().count() as i32;
-                counted = text.len();
-                marks.extend(b.marks.iter().cloned().map(|mut mark| {
-                    mark.start += units;
-                    mark.end += units;
-                    mark
-                }));
-            }
+            text.push('\n');
+            units += text[counted..].encode_utf16().count() as i32;
+            let start = units;
+            text.push_str(prefix);
+            units += prefix.encode_utf16().count() as i32;
+            marks.extend(b.marks.iter().cloned().map(|mut mark| {
+                mark.start += units;
+                mark.end += units;
+                mark
+            }));
             text.push_str(&b.text);
+            units += b.text.encode_utf16().count() as i32;
+            counted = text.len();
+            blocks.push(VersionReviewBlock {
+                start,
+                end: units,
+                position: b.position,
+                depth: b.depth,
+                parent_position: b.parent_position,
+                moved: peers.get(&b.id).is_some_and(|peer| {
+                    (b.position, b.parent_id, b.depth)
+                        != (peer.position, peer.parent_id, peer.depth)
+                }),
+                cells: b.cells.clone(),
+            });
         }
-        (text, marks)
+        (text, marks, blocks)
     }
 
     async fn verify_live(
@@ -274,10 +344,10 @@ impl Snapshot {
                 OR (p.parent_id,p.position,p.title) IS DISTINCT FROM (r."parentId",r.position,r.title))
             AND NOT EXISTS (
                 SELECT FROM (SELECT * FROM docs_blocks WHERE document_id=$1) b
-                FULL JOIN jsonb_to_recordset($3) AS r(id uuid,"pageId" uuid,position int,kind text,checked boolean,"lastSeq" bigint,text text,marks jsonb) USING(id)
-                WHERE b.id IS NULL OR r.id IS NULL OR b.parent_id IS NOT NULL OR b.marks IS DISTINCT FROM r.marks
+                FULL JOIN jsonb_to_recordset($3) AS r(id uuid,"pageId" uuid,"parentId" uuid,cells jsonb,position int,kind text,checked boolean,"lastSeq" bigint,text text,marks jsonb) USING(id)
+                WHERE b.id IS NULL OR r.id IS NULL OR b.parent_id IS DISTINCT FROM r."parentId" OR b.marks IS DISTINCT FROM r.marks
                 OR b.attachment_id IS NOT NULL OR b.image IS NOT NULL OR b.media IS NOT NULL
-                OR b.cells IS NOT NULL OR b.language IS NOT NULL
+                OR b.cells IS DISTINCT FROM r.cells OR b.language IS NOT NULL
                 OR (b.page_id,b.position,b.kind,b.checked,b.last_seq,b.body)
                     IS DISTINCT FROM (r."pageId",r.position,r.kind,r.checked,r."lastSeq",r.text))"#)
             .bind(self.document_id).bind(Json(&self.pages)).bind(Json(&self.blocks)).bind(self.threads.len() as i64)
@@ -370,7 +440,9 @@ impl PgDocsRepository {
                 if b.page_id != now.page_id || b.last_seq > now.last_seq {
                     return Err(unsupported());
                 }
-                changed |= b.marks != now.marks
+                changed |= b.parent_id != now.parent_id
+                    || b.cells != now.cells
+                    || b.marks != now.marks
                     || (b.position, &b.kind, b.checked, &b.text)
                         != (now.position, &now.kind, now.checked, &now.text);
             } else {
@@ -378,9 +450,11 @@ impl PgDocsRepository {
             }
         }
         let removed = current.blocks.len() + added - old.blocks.len();
-        let (previous_text, previous_marks) = old.display();
-        let (current_text, current_marks) = current.display();
+        let (previous_text, previous_marks, previous_blocks) = old.display(&current);
+        let (current_text, current_marks, current_blocks) = current.display(&old);
         let review = VersionReview {
+            previous_blocks,
+            current_blocks,
             style_changes: Vec::new(),
             previous_marks,
             current_marks,
@@ -493,11 +567,11 @@ impl PgDocsRepository {
             .execute(&mut *tx)
             .await
             .map_err(db_error)?;
-        sqlx::query(r#"INSERT INTO docs_blocks(document_id,id,page_id,position,kind,checked,body,last_seq,marks)
-            SELECT $1,r.id,r."pageId",r.position,r.kind,r.checked,r.text,$3,r.marks
-            FROM jsonb_to_recordset($2) AS r(id uuid,"pageId" uuid,position int,kind text,checked boolean,text text,marks jsonb)
+        sqlx::query(r#"INSERT INTO docs_blocks(document_id,id,page_id,parent_id,cells,position,kind,checked,body,last_seq,marks)
+            SELECT $1,r.id,r."pageId",r."parentId",r.cells,r.position,r.kind,r.checked,r.text,$3,r.marks
+            FROM jsonb_to_recordset($2) AS r(id uuid,"pageId" uuid,"parentId" uuid,cells jsonb,position int,kind text,checked boolean,text text,marks jsonb)
             ON CONFLICT (document_id,id) DO UPDATE SET position=excluded.position,kind=excluded.kind,
-            checked=excluded.checked,body=excluded.body,last_seq=excluded.last_seq,marks=excluded.marks"#)
+            parent_id=excluded.parent_id,cells=excluded.cells,checked=excluded.checked,body=excluded.body,last_seq=excluded.last_seq,marks=excluded.marks"#)
             .bind(doc).bind(Json(&old.blocks)).bind(seq).execute(&mut *tx).await.map_err(db_error)?;
         // 이전 편집의 실행 취소가 전체 복원 경계를 넘지 않도록 한다. 기존 발행본은 계속 보관한다.
         sqlx::query("DELETE FROM docs_edit_history WHERE document_id=$1")
@@ -571,6 +645,79 @@ mod tests {
         assert!(!valid_styles(&styles(&raw).unwrap(), &[]));
         raw["pageStyles"] = json!([{"pageId":Uuid::new_v4(),"style":style}]);
         assert!(!valid_styles(&styles(&raw).unwrap(), &[]));
+    }
+
+    #[test]
+    fn docs_restore_version_rejects_incomplete_trees_and_tables() {
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        let c = Uuid::new_v4();
+        let page = Uuid::new_v4();
+        let make = |id: Uuid, position: i32, parent: Option<Uuid>| {
+            json!({
+                "id":id,"position":position,"parentId":parent,"kind":"paragraph",
+                "checked":false,"marks":[],"lastSeq":0,"text":""
+            })
+        };
+        let valid = |blocks: Value, ranks: &HashMap<Option<Uuid>, usize>| {
+            serde_json::from_value::<Snapshot>(json!({"schemaVersion":1,"documentId":Uuid::new_v4(),
+                "driveFileId":Uuid::new_v4(),"title":"전시","snapshotSeq":0,"threadSeq":0,"blocks":blocks}))
+                .is_ok_and(|mut s| s.validate_blocks(ranks).is_ok())
+        };
+        let root = HashMap::from([(None, 0)]);
+        let first = make(a, 0, None);
+        let child = make(b, 1, Some(a));
+        assert!(valid(json!([first, child, make(c, 2, Some(b))]), &root));
+        assert!(!valid(json!([make(a, 0, Some(b)), child]), &root));
+        assert!(!valid(json!([first, make(b, 1, Some(b))]), &root));
+        assert!(!valid(
+            json!([first, make(b, 1, None), make(c, 2, Some(a))]),
+            &root
+        ));
+        assert!(!valid(json!([first, make(b, 2, Some(a))]), &root));
+        let mut across = make(b, 0, Some(a));
+        across["pageId"] = json!(page);
+        assert!(!valid(
+            json!([first, across]),
+            &HashMap::from([(None, 0), (Some(page), 1)])
+        ));
+        let mut table = first.clone();
+        table["kind"] = json!("table");
+        assert!(!valid(json!([table]), &root));
+        for bad in [
+            json!(null),
+            json!([]),
+            json!([["a"], ["b", "c"]]),
+            json!([["a\nb"]]),
+            json!([[1]]),
+        ] {
+            table["cells"] = bad;
+            assert!(!valid(json!([table]), &root));
+        }
+        table["cells"] = json!([[""]]);
+        assert!(valid(json!([table]), &root));
+        assert!(!valid(json!([table, child]), &root));
+        for (key, value) in [
+            ("kind", json!("paragraph")),
+            ("text", json!("누락 위험")),
+            ("checked", json!(true)),
+            ("marks", json!([{"kind":"bold","start":0,"end":1}])),
+            ("sourceId", json!(a)),
+        ] {
+            let mut bad = table.clone();
+            bad[key] = value;
+            assert!(!valid(json!([bad]), &root));
+        }
+        let mut many = Vec::new();
+        for i in 0..11 {
+            let mut large = make(Uuid::new_v4(), i, None);
+            large["kind"] = json!("table");
+            large["cells"] = json!(vec![vec![""; 20]; 100]);
+            many.push(large);
+        }
+        assert!(!valid(json!(many), &root));
+        many.pop();
+        assert!(valid(json!(many), &root));
     }
 
     #[test]

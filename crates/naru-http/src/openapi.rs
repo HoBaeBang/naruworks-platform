@@ -56,7 +56,7 @@ use crate::routes::docs::threads::{
 use crate::routes::docs::versions::{
     __path_list_versions, __path_preview_version, __path_restore_paragraph, __path_restore_version,
     __path_review_paragraph, __path_review_version, ConfirmParagraph, Counts, Preview, PreviewLine,
-    ReviewParagraph, ReviewStyleChange, ReviewVersion, Version, Versions,
+    ReviewBlock, ReviewParagraph, ReviewStyleChange, ReviewVersion, Version, Versions,
 };
 use crate::routes::docs::{
     __path_apply_change, __path_assignees, __path_change_form_link, __path_column_access,
@@ -165,7 +165,7 @@ use crate::routes::trash::{
         list_admin_audit_logs
     ),
     components(schemas(
-        ReadingCommand,ReadingAction,DocumentSearch,DocumentMatch,DocumentMatches,DocsHome,HomeDocument,StartGuide,SubmitAccess,DecideAccess,ThreadAnchor,ThreadSelection,ThreadCommand,Threads,EditorTarget,EditorMention,CommentSearch,CommentChoices,PageSubscription,SetSubscription,PageReminder,ReminderCommand,LiveJoin,LivePresence,LivePerson,LiveSpan,LiveCursors,RemoteCursor,Discussion,SuggestionCommand,Suggestion,Suggestions,SuggestedFormat,PageComment,CommentReaction,MyRequest,AccessResult,PendingAccess,PendingList,Versions,Version,ReviewVersion,ReviewStyleChange,ReviewParagraph,ConfirmParagraph,Preview,PreviewLine,Counts,Readership,Outline,OutlineItem,Inbox,NoticeItem,NoticePageLink,Favorite,FolderChoice, SelectFolder, DocumentTemplate, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, AssigneeQuery, AssigneeItem, ColumnMemberInfo, HistoryTarget, Block, AttachmentInfo, ImageInfo, MediaInfo, MentionItem, Mark, BlockCommand,BatchCommand,EditBlock,EditedBlock,ConflictCopy,ConflictRequest,Change, EditRange, FormatRange, Approval,
+        ReadingCommand,ReadingAction,DocumentSearch,DocumentMatch,DocumentMatches,DocsHome,HomeDocument,StartGuide,SubmitAccess,DecideAccess,ThreadAnchor,ThreadSelection,ThreadCommand,Threads,EditorTarget,EditorMention,CommentSearch,CommentChoices,PageSubscription,SetSubscription,PageReminder,ReminderCommand,LiveJoin,LivePresence,LivePerson,LiveSpan,LiveCursors,RemoteCursor,Discussion,SuggestionCommand,Suggestion,Suggestions,SuggestedFormat,PageComment,CommentReaction,MyRequest,AccessResult,PendingAccess,PendingList,Versions,Version,ReviewVersion,ReviewBlock,ReviewStyleChange,ReviewParagraph,ConfirmParagraph,Preview,PreviewLine,Counts,Readership,Outline,OutlineItem,Inbox,NoticeItem,NoticePageLink,Favorite,FolderChoice, SelectFolder, DocumentTemplate, NewDocument, CreatedDocument, RenameDocument, DocumentTitle, Snapshot, AssigneeQuery, AssigneeItem, ColumnMemberInfo, HistoryTarget, Block, AttachmentInfo, ImageInfo, MediaInfo, MentionItem, Mark, BlockCommand,BatchCommand,EditBlock,EditedBlock,ConflictCopy,ConflictRequest,Change, EditRange, FormatRange, Approval,
         HealthResponse,
         ErrorBody,
         SessionResponse,

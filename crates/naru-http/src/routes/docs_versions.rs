@@ -248,7 +248,21 @@ pub struct ReviewStyleChange {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct ReviewBlock {
+    start: i32,
+    end: i32,
+    position: i32,
+    depth: usize,
+    parent_position: Option<i32>,
+    moved: bool,
+    cells: Option<Vec<Vec<String>>>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct ReviewVersion {
+    previous_blocks: Vec<ReviewBlock>,
+    current_blocks: Vec<ReviewBlock>,
     style_changes: Vec<ReviewStyleChange>,
     previous_marks: Vec<Mark>,
     current_marks: Vec<Mark>,
@@ -279,6 +293,15 @@ pub async fn review_version(
         .review_version(access(id, &session.context), revision)
         .await
         .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    let block = |b: naru_core::application::docs::VersionReviewBlock| ReviewBlock {
+        start: b.start,
+        end: b.end,
+        position: b.position,
+        depth: b.depth,
+        parent_position: b.parent_position,
+        moved: b.moved,
+        cells: b.cells,
+    };
     let style = |s: naru_core::application::docs::PageStyle| PageStyle {
         icon: s.icon,
         cover: s.cover,
@@ -294,6 +317,8 @@ pub async fn review_version(
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(ReviewVersion {
+            previous_blocks: data.previous_blocks.into_iter().map(block).collect(),
+            current_blocks: data.current_blocks.into_iter().map(block).collect(),
             style_changes: data
                 .style_changes
                 .into_iter()

@@ -230,3 +230,12 @@ dialog[open]:has(.versions) {
   color: white;
   min-height: 44px;
 }
+
+.versions .version-review-all {
+  margin: 8px 0;
+  background: var(--nw-bg-accent-soft);
+  border: 1px solid var(--nw-accent-primary);
+}
+.version-restore > div {
+  min-width: 0;
+}

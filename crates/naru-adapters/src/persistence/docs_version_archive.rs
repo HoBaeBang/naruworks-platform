@@ -299,7 +299,7 @@ fn read(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str, max: usize) -> Option<V
     (data.len() == expected).then_some(data)
 }
 
-pub(super) fn verify(data: &[u8], stored: &Stored) -> Option<Text> {
+pub(super) fn verify(data: &[u8], stored: &Stored) -> Option<(Text, Vec<u8>)> {
     if data.len() as i64 != stored.size || hex::encode(Sha256::digest(data)) != stored.digest {
         return None;
     }
@@ -354,8 +354,8 @@ pub(super) fn verify(data: &[u8], stored: &Stored) -> Option<Text> {
             return None;
         }
     }
-    let doc: Document =
-        serde_json::from_slice(&read(&mut zip, "document.json", MAX_DOCUMENT)?).ok()?;
+    let json = read(&mut zip, "document.json", MAX_DOCUMENT)?;
+    let doc: Document = serde_json::from_slice(&json).ok()?;
     if doc.schema_version != 1
         || doc.document_id != stored.document
         || doc.drive_file_id != stored.file
@@ -388,5 +388,5 @@ pub(super) fn verify(data: &[u8], stored: &Stored) -> Option<Text> {
     {
         return None;
     }
-    project(doc)
+    Some((project(doc)?, json))
 }

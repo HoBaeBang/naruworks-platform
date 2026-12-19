@@ -196,6 +196,11 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::docs::versions::preview_version),
         )
         .route(
+            "/api/v1/docs/documents/{id}/versions/{revision}/restore",
+            get(routes::docs::versions::review_version)
+                .post(routes::docs::versions::restore_version),
+        )
+        .route(
             "/api/v1/docs/documents/{id}/versions/{revision}/paragraphs/{block}",
             get(routes::docs::versions::review_paragraph)
                 .post(routes::docs::versions::restore_paragraph),

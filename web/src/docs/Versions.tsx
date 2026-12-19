@@ -299,7 +299,7 @@ function VersionText({
   const { documentId } = history;
   const [data, display] = useState<Preview | null>();
   const previewId = useId();
-  const [target, select] = useState<{ block: string; previous: string }>();
+  const [target, select] = useState<'document' | { block: string; previous: string }>();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const lastBlock = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -360,8 +360,7 @@ function VersionText({
         documentId={documentId}
         version={version}
         current={current}
-        block={target.block}
-        previous={target.previous}
+        paragraph={target === 'document' ? undefined : target}
         cancel={() => select(undefined)}
         label={label}
       />
@@ -393,6 +392,22 @@ function VersionText({
             'Only page titles and body text are compared and shown.',
           )}
         </p>
+        {ready && (
+          <button
+            className="version-review-all"
+            type="button"
+            ref={(node) => {
+              if (node && !lastBlock.current) trigger.current = node;
+            }}
+            onClick={() => {
+              if (!editor.ready(history.headSeq)) return;
+              lastBlock.current = undefined;
+              select('document');
+            }}
+          >
+            {label('문서 전체 복원 검토', 'Review full document restoration')}
+          </button>
+        )}
         {prior && (
           <p>
             {!current
@@ -406,8 +421,8 @@ function VersionText({
                     'Check edit access, saved changes and your connection.',
                   )
                 : label(
-                    '문서 첫 화면이나 그 바로 아래의 일반 페이지를 열어 같은 위치의 문단 하나만 복원할 수 있습니다. 빈 본문이나 서식·참조·주석·제안이 있는 문단은 제외합니다.',
-                    'Open the document root or a direct child page to restore one paragraph in place. Empty text, formatting, references, anchored comments and suggestions are excluded.',
+                    '전체 복원은 활성 일반 페이지와 서식 없는 텍스트 블록을 지원합니다. 문서 첫 화면이나 바로 아래 페이지에서는 독립 문단 하나만 선택할 수도 있습니다.',
+                    'Full restoration supports active regular pages with plain text blocks. On the root or a direct child page you can also restore one independent paragraph.',
                   )}
           </p>
         )}

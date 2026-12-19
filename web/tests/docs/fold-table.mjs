@@ -114,6 +114,21 @@ export async function foldGroups(page, panel, step) {
   await expect.poll(() => offset(0)).toBeGreaterThan(0);
   await size(738, 300);
   await expect.poll(async () => Math.abs(await offset(0) - first)).toBeLessThanOrEqual(1);
+  step('크기 변경 알림이 한 프레임에 합쳐져도 그룹 행 위치 복원');
+  const roundTrips = async (index, y, width, height, x) => {
+    const anchor = await row(index).elementHandle();
+    for (let i = 0; i < 5; i++) {
+      // 프레임 시작에 펼치고 실제 제한된 좌표를 읽자마자 접는다.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+      await size(816, 840);
+      expect(await anchor.evaluate(el => el.getBoundingClientRect().top)).toBeGreaterThan(0);
+      await size(width, height);
+      await expect.poll(async () => Math.abs(await offset(index) - y)).toBeLessThanOrEqual(1);
+      await expect.poll(() => position(panel)).toEqual([x, x]);
+    }
+    await anchor.dispose();
+  };
+  await roundTrips(0, first, 738, 300, 0);
   step('펼친 창에서 직접 읽는 행을 바꾼 뒤 접기');
   await place(1);
   const second = await offset(1);
@@ -121,6 +136,8 @@ export async function foldGroups(page, panel, step) {
   await size(360, 340);
   await expect.poll(async () => Math.abs(await offset(1) - second)).toBeLessThanOrEqual(1);
   await expect.poll(() => position(panel)).toEqual([end, end]);
+  step('직접 옮긴 행과 끝 열도 빠르게 펼치고 접을 때 유지');
+  await roundTrips(1, second, 360, 340, end);
   await pinned(panel);
   const summaries = panel.locator('.db-scroll .db-summary');
   await expect(summaries).toHaveCount(4);

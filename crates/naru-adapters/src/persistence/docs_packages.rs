@@ -9,9 +9,13 @@ use naru_core::domain::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
+use std::collections::HashSet;
 use std::io::{Cursor, Write};
 use uuid::Uuid;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+#[path = "docs_package_integrity.rs"]
+mod integrity;
 
 fn failed<T>(_: T) -> DomainError {
     DomainError::Internal("나루닥스 복원 파일 처리 실패".into())
@@ -73,6 +77,7 @@ pub struct Candidate {
     keys: Vec<String>,
     doc: Document,
     previous: Option<Uuid>,
+    published: Option<integrity::Published>,
 }
 
 fn markdown_table(out: &mut String, indent: &str, cells: &[Vec<String>]) {
@@ -99,6 +104,18 @@ fn markdown_table(out: &mut String, indent: &str, cells: &[Vec<String>]) {
     }
 }
 
+fn csv_guard(text: &str) -> &'static str {
+    if text
+        .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+        .starts_with(['=', '+', '-', '@'])
+        || text.starts_with(['\t', '\r', '\n'])
+    {
+        "'"
+    } else {
+        ""
+    }
+}
+
 fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> {
     let json = serde_json::to_vec(doc).map_err(failed)?;
     // 현재 지원하는 일반 텍스트는 실행 가능한 HTML과 링크로 해석하지 않는다.
@@ -116,6 +133,23 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
     let mut csv = String::new();
     let mut current = None;
     let pages: std::collections::HashMap<_, _> = doc.pages.iter().map(|p| (p.id, p)).collect();
+    let sources: HashSet<_> = doc
+        .blocks
+        .iter()
+        .filter(|b| {
+            b.kind == "paragraph"
+                && b.page_id.is_none_or(|id| {
+                    pages.get(&id).is_some_and(|page| {
+                        page.effective == naru_core::application::docs::PageState::Active
+                            && page.title_property_id.is_none()
+                    })
+                })
+        })
+        .map(|b| b.id)
+        .collect();
+    let mut unavailable = 0;
+    let mut unsupported = 0;
+    let mut guarded = 0;
     if !pages.is_empty() {
         csv.push_str("pageId,pageParentId,pagePosition,pageTitle,");
     }
@@ -146,11 +180,8 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
                     page.position
                 ));
             }
-            let guard = if page.title.starts_with(['=', '+', '-', '@']) {
-                "'"
-            } else {
-                ""
-            };
+            let guard = csv_guard(&page.title);
+            guarded += usize::from(!guard.is_empty());
             csv.push_str(&format!(
                 "{id},{parent},{},\"{guard}{}\",",
                 page.position,
@@ -169,7 +200,9 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
         let number = counters.entry(b.parent_id).or_default();
         *number = if b.kind == "numbered" { *number + 1 } else { 0 };
         let numbered;
-        let marker = match b.kind.as_str() {
+        let mut kind = b.kind.as_str();
+        let mut placeholder = None;
+        let marker = match kind {
             "numbered" => {
                 numbered = format!("{number}. ");
                 &numbered
@@ -187,6 +220,11 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
             "tabs" => "[탭 묶음]",
             "column" => "단 · ",
             "tab" => "탭 · ",
+            "synced" if !b.synced_source_id.is_some_and(|id| sources.contains(&id)) => {
+                unavailable += 1;
+                placeholder = Some("동기화 원본을 열 수 없음");
+                ""
+            }
             "synced" => "[동기화 참조] ",
             "toc" => "[TOC]",
             "heading1" => "# ",
@@ -195,10 +233,23 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
             "heading4" => "#### ",
             "bullet" => "- ",
             "quote" => "> ",
-            _ => "    ",
+            "paragraph" | "table" | "bookmark" | "attachment" | "code" | "math" | "mermaid" => {
+                "    "
+            }
+            _ => {
+                unsupported += 1;
+                kind = "unsupported";
+                placeholder = Some("미지원 블록 · 원문은 document.json 참고");
+                ""
+            }
         };
         let encoded;
-        let csv_text = if let Some(id) = b.attachment_id {
+        let csv_text = if let Some(message) = placeholder {
+            markdown.push_str(&indent);
+            markdown.push_str(message);
+            markdown.push('\n');
+            message
+        } else if let Some(id) = b.attachment_id {
             let file = doc
                 .attachments
                 .iter()
@@ -310,25 +361,34 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
         };
         markdown.push('\n');
         // 스프레드시트 수식 실행을 막고 원문은 문서 JSON에 보존한다.
-        let prefix = if csv_text.trim_start().starts_with(['=', '+', '-', '@'])
-            || csv_text.starts_with(['\t', '\r', '\n'])
-        {
-            "'"
-        } else {
-            ""
-        };
+        let prefix = csv_guard(csv_text);
+        guarded += usize::from(!prefix.is_empty());
         csv.push_str(&format!(
             "{},{},{},{},{},{},\"{}{}\"\r\n",
             b.position,
             b.id,
             b.last_seq,
-            b.kind,
+            kind,
             b.parent_id.map(|id| id.to_string()).unwrap_or_default(),
             b.checked,
             prefix,
             csv_text.replace('"', "\"\"")
         ));
     }
+    // 읽기용 파일에서 생략한 항목과 ZIP 전체에서 제외한 설정을 구분한다. 민감한 원문과 계정 정보는 요약하지 않는다.
+    let conversion = serde_json::json!({
+        "readingCopies": ["document.md", "blocks.csv"],
+        "notice": "Markdown과 CSV는 읽기용입니다. 구조·서식·표 속성·댓글·제안과 첨부 참조는 document.json을 확인하세요.",
+        "excluded": "공유 대상과 행·열별 접근 권한, 개인 보기, 행 반응, 자동화 규칙과 해당 실행 이력은 이 ZIP으로 복원할 수 없습니다. 공유와 자동 실행을 중지한 상태에서 원본을 대조하세요.",
+        "inactivePages": doc.pages.iter().filter(|page| page.effective.inactive()).count(),
+        "databaseRows": doc.pages.iter().filter(|page| page.row_id.is_some()).count(),
+        "threads": doc.threads.len(),
+        "suggestions": doc.suggestions.len(),
+        "unavailableSyncedBlocks": unavailable,
+        "unsupportedBlocks": unsupported,
+        "escapedCsvCells": guarded,
+    });
+    markdown.push_str("> 읽기용 사본입니다. 변환 범위와 누락 항목은 `manifest.json`의 `conversion`을 확인하세요.\n");
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let mut files = serde_json::Map::new();
@@ -354,7 +414,18 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
         );
     }
     zip.start_file("manifest.json", opts).map_err(failed)?;
-    serde_json::to_writer(&mut zip,&serde_json::json!({"formatVersion":1,"documentId":doc.document_id,"snapshotSeq":doc.snapshot_seq,"threadSeq":doc.thread_seq,"files":files})).map_err(failed)?;
+    serde_json::to_writer(
+        &mut zip,
+        &serde_json::json!({
+            "formatVersion": 1,
+            "documentId": doc.document_id,
+            "snapshotSeq": doc.snapshot_seq,
+            "threadSeq": doc.thread_seq,
+            "files": files,
+            "conversion": conversion,
+        }),
+    )
+    .map_err(failed)?;
     Ok(zip.finish().map_err(failed)?.into_inner().into())
 }
 
@@ -396,6 +467,8 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     if !PgSharingRepository::is_item_active_chain_tx(&mut tx, file).await? {
         return Ok(None);
     }
+    let previous = row.get("current_revision_id");
+    let published = integrity::latest(&mut tx, file, id, previous).await?;
     let mut pages = super::docs_repo::pages::list(&mut tx, id, &[], &Default::default()).await?;
     super::docs_repo::properties::load(
         &mut tx,
@@ -493,7 +566,8 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     tx.commit().await.map_err(failed)?;
     Ok(Some(Candidate {
         keys,
-        previous: row.get("current_revision_id"),
+        previous,
+        published,
         doc: Document {
             schema_version: 1,
             document_id: id,
@@ -518,14 +592,10 @@ impl Candidate {
         store: &dyn ObjectStore,
     ) -> Result<bool, DomainError> {
         let doc = self.doc;
-        let mut originals = Vec::new();
-        for (file, key) in doc.attachments.iter().zip(self.keys) {
-            let data = store.get_bytes(&key).await?;
-            if data.len() as i64 != file.size || hash(&data) != file.sha256 {
-                return Err(failed(()));
-            }
-            originals.push(data);
+        if let Some(saved) = &self.published {
+            saved.verify(store).await?;
         }
+        let originals = integrity::originals(store, &doc, self.keys).await?;
         let data = archive(&doc, originals)?;
         let digest = hash(&data);
         let rev = Uuid::new_v4();
@@ -556,6 +626,12 @@ impl Candidate {
             || !PgSharingRepository::is_item_active_chain_tx(&mut tx, doc.drive_file_id).await?
         {
             tx.rollback().await.map_err(failed)?;
+            return Ok(false);
+        }
+        // 읽는 중 같은 리비전의 메타데이터만 바뀐 경우도 새 ZIP으로 교체하지 않는다.
+        if integrity::latest(&mut tx, doc.drive_file_id, doc.document_id, self.previous).await?
+            != self.published
+        {
             return Ok(false);
         }
         sqlx::query("INSERT INTO file_revisions(id,file_id,revision_no,object_key,size_bytes,sha256)

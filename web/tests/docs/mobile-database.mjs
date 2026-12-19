@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 import { foldTable, foldPage } from './fold-table.mjs';
+import { detailPanel } from './detail-panel.mjs';
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 const saved = page => expect(page.locator('output')).toHaveText('저장됨');
@@ -24,6 +25,7 @@ export async function mobileDatabase(page, step, shot) {
     if (request.url().endsWith('/blocks')) writes.push(request.postDataJSON().operation.action);
   };
   page.on('request', record);
+  await detailPanel(page, panel, step, shot);
   step('인라인 표의 행 요약·검색·필터와 모바일 터치 영역');
   const count = await rows.count();
   expect(count).toBeGreaterThan(1);

@@ -59,6 +59,7 @@ type Command =
   | { action: 'reply'; mention?: string; threadId: string; text: string }
   | { action: 'react'; commentId: string; kind: string; active: boolean }
   | { action: 'resolve'; threadId: string; version: number; resolved: boolean };
+type Attempt = { signature: string; changeId: string };
 const reactions = [
   ['like', ThumbsUp, '좋아요', 'Like'],
   ['heart', Heart, '응원해요', 'Support'],
@@ -114,7 +115,12 @@ export function ThreadButton(props: Target) {
         createPortal(
           <Modal title={title} close={dismiss}>
             <Panel
-              key={props.row?.access}
+              key={[
+                props.documentId,
+                props.pageId,
+                props.row?.access,
+                props.row?.enabled ?? props.selectable,
+              ].join(':')}
               {...props}
               draft={panel?.draft}
               notice={notice}
@@ -148,10 +154,20 @@ function Panel(
   const path = '/docs/documents/' + documentId + '/threads' + (pageId ? '?pageId=' + pageId : '');
   const [field, select] = useState(props.property?.id ?? '');
   const row = props.row;
-  // 새 권한·본문 순번에서 이전 대화 응답과 임시 입력을 재사용하지 않는다.
-  const queryKey = ['docs-threads', sessionId, path, row?.access, row?.seq];
+  // 같은 순번의 공유 변경도 앞선 조회와 구분한다.
+  const allowed = row?.enabled ?? !!props.selectable;
+  const scope = ['docs-threads', sessionId, path, row?.access, allowed];
+  const queryKey = [...scope, row?.seq];
   const cache = useQueryClient();
-  const [replyTo, reply] = useState<string>();
+  // 다른 기기의 본문 변경으로 대화를 재조회할 때 입력과 멘션을 유지한다.
+  // 공유·행·열 권한이 바뀌면 Panel 자체가 교체된다.
+  const comment = useComposition();
+  const response = useComposition();
+  const [replyTo, setReplyTo] = useState<string>();
+  function reply(id?: string) {
+    response.reset();
+    setReplyTo(id);
+  }
   const [closed, filter] = useState<boolean>();
   const focused = useRef<string>(undefined);
   const query = useQuery({
@@ -165,7 +181,8 @@ function Panel(
       return page;
     },
   });
-  const previous = useRef<{ signature: string; changeId: string } | undefined>(undefined);
+  // 응답을 잃은 글의 재시도 번호가 반응이나 해결 요청으로 덮이지 않게 한다.
+  const previous = useRef<Partial<Record<Command['action'], Attempt>>>({});
   const update = useMutation({
     mutationFn: async (body: Command & { changeId: string }) => {
       const response = await change(sessionId, path, {
@@ -178,20 +195,24 @@ function Panel(
     },
     retry: (count, error) => count === 0 && !(error instanceof ApiError),
     gcTime: 0,
-    onSettled: () => cache.invalidateQueries({ queryKey }),
+    onSettled: () => cache.invalidateQueries({ queryKey: scope }),
     onSuccess: (_, body) => {
-      previous.current = undefined;
-      if (body.action === 'create') clear();
+      delete previous.current[body.action];
+      if (body.action === 'create') {
+        comment.reset();
+        clear();
+      }
       if (body.action === 'reply') reply(undefined);
       if (body.action === 'resolve') filter(body.resolved);
     },
   });
-  function send(command: Command, done?: () => void) {
+  function send(command: Command) {
     if (update.isPending) return;
     const signature = JSON.stringify(command);
-    if (previous.current?.signature !== signature)
-      previous.current = { signature, changeId: crypto.randomUUID() };
-    update.mutate({ ...command, changeId: previous.current.changeId }, { onSuccess: done });
+    const last = previous.current[command.action];
+    const changeId = last?.signature === signature ? last.changeId : crypto.randomUUID();
+    previous.current[command.action] = { signature, changeId };
+    update.mutate({ ...command, changeId });
   }
   const page = query.isError ? undefined : query.data;
   if (!page)
@@ -207,7 +228,7 @@ function Panel(
     );
   const current = !row || row.seq === page.headSeq;
   const fields = new Map(row?.fields.map((p) => [p.id, p]));
-  const writable = page.canWrite && (!row || row.enabled);
+  const writable = page.canWrite && allowed;
   const filtered = page.threads.filter(({ anchor }) => {
     if (anchor?.state === 'property')
       return current && fields.has(anchor.propertyId) && (!field || field === anchor.propertyId);
@@ -220,6 +241,27 @@ function Panel(
   const showClosed = closed ?? match?.resolved ?? false;
   const grouped = filtered.filter((t) => t.resolved === showClosed);
   const disabled = update.isPending;
+  function failure(error: Error) {
+    if (!(error instanceof ApiError))
+      return l(
+        '저장 결과를 확인하지 못했습니다. 댓글을 확인하고 이 창에서 다시 시도하세요.',
+        'Save status unknown. Check the comments and retry in this window.',
+      );
+    if (['EDITOR_GROUP_CHANGED', 'NO_SHARED_EDITORS'].includes(error.code))
+      return l(
+        '수신 대상이 바뀌었습니다. 공유 편집자를 다시 선택하거나 멘션을 제거하세요.',
+        'Recipients changed. Select shared editors again or remove the mention.',
+      );
+    if (error.code === 'COMMENT_MENTION_UNAVAILABLE')
+      return l(
+        '멘션할 회원을 다시 선택하거나 멘션을 제거하세요.',
+        'Choose the person again or remove the mention.',
+      );
+    return l(
+      '저장하지 못했습니다. 최신 권한과 댓글 상태를 확인하세요.',
+      'Could not save. Check your access and the latest comments.',
+    );
+  }
   return (
     <section className="doc-threads">
       <strong className="thread-title">{title}</strong>
@@ -235,6 +277,7 @@ function Panel(
             value={field && !fields.has(field) ? 'unavailable' : field}
             disabled={disabled}
             onChange={(event) => {
+              comment.reset();
               select(event.target.value);
               reply(undefined);
             }}
@@ -298,6 +341,7 @@ function Panel(
             )}
             <Compose
               key={field}
+              composition={comment}
               disabled={disabled || !!stale}
               target={{
                 editors: page.canMentionEditors,
@@ -306,42 +350,20 @@ function Panel(
                 sessionId,
                 propertyId: field || undefined,
               }}
-              submit={(text, done, mention) =>
-                send(
-                  {
-                    action: 'create',
-                    text,
-                    mention,
-                    anchor: draft,
-                    propertyId: field || undefined,
-                  },
-                  done,
-                )
+              submit={(text, mention) =>
+                send({
+                  action: 'create',
+                  text,
+                  mention,
+                  anchor: draft,
+                  propertyId: field || undefined,
+                })
               }
             />
           </>
         )
       )}
-      {update.isError && (
-        <p role="alert">
-          {update.error instanceof ApiError &&
-          ['EDITOR_GROUP_CHANGED', 'NO_SHARED_EDITORS'].includes(update.error.code)
-            ? l(
-                '수신 대상이 바뀌었습니다. 공유 편집자를 다시 선택하거나 멘션을 제거하세요.',
-                'Recipients changed. Select shared editors again or remove the mention.',
-              )
-            : update.error instanceof ApiError &&
-                update.error.code === 'COMMENT_MENTION_UNAVAILABLE'
-              ? l(
-                  '멘션할 회원을 다시 선택하거나 멘션을 제거하세요.',
-                  'Choose the person again or remove the mention.',
-                )
-              : l(
-                  '저장하지 못했습니다. 최신 권한과 댓글 상태를 확인하세요.',
-                  'Could not save. Check your access and the latest comments.',
-                )}
-        </p>
-      )}
+      {update.isError && <p role="alert">{failure(update.error)}</p>}
       {!grouped.length && (
         <p className="thread-empty">
           {showClosed
@@ -487,6 +509,7 @@ function Panel(
           {t.canWrite && writable && !t.resolved && replyTo === t.id && (
             <Compose
               replying
+              composition={response}
               disabled={disabled}
               target={{
                 editors: page.canMentionEditors,
@@ -495,8 +518,8 @@ function Panel(
                 sessionId,
                 threadId: t.id,
               }}
-              submit={(text, done, mention) =>
-                send({ action: 'reply', threadId: t.id, text, mention }, done)
+              submit={(text, mention) =>
+                send({ action: 'reply', threadId: t.id, text, mention })
               }
             />
           )}
@@ -540,7 +563,18 @@ function PropertyLink({
   );
 }
 
+function useComposition() {
+  const [text, set] = useState('');
+  const [member, choose] = useState<AssigneeChoice | null>();
+  function reset() {
+    set('');
+    choose(undefined);
+  }
+  return { text, set, member, choose, reset };
+}
+
 function Compose({
+  composition,
   target,
   disabled,
   submit,
@@ -549,12 +583,12 @@ function Compose({
   disabled: boolean;
   replying?: boolean;
   target: MentionTarget;
-  submit: (text: string, done: () => void, mention?: string) => void;
+  composition: ReturnType<typeof useComposition>;
+  submit: (text: string, mention?: string) => void;
 }) {
   const en = useTranslation().i18n.language === 'en';
-  const [text, set] = useState('');
+  const { text, set, member, choose } = composition;
   const size = Array.from(text).length;
-  const [member, choose] = useState<AssigneeChoice | null>();
   const ready = !disabled && !!text.trim() && size <= 2000 && member !== null;
   const label = replying
     ? en
@@ -568,15 +602,7 @@ function Compose({
       className="thread-compose"
       onSubmit={(event) => {
         event.preventDefault();
-        if (ready)
-          submit(
-            text,
-            () => {
-              set('');
-              choose(undefined);
-            },
-            member?.choice,
-          );
+        if (ready) submit(text, member?.choice);
       }}
     >
       <textarea

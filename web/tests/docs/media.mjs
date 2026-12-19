@@ -1,3 +1,4 @@
+import { watchFold } from './fold-reflow.mjs';
 import { expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
@@ -81,9 +82,13 @@ export async function media(page, address, step, reader, restrict) {
   expect(requests).toBe(2);
   await page.mouse.move(0, 0);
   await shot('desktop');
+  const checkFold = await watchFold(page, 390);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await checkFold();
   await shot('mobile');
+  if (process.env.MEDIA_SHOTS)
+    await page.screenshot({ path: process.env.MEDIA_SHOTS + '/fold.png' });
 
   step('정지 후 원본 해제·재열기');
   const video = cards.first().locator('video');

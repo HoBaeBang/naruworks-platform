@@ -1,3 +1,4 @@
+import { watchFold } from './fold-reflow.mjs';
 import { expect } from '@playwright/test';
 
 export async function mobileNavigation(page, step, shot) {
@@ -33,9 +34,15 @@ export async function mobileNavigation(page, step, shot) {
     expect(footer.y + footer.height).toBeLessThanOrEqual((await nav.boundingBox()).y);
     await page.evaluate(() => window.scrollTo(0, 0));
   }
-  for (const width of [840, 960, 1440]) {
-    await size(width, 840);
+  for (const [wide, narrow] of [[840, 839], [960, 320], [1440, 416], [960, 738], [960, 816]]) {
+    step(wide + 'px에서 ' + narrow + 'px로 접은 첫 배치와 하단 탐색');
+    await size(wide, 840);
     await expect(nav).toHaveCount(0);
+    const checkFold = await watchFold(page, narrow);
+    await size(narrow, 840);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(narrow);
+    await checkFold();
+    await expect(nav).toBeVisible();
   }
   step('트리와 제목 검색을 같은 창에서 열고 원래 버튼으로 복귀');
   await size(360, 840);

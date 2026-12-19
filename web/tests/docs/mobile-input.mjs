@@ -150,6 +150,33 @@ export async function mobileInput(page, step, shot) {
   await page.keyboard.press('Escape');
   await expect(last).toBeFocused();
   await expect.poll(visible).toBe(true);
+  step('줄바꿈된 문단에서 줄과 문단 시작 이동, Shift+Home의 역방향 선택 구분');
+  // macOS에서는 줄과 문단의 처음으로 이동할 때 각각 ⌘←, ⌘↑를 사용한다.
+  const mac = process.platform === 'darwin';
+  const offsets = () => last.evaluate(el => {
+    const s = window.getSelection();
+    const offset = (node, index) => {
+      if (!el.contains(node)) return -1;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      range.setEnd(node, index);
+      return range.toString().length;
+    };
+    return [offset(s.anchorNode, s.anchorOffset), offset(s.focusNode, s.focusOffset)];
+  });
+  await expect.poll(offsets).toEqual([text.length, text.length]);
+  await page.keyboard.press(mac ? 'Meta+ArrowLeft' : 'Home');
+  const [start, end] = await offsets();
+  expect(start).toBeGreaterThan(0);
+  expect(start).toBeLessThan(text.length);
+  expect(end).toBe(start);
+  await page.keyboard.press(mac ? 'Meta+ArrowRight' : 'End');
+  await page.keyboard.press('Shift+Home');
+  await expect.poll(offsets).toEqual([text.length, mac ? 0 : start]);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press(mac ? 'Meta+ArrowUp' : 'Control+Home');
+  await expect.poll(offsets).toEqual([0, 0]);
+  await expect.poll(visible).toBe(true);
   await last.blur();
   await expect(bar).toBeHidden();
   await expect(page.locator('.doc-mobile-nav')).toBeVisible();

@@ -53,6 +53,7 @@ export function useTreeNavigation(active: boolean) {
   const [overlay, show] = useState(false);
   const open = active && (wide ? pinned : overlay);
   const position = useRef(0);
+  const shortcut = useRef<{ button: HTMLButtonElement; search: boolean } | null>(null);
   const lastFocus = useRef<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
@@ -84,6 +85,7 @@ export function useTreeNavigation(active: boolean) {
 
   useLayoutEffect(() => {
     const button = trigger.current;
+    const source = shortcut.current;
     const panel = dialog.current;
     const rail = dock.current;
     if (!panel || !rail || !open) {
@@ -93,6 +95,7 @@ export function useTreeNavigation(active: boolean) {
     // 트리와 열린 하위 대화상자를 다시 생성하지 않고 같은 탐색 노드를 옮긴다.
     const parent = wide ? rail : panel;
     parent.append(host);
+    const nav = host.querySelector('nav')!;
     if (wide) {
       lastFocus.current?.focus({ preventScroll: true });
     } else {
@@ -100,10 +103,15 @@ export function useTreeNavigation(active: boolean) {
       panel.showModal();
       panel.querySelector<HTMLButtonElement>('.tree-heading button')?.focus({ preventScroll: true });
     }
-    const nav = host.querySelector('nav')!;
     nav.scrollTop = position.current;
+    if (!wide && source?.search) {
+      const input = nav.querySelector<HTMLInputElement>('input[type=search]');
+      input?.focus({ preventScroll: true });
+      input?.scrollIntoView({ block: 'center' });
+    }
     return () => {
       position.current = nav.scrollTop;
+      shortcut.current = null;
       const current = document.activeElement;
       lastFocus.current = panel.open && host.contains(current) && current instanceof HTMLElement ? current : null;
       const focused = panel.open || host.contains(current);
@@ -116,12 +124,16 @@ export function useTreeNavigation(active: boolean) {
       if (panel.open) panel.close();
       host.remove();
       if (focused && !document.querySelector('dialog:modal'))
-        button?.focus({ preventScroll: true });
+        (source?.button.isConnected ? source.button : button)?.focus({ preventScroll: true });
     };
   }, [host, open, wide]);
 
   return {
     dock, dialog, trigger, host, open, wide,
+    fromBar: (button: HTMLButtonElement, search: boolean) => {
+      shortcut.current = { button, search };
+      show(true);
+    },
     toggle: () => wide ? pin(!pinned) : show(!overlay),
     close: () => show(false),
   };

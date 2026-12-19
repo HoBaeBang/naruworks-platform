@@ -174,6 +174,15 @@ export async function adaptiveTree(page, step, shot, checkReader) {
   await pinned();
   await expect(line).toHaveText(before + '한글');
   await expect(page.locator('output')).toHaveText('저장 중');
+  step('미승인 입력이 있을 때 하단 새 문서 차단');
+  await size(360, 840);
+  await line.blur();
+  await button('새 문서').tap();
+  await expect(page.getByRole('dialog', { name: '새 문서' })).toHaveCount(0);
+  await expect(page.locator('.doc-content [role=alert]')).toContainText('저장');
+  await expect(line).toHaveText(before + '한글');
+  await size(960, 616);
+  await pinned();
   await held.continue();
   await expect(page.locator('output')).toHaveText('저장됨');
   await page.reload();

@@ -1,3 +1,4 @@
+import { mobileNavigation, mobileCreation } from './mobile-nav.mjs';
 import { adaptiveTree } from './adaptive-tree.mjs';
 import { expect } from '@playwright/test';
 
@@ -114,6 +115,7 @@ export async function gettingStarted(page, mobile, url, step) {
   await page.keyboard.press('Escape');
   await expect(more).toBeFocused();
   await adaptiveTree(page, step, shot, checkReader);
+  await mobileNavigation(page, step, shot);
   await page.setViewportSize({ width: 1199, height: 616 });
   await expect(more).toBeVisible();
   await page.setViewportSize({ width: 1200, height: 616 });
@@ -183,6 +185,7 @@ export async function gettingStarted(page, mobile, url, step) {
   await saved();
   expect(page.url()).not.toBe(guide);
   await expect(page.getByRole('checkbox').first()).not.toBeChecked();
+  await mobileCreation(page, step);
   step('영문 계정과 모바일 페이지 트리');
   await mobile.goto(home);
   await button('Create here and open', mobile).click();

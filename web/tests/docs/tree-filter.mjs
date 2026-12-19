@@ -110,6 +110,17 @@ export async function treeFilter(owner, guest, url, doc, file, member, step) {
   await guest.setViewportSize({ width: 390, height: 844 });
   await guest.goto(address);
   await expect(guest.locator('html')).toHaveAttribute('data-theme', 'dark');
+  const nav = guest.getByRole('navigation', { name: 'Document navigation' });
+  await expect(nav).toBeVisible();
+  await expect(guest.locator('output')).toHaveText('Read only');
+  await expect(nav.getByRole('button')).toHaveText(['Docs', 'Search', 'Notifications', 'New doc']);
+  if (process.env.DOCS_PAGE_SHOTS)
+    await guest.screenshot({ path: process.env.DOCS_PAGE_SHOTS + '/nav-dark.png' });
+  await button(guest, 'Search').tap();
+  await expect(search(guest)).toBeFocused();
+  await expect(tree(guest)).toContainText('Search subpage titles in this document only.');
+  await guest.keyboard.press('Escape');
+  await expect(button(guest, 'Search')).toBeFocused();
   await button(guest, 'Page tree').tap();
   await search(guest).fill('Plan');
   await kind(guest).selectOption('page');
@@ -145,6 +156,22 @@ export async function treeFilter(owner, guest, url, doc, file, member, step) {
   await search(guest).fill('');
   await expect(results(guest).first()).toBeVisible();
   await expect(tree(guest)).not.toContainText(row.title);
+  step('다른 탭에서 보기 회원의 문서 생성 응답이 늦을 때 원본 공유 회수');
+  const other = await guest.context().newPage();
+  await other.setViewportSize({ width: 360, height: 840 });
+  await other.goto(address);
+  await expect(other.locator('output')).toHaveText('Read only');
+  await button(other, 'New doc').click();
+  const create = other.getByRole('dialog', { name: 'New document' });
+  await create.locator('input').fill('My notes');
+  let held;
+  const endpoint = '**/api/v1/docs/documents';
+  // 공유 회수 시험은 기존 문서 수를 그대로 검증한다. 실제 생성은 시작하기 시험에서 수행한다.
+  await other.route(endpoint, route => { held = route; }, { times: 1 });
+  await button(create, 'Create document').click();
+  await expect.poll(() => held?.request().method()).toBe('POST');
+  await other.keyboard.press('Escape');
+  await expect(create).toBeVisible();
   expect(
     (
       await owner.request.delete(url + '/api/v1/drive/files/' + file + '/shares/' + member, {
@@ -153,5 +180,17 @@ export async function treeFilter(owner, guest, url, doc, file, member, step) {
     ).status(),
   ).toBe(204);
   await expect(tree(guest)).toHaveCount(0, { timeout: 15000 });
+  await expect(nav).toHaveCount(0);
+  await expect(guest.locator('dialog:modal')).toHaveCount(0);
+  await expect(other.locator('output')).toHaveText('Disconnected', { timeout: 15000 });
+  await expect(create).toHaveCount(0);
+  await expect(other.locator('.doc-mobile-nav')).toHaveCount(0);
+  const late = other.waitForResponse(endpoint);
+  await held.fulfill({ json: { documentId: crypto.randomUUID() } });
+  await (await late).finished();
+  await other.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(other).toHaveURL(address);
+  await expect(other.locator('output')).toHaveText('Disconnected');
+  await other.close();
   expect(leaks).toEqual([]);
 }

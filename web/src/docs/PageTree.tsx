@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTreeNavigation } from './treeNavigation';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight, Copy, Database, FileText, FolderInput, PanelLeft, Pencil, Plus, X } from 'lucide-react';
+import { Bell, ChevronRight, Copy, Database, FileText, FolderInput, PanelLeft, Pencil, Plus, Search, X } from 'lucide-react';
 import { Modal } from '../Common';
 import { Notifications } from './Notifications';
 import { MyTasks } from './Sprints';
@@ -11,8 +11,65 @@ import { PageActions } from './PageActions';
 import type { Page, PageControls } from './editor';
 import './pages.css';
 
+function MobileNavigation({ navigation, inbox, newDocument }: {
+  navigation: ReturnType<typeof useTreeNavigation>;
+  inbox: () => void;
+  newDocument: () => void;
+}) {
+  const { i18n } = useTranslation();
+  const label = (ko: string, en: string) => i18n.language === 'en' ? en : ko;
+  const bar = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const node = bar.current!;
+    const trigger = navigation.trigger;
+    const workspace = node.closest('.doc-workspace');
+    // 큰 글자와 안전 영역까지 포함한 실제 높이를 예약한다. 입력 중 숨겨도 문서가 튀지 않는다.
+    const observer = new ResizeObserver(() => {
+      const height = Math.ceil(node.getBoundingClientRect().height);
+      // 스크롤 위치가 정수로 반올림되어도 푸터 하단과 테두리가 겹치지 않도록 한다.
+      if (height) document.documentElement.style.setProperty('--doc-nav-inset', height + 2 + 'px');
+    });
+    observer.observe(node);
+    const selection = () => {
+      const range = window.getSelection();
+      node.hidden = Boolean(range && !range.isCollapsed && workspace?.contains(range.anchorNode));
+    };
+    selection();
+    document.addEventListener('selectionchange', selection);
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty('--doc-nav-inset');
+      document.removeEventListener('selectionchange', selection);
+      // 알림·생성 창에서 펼쳤다면 사라진 하단 버튼 대신 상단 트리로 돌아간다.
+      const modal = document.activeElement?.closest('dialog:modal');
+      if (modal && !modal.classList.contains('tree-overlay'))
+        modal.addEventListener('close', () => {
+          if (document.activeElement === document.body && !document.querySelector('dialog:modal'))
+            trigger.current?.focus({ preventScroll: true });
+        }, { once: true });
+    };
+  }, [navigation.trigger]);
+  return (
+    <nav ref={bar} className="doc-mobile-nav" aria-label={label('문서 탐색', 'Document navigation')}>
+      <button type="button" aria-haspopup="dialog" onClick={e => navigation.fromBar(e.currentTarget, false)}>
+        <FileText size={20} aria-hidden />{label('문서', 'Docs')}
+      </button>
+      <button type="button" aria-haspopup="dialog" onClick={e => navigation.fromBar(e.currentTarget, true)}>
+        <Search size={20} aria-hidden />{label('검색', 'Search')}
+      </button>
+      <button type="button" aria-haspopup="dialog" onClick={inbox}>
+        <Bell size={20} aria-hidden />{label('알림', 'Notifications')}
+      </button>
+      <button type="button" aria-haspopup="dialog" onClick={newDocument}>
+        <Plus size={20} aria-hidden />{label('새 문서', 'New doc')}
+      </button>
+    </nav>
+  );
+}
+
 type Task = 'create' | 'database' | 'row' | 'duplicate' | 'rename' | 'move';
 type Props = {
+  newDocument: () => void;
   pendingNavigation: boolean;
   linked?: boolean;
   documentId: string;
@@ -23,9 +80,10 @@ type Props = {
   clearWarning: () => void;
 };
 
-export function PageTree({ pendingNavigation, linked, documentId, title, pageId, view, ready, clearWarning }: Props) {
+export function PageTree({ newDocument, pendingNavigation, linked, documentId, title, pageId, view, ready, clearWarning }: Props) {
   const { i18n, t } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
+  const openInbox = useRef<() => void>(null);
   const [closed, fold] = useState(new Set<string>());
   const [task, start] = useState<{ kind: Task; seq: number }>();
   const [copyId, setCopyId] = useState<string>();
@@ -167,6 +225,9 @@ export function PageTree({ pendingNavigation, linked, documentId, title, pageId,
   if (task?.kind === 'move') collect(root, 0);
   return (
     <>
+      {!navigation.wide && !view.checkingColumns && (
+        <MobileNavigation navigation={navigation} inbox={() => openInbox.current?.()} newDocument={newDocument} />
+      )}
       <div ref={navigation.dock} className="tree-dock" data-pinned={navigation.wide && navigation.open} />
       <dialog
         ref={navigation.dialog}
@@ -193,8 +254,11 @@ export function PageTree({ pendingNavigation, linked, documentId, title, pageId,
           )}
           {!view.checkingColumns && <MyTasks key={Math.max(view.rowSeq, view.columnSeq)}
             documentId={documentId} pages={view.pages} />}
-          {!view.checkingColumns && <Notifications visible={navigation.open} key={[documentId, view.sessionId, view.rowSeq, view.columnSeq].join('-')}
+          {!view.checkingColumns && <Notifications shortcut={openInbox} visible={navigation.open} key={[documentId, view.sessionId, view.rowSeq, view.columnSeq].join('-')}
             documentId={documentId} pageId={pageId} rootTitle={title} view={view} ready={ready} />}
+          {!navigation.wide && (
+            <p className="tree-scope">{label('현재 문서의 하위 제목만 검색합니다.', 'Search subpage titles in this document only.')}</p>
+          )}
           <PageFilter
             key={documentId + view.sessionId}
             root={root}

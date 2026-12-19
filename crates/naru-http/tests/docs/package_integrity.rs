@@ -207,7 +207,7 @@ async fn round_trips(pool: &PgPool, f: Fixture) {
         .await;
         let before = f.owner.request(&app, &path, None).await.1;
         if base == 5 {
-            // 이전 발행본이 온전해도 현재 첨부의 같은 길이 변조와 덧붙이기를 거부한다.
+            // 직전 ZIP이 온전해도 현재 첨부가 없거나 손상됐으면 최신본으로 제공하지 않는다.
             let first = current(pool, f.file).await;
             let id = before["blocks"]
                 .as_array()
@@ -219,11 +219,21 @@ async fn round_trips(pool: &PgPool, f: Fixture) {
             let original = store.get_bytes(&key).await.unwrap();
             let mut edited = original.to_vec();
             edited[0] ^= 1;
-            for corrupt in [edited, [original.as_ref(), &[0]].concat()] {
-                store.put_bytes(&key, corrupt.into()).await.unwrap();
+            for corrupt in [
+                None,
+                Some(edited),
+                Some(original[1..].to_vec()),
+                Some([original.as_ref(), &[0]].concat()),
+            ] {
+                if let Some(bytes) = corrupt {
+                    store.put_bytes(&key, bytes.into()).await.unwrap();
+                } else {
+                    store.delete_if_exists(&key).await.unwrap();
+                }
                 tick(pool, &store).await.unwrap();
                 assert_eq!(current(pool, f.file).await, first);
                 assert!(pending(pool).await.unwrap().contains(&f.doc));
+                assert_eq!(download(&f.owner, &app, f.file).await.0, 404);
             }
             store.put_bytes(&key, original).await.unwrap();
         }

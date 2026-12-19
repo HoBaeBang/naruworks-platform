@@ -11,7 +11,7 @@ function horizontalInset(node: HTMLElement) {
 // 선택과 조합은 편집기 DOM에 그대로 두고, 없어진 문단은 복구하지 않는다.
 function keepReadingPosition(body: HTMLElement) {
   let width = body.clientWidth;
-  let anchor: { row: Element; top: number } | undefined;
+  let anchor: { row: Element; top: number; scrollY: number } | undefined;
   const remember = () => {
     if (width !== body.clientWidth || document.querySelector('dialog:modal')) return;
     const box = body.getBoundingClientRect();
@@ -22,12 +22,16 @@ function keepReadingPosition(body: HTMLElement) {
     const row = selected && rect && rect.bottom > 0 && rect.top < window.innerHeight && body.contains(selected)
       ? selected
       : document.elementFromPoint(box.left + box.width / 2, 1)?.closest('.doc-block');
-    if (row && body.contains(row)) anchor = { row, top: row.getBoundingClientRect().top };
+    if (row && body.contains(row)) anchor = { row, top: row.getBoundingClientRect().top, scrollY: window.scrollY };
   };
   const observer = new ResizeObserver(() => {
     if (width !== body.clientWidth) {
       width = body.clientWidth;
-      if (anchor && body.contains(anchor.row) && anchor.row.getClientRects().length) {
+      // 새 창에서 스크롤 한도가 줄어든 경우만 자동 이동으로 본다.
+      // 크기 변경과 같은 프레임에 직접 이동한 위치는 이전 문단으로 되돌리지 않는다.
+      const root = document.documentElement;
+      if (anchor && window.scrollY === Math.min(anchor.scrollY, root.scrollHeight - root.clientHeight) &&
+          body.contains(anchor.row) && anchor.row.getClientRects().length) {
         window.scrollBy(0, anchor.row.getBoundingClientRect().top - anchor.top);
       }
     }

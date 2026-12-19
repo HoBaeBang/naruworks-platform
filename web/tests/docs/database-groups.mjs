@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+import { foldGroups } from './fold-table.mjs';
 import { viewControls } from './database-views.mjs';
 
 async function checkContrast(tab) {
@@ -115,6 +116,7 @@ export async function databaseGroups(page, mobile, address, step) {
   await select('공용 · 공유 예약', mobile);
   await expect(views(mobile).getByRole('button', { name: '행 요약', exact: true })).toBeVisible();
   await expect(mark('공연', mobile)).toHaveText('규칙 1 · 초록');
+  await foldGroups(mobile, panel(mobile), step);
   await status('공연', '진행 중', mobile);
   await expect(groups().nth(0)).toContainText('예약 합계 12');
   await expect(groups().nth(1)).toContainText('예약 합계 88');
@@ -154,6 +156,8 @@ export async function databaseGroups(page, mobile, address, step) {
   await checkContrast(mobile);
   await mobile.locator('.db-views').evaluate(el => el.scrollIntoView({ block: 'start' }));
   expect(await mobile.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await mobile.locator('.db-scroll').evaluate(el => { el.scrollLeft = el.scrollWidth; });
+  await expect.poll(() => mobile.locator('.db-scroll').evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
   await shot(mobile, 'dark');
   step('숨긴 열과 행은 집계·규칙과 표시 개수에서 제외');
   await open(source);
@@ -164,6 +168,7 @@ export async function databaseGroups(page, mobile, address, step) {
   await submit('행 권한 저장');
   await expect(db).not.toContainText('강연');
   await expect(db.locator('table a')).toHaveCount(2);
+  expect(await db.locator('.db-scroll').evaluate(el => el.scrollLeft)).toBe(0);
   await expect(db.locator('.db-view-tools').first()).toContainText('2 / 2');
   await expect(db.locator('.db-total, .db-color-mark, .db-group')).toHaveCount(0);
   const english = async name => {
@@ -177,6 +182,9 @@ export async function databaseGroups(page, mobile, address, step) {
   await english('Add calculation');
   await expect(db.locator('.db-total')).toContainText('예약 Sum 40');
   await expect(db.locator('.db-group').nth(1)).toContainText('예약 Sum 28');
+  await english('Full table');
+  await db.locator('.db-scroll').evaluate(el => { el.scrollLeft = el.scrollWidth; });
+  expect(await db.locator('.db-scroll').evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
   await press('열 권한');
   await dialog().getByLabel('대상 열').selectOption({ label: '예약' });
   await dialog().getByLabel('열 접근 범위').selectOption('hidden');
@@ -184,5 +192,6 @@ export async function databaseGroups(page, mobile, address, step) {
   await expect(db.getByText(/^Column permissions apply/)).toBeVisible();
   await expect(db.locator('table a')).toHaveCount(2);
   await expect(db).not.toContainText(/예약|Sum|Rule|Average/);
+  expect(await db.locator('.db-scroll').evaluate(el => el.scrollLeft)).toBe(0);
   await expect(db.locator('.db-total, .db-color-mark, .db-group')).toHaveCount(0);
 }

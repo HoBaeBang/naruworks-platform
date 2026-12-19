@@ -805,7 +805,7 @@ button.db-action > span {
   .db-views[data-summary=true] + .db-scroll [data-primary=false] { display: none; }
   .db-scroll .doc-database :is(th, td) { overflow-wrap: anywhere; }
   .db-scroll .doc-database :is(td, th) > :is(button, a, div),
-  .db-scroll .doc-database th:not(:has(button)) { padding-inline: 10px; }
+  .db-scroll .doc-database thead th:not(:has(button)) { padding-inline: 10px; }
   .db-scroll .doc-database a { font-weight: 600; }
   .db-scroll .doc-database a small { flex: none; }
   .db-views[data-summary=true] + .db-scroll thead th:first-child { width: 56%; }
@@ -819,4 +819,34 @@ button.db-action > span {
   .db-inline .db-actions > span > svg:first-child,
   .db-view-tools .chart-create svg { display: none; }
   .db-panel .db-view-tools .drive-btn { padding-inline: 6px; }
+}
+
+/* 그룹·합계의 병합 셀은 기존 너비를 유지하고 행 제목과 제목 머리만 고정한다. */
+.db-table-scroll { isolation: isolate; }
+.db-table-scroll [data-primary] :is(button, a) {
+  scroll-margin-inline-start: var(--db-title-width, 184px);
+}
+.db-table-scroll .doc-database :is(thead th:first-child, .db-row-title) {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+}
+.db-table-scroll .doc-database thead th:first-child { background: var(--nw-bg-sidebar); }
+.db-table-scroll .doc-database tr:not([data-tone]) .db-row-title { background: var(--nw-bg-surface); }
+.db-table-scroll :is(thead th:first-child, .db-row-title)::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 -1px;
+  pointer-events: none;
+  border-inline-end: 1px solid var(--nw-border-subtle);
+  border-bottom: 1px solid var(--nw-border-subtle);
+}
+.db-table-scroll .db-row-title a:focus-visible { outline-offset: -3px; }
+@media (width < 1024px) {
+  .db-table-scroll .doc-database:has(thead th:nth-child(3)) {
+    --db-title-width: clamp(96px, 100cqw - 161px, 184px);
+  }
+  .db-table-scroll .doc-database thead th:first-child { width: var(--db-title-width); }
+  .db-table-scroll .db-row-title a { flex-wrap: wrap; row-gap: 4px; }
+  .db-table-scroll .db-row-title a span { flex: 1 1 44px; min-width: 0; }
 }

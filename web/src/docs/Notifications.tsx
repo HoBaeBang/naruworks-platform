@@ -29,12 +29,14 @@ type Item = {
 type Inbox = { items: Item[]; more: boolean; unread: number; sessionId: string };
 
 export function Notifications({
+  visible,
   documentId,
   pageId,
   view,
   ready,
   rootTitle,
 }: {
+  visible: boolean;
   documentId: string;
   pageId?: string;
   rootTitle: string;
@@ -52,6 +54,7 @@ export function Notifications({
   const path = '/docs/documents/' + documentId + '/notifications';
   const title = label('알림함', 'Notifications');
   const query = useQuery({
+    enabled: visible || open,
     queryKey: ['docs-notifications', documentId, view.sessionId, view.headSeq, offset, open],
     queryFn: async ({ signal }) => {
       const result = await get<Inbox>(

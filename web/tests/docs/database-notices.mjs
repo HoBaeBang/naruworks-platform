@@ -176,6 +176,7 @@ export async function databaseNotices(page, mobile, second, address, step) {
   await expect(notices(second)).toContainText('1');
   await expect(notices(mobile)).toContainText('1');
   step('영문 모바일 다크 모드에서 행 열기와 읽음 동기화');
+  await mobile.keyboard.press('Escape');
   await press('회원 메뉴', mobile);
   const profile = '**/api/v1/account/profile';
   const dark = mobile.waitForResponse(profile);

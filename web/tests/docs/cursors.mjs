@@ -160,8 +160,13 @@ export async function liveCursors(owner, guest, mobile, address, step) {
   }
   const wide = await aligned();
   await guest.setViewportSize({ width: 1100, height: 590 });
+  const compact = await aligned();
+  expect(compact.x).not.toBe(wide.x);
+  // 접힌 도구 모음 아래의 짧은 문서도 실제로 스크롤되게 높이만 더 줄인다.
+  await guest.setViewportSize({ width: 1100, height: 430 });
+  step('도구를 접은 낮은 창에서 좌표와 스크롤 이동 거리 확인');
   const before = await aligned();
-  expect(before.x).not.toBe(wide.x);
+  expect(before.x).toBe(compact.x);
   const distance = await guest.evaluate(() => {
     const initial = scrollY;
     window.scrollBy(0, 50);

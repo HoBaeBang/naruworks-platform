@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useTreeNavigation } from './treeNavigation';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight, Copy, Database, FileText, FolderInput, PanelLeft, Pencil, Plus } from 'lucide-react';
+import { ChevronRight, Copy, Database, FileText, FolderInput, PanelLeft, Pencil, Plus, X } from 'lucide-react';
 import { Modal } from '../Common';
 import { Notifications } from './Notifications';
 import { MyTasks } from './Sprints';
@@ -11,6 +13,7 @@ import './pages.css';
 
 type Task = 'create' | 'database' | 'row' | 'duplicate' | 'rename' | 'move';
 type Props = {
+  pendingNavigation: boolean;
   linked?: boolean;
   documentId: string;
   title: string;
@@ -20,10 +23,9 @@ type Props = {
   clearWarning: () => void;
 };
 
-export function PageTree({ linked, documentId, title, pageId, view, ready, clearWarning }: Props) {
+export function PageTree({ pendingNavigation, linked, documentId, title, pageId, view, ready, clearWarning }: Props) {
   const { i18n, t } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
-  const [open, toggle] = useState(() => !window.matchMedia('(max-width: 900px)').matches);
   const [closed, fold] = useState(new Set<string>());
   const [task, start] = useState<{ kind: Task; seq: number }>();
   const [copyId, setCopyId] = useState<string>();
@@ -44,6 +46,7 @@ export function PageTree({ linked, documentId, title, pageId, view, ready, clear
     children.get(key)!.push(page);
   }
   const selected = index.get(pageId ?? root.id);
+  const navigation = useTreeNavigation(Boolean(selected));
   if (!selected) {
     return (
       <div className="doc-path page-inactive">
@@ -164,12 +167,33 @@ export function PageTree({ linked, documentId, title, pageId, view, ready, clear
   if (task?.kind === 'move') collect(root, 0);
   return (
     <>
-      {open && (
-        <nav className="doc-tree" aria-label={tree}>
-          <strong>{label('페이지', 'Pages')}</strong>
+      <div ref={navigation.dock} className="tree-dock" data-pinned={navigation.wide && navigation.open} />
+      <dialog
+        ref={navigation.dialog}
+        aria-label={tree}
+        className="tree-overlay"
+        onCancel={(event) => {
+          event.preventDefault();
+          navigation.close();
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) navigation.close();
+        }}
+      />
+      {createPortal(
+        <nav id="page-tree" className="doc-tree" aria-label={tree}>
+          <div className="tree-heading">
+            <strong>{label('페이지', 'Pages')}</strong>
+            <button type="button" aria-label={label('페이지 트리 닫기', 'Close page tree')} onClick={navigation.close}>
+              <X size={20} aria-hidden />
+            </button>
+          </div>
+          {!navigation.wide && pendingNavigation && (
+            <p role="alert">{label('변경 사항을 저장한 뒤 페이지를 이동해 주세요.', 'Save your changes before navigating.')}</p>
+          )}
           {!view.checkingColumns && <MyTasks key={Math.max(view.rowSeq, view.columnSeq)}
             documentId={documentId} pages={view.pages} />}
-          {!view.checkingColumns && <Notifications key={[documentId, view.sessionId, view.rowSeq, view.columnSeq].join('-')}
+          {!view.checkingColumns && <Notifications visible={navigation.open} key={[documentId, view.sessionId, view.rowSeq, view.columnSeq].join('-')}
             documentId={documentId} pageId={pageId} rootTitle={title} view={view} ready={ready} />}
           <PageFilter
             key={documentId + view.sessionId}
@@ -181,10 +205,18 @@ export function PageTree({ linked, documentId, title, pageId, view, ready, clear
           >
             <ul>{row(root, 0)}</ul>
           </PageFilter>
-        </nav>
+        </nav>, navigation.host,
       )}
       <div className="doc-path">
-        <button aria-label={tree} title={tree} aria-expanded={open} onClick={() => toggle(!open)}>
+        <button
+          ref={navigation.trigger}
+          aria-label={tree}
+          title={tree}
+          aria-expanded={navigation.open}
+          aria-controls={navigation.open ? 'page-tree' : undefined}
+          aria-haspopup={navigation.wide ? undefined : 'dialog'}
+          onClick={navigation.toggle}
+        >
           <PanelLeft size={17} />
         </button>
         <nav aria-label={label('페이지 경로', 'Page path')}>
@@ -332,7 +364,7 @@ export function PageTree({ linked, documentId, title, pageId, view, ready, clear
                 const next = new Set(closed);
                 path.forEach((p) => next.delete(p.id));
                 fold(next);
-                toggle(true);
+                if (!navigation.open) navigation.toggle();
               }
               if (task.kind === 'move') fold(new Set());
               if (!keepDraft) start(undefined);

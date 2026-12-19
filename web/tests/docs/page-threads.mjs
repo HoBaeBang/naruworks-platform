@@ -26,6 +26,9 @@ export async function pageThreads(owner, guest, address, step) {
   await expect(guest.locator('output')).toHaveText('보기 전용');
   step('루트 댓글 작성 권한과 공백·길이·스크립트 방지');
   await expect(guest.locator('.doc-review strong')).toHaveText('댓글 허용');
+  await click(guest, '문서 도구 더보기');
+  for (const name of ['복원 ZIP', '버전 기록', '회원 공유', '위키로 전환', '보관함과 휴지통'])
+    await expect(button(guest, name)).toHaveCount(0);
   await expect(button(guest, '문서에서 찾기')).toHaveCount(1);
   await shot(guest, 'viewer');
   await open(guest);
@@ -57,6 +60,7 @@ export async function pageThreads(owner, guest, address, step) {
   const route = await link.getAttribute('href');
   await guest.goto(new URL(route, address).href);
   await expect(guest.locator('output')).toHaveText('보기 전용');
+  await click(guest, '문서 도구 더보기');
   await open(guest);
   await open(owner, title + ' · 댓글');
   await expect(dialog().getByText(plain)).toHaveCount(0);
@@ -101,6 +105,7 @@ export async function pageThreads(owner, guest, address, step) {
   await close(owner);
   await guest.reload();
   await expect(guest.locator('output')).toHaveText('보기 전용');
+  await click(guest, '문서 도구 더보기');
   await open(guest);
   await expect(dialog(guest).getByText(answer)).toBeVisible();
   await close(guest);

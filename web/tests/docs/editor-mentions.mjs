@@ -19,6 +19,7 @@ export async function editorMentions(owner, guest, second, address, step) {
   for (const page of [owner, guest, second]) await saved(page);
   step('공유 편집자의 댓글 창에는 개인 멘션만 허용');
   const mobile = dialog(guest);
+  await press(guest, '문서 도구 더보기');
   await press(guest, '댓글');
   await press(mobile, '페이지 구독');
   await expect(button(mobile, '페이지 구독 해제')).toBeVisible();

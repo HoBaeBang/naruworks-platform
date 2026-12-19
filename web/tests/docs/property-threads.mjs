@@ -82,6 +82,7 @@ export async function propertyThreads(owner, guest, address, step) {
   }
   await guest.keyboard.press('Escape');
   await expect(guest.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await enter(guest, 'More document tools');
   await enter(guest, 'Comments');
   await expect(dialog(guest).locator('.thread-filter')).toBeVisible();
   await dialog(guest).getByLabel('Comment on', { exact: true }).selectOption({ label: renamed });

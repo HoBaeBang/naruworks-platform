@@ -120,7 +120,12 @@ export async function pageState(page, guest, other, address, step, shot) {
     await guest.reload();
     await expect(guest.locator('.page-inactive')).toBeVisible();
     await expect(guest.locator('body')).not.toContainText('지하철');
+    if (restore === '복원') await page.setViewportSize({ width: 360, height: 840 });
     await page.getByRole('link', { name: '문서 첫 페이지로 이동' }).click();
+    if (restore === '복원') {
+      await button(page, '문서 도구 더보기').press('Enter');
+      await button(page, '페이지 트리').click();
+    }
     await output(page);
     await expect(link(page, '관람 안내')).toHaveCount(0);
     await expect(link(page, '오시는 길')).toHaveCount(0);
@@ -133,6 +138,7 @@ export async function pageState(page, guest, other, address, step, shot) {
     await expect(link(page, '관람 안내')).toBeVisible();
     await expect(text(guest)).toContainText('지하철', { timeout: 10000 });
     await expect(text(other)).toBeEditable({ timeout: 10000 });
+    if (restore === '복원') await page.setViewportSize({ width: 1360, height: 860 });
     await page.goto(original);
     await output(page);
     await expect(text(page)).toHaveText('미승인 관람 안내');

@@ -59,7 +59,7 @@ const url = 'http://127.0.0.1:' + vite.httpServer.address().port;
 const browser = await chromium.launch();
 let stage = '초기화';
 async function open(cookie, readOnly = false, observe, timezoneId) {
-  const context = await browser.newContext({ locale: 'ko-KR', timezoneId, hasTouch: !!input.treeFilter || !!input.memberViewer || input.wikiSuite || input.presentation || input.databaseMapSuite || input.databaseNoticesSuite || input.databaseScheduledSuite || input.databaseAutomationsSuite || input.databaseRowRepeatSuite || input.databaseRowTemplatesSuite || input.databaseSprintsSuite || input.databaseTasksSuite || input.databaseFeedSuite,
+  const context = await browser.newContext({ locale: 'ko-KR', timezoneId, hasTouch: !!input.guides || !!input.treeFilter || !!input.memberViewer || input.wikiSuite || input.presentation || input.databaseMapSuite || input.databaseNoticesSuite || input.databaseScheduledSuite || input.databaseAutomationsSuite || input.databaseRowRepeatSuite || input.databaseRowTemplatesSuite || input.databaseSprintsSuite || input.databaseTasksSuite || input.databaseFeedSuite,
     ...(input.wikiSuite || input.databaseActionsSuite || input.databaseNoticesSuite || input.databaseScheduledSuite || input.databaseAutomationsSuite || input.databaseRowRepeatSuite || input.databaseRowTemplatesSuite || input.databaseSprintsSuite || input.databaseTasksSuite || input.databaseCalendarSuite ? { timezoneId: cookie === input.owner ? 'Asia/Seoul' : 'America/Los_Angeles' } : {}) });
   const [name, value] = cookie.split('=');
   await context.addCookies([{ name, value, url, httpOnly: true, sameSite: 'Lax' }]);
@@ -293,6 +293,7 @@ async function run() {
   await expect(owner.locator('output')).toHaveText('Saved');
   await expect(owner.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(body).toHaveText(saved.blocks[0].text);
+  await click('More document tools');
   stage = '실제 편집 화면의 저장 중 표시와 응답 유실 복구';
   const resend = [];
   let firstRequest;

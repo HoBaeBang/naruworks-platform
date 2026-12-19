@@ -95,6 +95,7 @@ export async function readership(owner, guest, address, file, member, step, swit
   }
   await expect(owner.locator('html')).toHaveAttribute('data-theme', 'dark');
   await owner.keyboard.press('Escape');
+  await button('More document tools').press('Enter');
   const english = button('Document readership');
   const dismissed = await delayed(english);
   await owner.keyboard.press('Escape');

@@ -29,6 +29,7 @@ export async function pageSubscriptions(owner, guest, second, address, step) {
   await saved();
   for (const page of [guest, second]) await expect(page.locator('output')).toHaveText('보기 전용');
   step('키보드로 구독하고 같은 회원의 다른 기기에 반영');
+  await press(second, '문서 도구 더보기');
   await press(second, '댓글');
   await expect(button(dialog(second), subscribe)).toBeVisible();
   await press(guest, '댓글');

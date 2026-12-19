@@ -210,6 +210,7 @@ export async function presentation(owner, url, { doc, file, member }, step, read
   await expect(owner.locator('output')).toHaveText('Saved');
   await owner.reload();
   await expect(owner.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await button('More document tools').tap();
   await button('Start presentation').tap();
   await expect(count).toHaveText('1 / 2');
   await shot('mobile');
@@ -241,6 +242,7 @@ export async function presentation(owner, url, { doc, file, member }, step, read
   await expect(owner.locator('.doc-block')).toHaveCount(0);
   step('로그아웃 시 발표 화면 제거');
   await owner.reload();
+  await button('More document tools').tap();
   await button('Start presentation').tap();
   await expect(stage).toBeVisible();
   const logout = await owner.request.post(api + '/auth/logout', { headers });

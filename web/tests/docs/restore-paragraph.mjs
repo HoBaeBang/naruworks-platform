@@ -92,6 +92,7 @@ export async function restoreParagraph(owner, guest, address, step) {
   await expect(owner.locator('html')).toHaveAttribute('data-theme', 'dark');
   await owner.keyboard.press('Escape');
   await expect(owner.locator('output')).toHaveText('Saved');
+  await button('More document tools').press('Enter');
   await button('Version history').press('Enter');
   await expect(versions).toHaveCount(5, { timeout: 12000 });
   await chooseOld();

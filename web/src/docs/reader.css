@@ -1,0 +1,115 @@
+.doc-more { display: none; }
+.doc-extra { display: contents; }
+
+/* 편집기와 모달을 다시 만들지 않고, 좁은 창에서만 한 줄로 배치한다. */
+@media (max-width: 900px) {
+  main:has(.doc-layout) {
+    padding: 6px 6px 24px;
+  }
+  .doc-layout,
+  .doc-layout:has(.doc-tree) {
+    grid-template-columns: 44px 44px minmax(0, 1fr) auto auto;
+    gap: 0;
+    padding: 4px 10px 24px;
+    min-height: 65vh;
+    background: var(--nw-bg-surface);
+    box-shadow: var(--lift);
+    border: 1px solid var(--nw-border-subtle);
+    border-radius: 16px;
+    font-size: 14px;
+    align-content: start;
+  }
+  .doc-paper,
+  .doc-tools,
+  .doc-path:not(.page-inactive) { display: contents; }
+  .doc-tree,
+  .doc-path > *,
+  .doc-path.page-inactive,
+  .doc-extra,
+  .doc-content {
+    min-width: 0;
+    grid-column: 1 / -1;
+  }
+  .doc-tree { margin-block: 6px; }
+  .doc-layout .doc-path > button[aria-expanded],
+  .doc-tools > a,
+  .doc-tools > output,
+  .doc-tools > .doc-share,
+  .doc-more {
+    grid-row: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    min-width: 44px;
+    color: var(--nw-text-secondary);
+    border-radius: 10px;
+    font-size: 13px;
+  }
+  .doc-layout .doc-path > button[aria-expanded] { grid-column: 1; }
+  .doc-tools > a { grid-column: 2; }
+  .doc-tools > a span { display: none; }
+  .doc-tools > output {
+    grid-column: 3;
+    overflow-wrap: anywhere;
+    margin: 0;
+    min-inline-size: 0;
+    text-align: center;
+    color: var(--nw-text-muted);
+  }
+  .doc-tools > .doc-share {
+    grid-column: 4;
+    color: var(--nw-accent-text);
+    padding-inline: 10px;
+    margin-right: 4px;
+  }
+  .doc-more { grid-column: 5; }
+  .doc-more[aria-expanded=true],
+  .doc-more:hover,
+  .doc-tools > a:hover {
+    color: var(--nw-accent-text);
+    background: var(--nw-bg-selected);
+  }
+  .doc-layout:not(.tools-open) .doc-path:not(.page-inactive) > :is(nav, div, button:not([aria-expanded])),
+  .doc-layout:not(.tools-open) :is(.doc-extra, .wiki-switch) { display: none; }
+  .doc-layout .doc-path :is(a, button),
+  .doc-extra button,
+  .doc-extra .doc-presence-slot,
+  .doc-content .wiki-action,
+  .doc-content > form > :is(input, button) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .doc-path a { line-height: 28px; }
+  .doc-layout .doc-path > div,
+  .doc-extra {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    margin: 0;
+    gap: 4px;
+  }
+  .doc-extra {
+    padding-block: 6px;
+    border-top: 1px solid var(--nw-border-subtle);
+  }
+  .doc-extra .doc-history { padding: 0; border: none; }
+  .doc-extra .package-download { margin: 0; }
+  .doc-content {
+    margin-top: 4px;
+    padding: 6px 4px 0;
+    border-top: 1px solid var(--nw-border-subtle);
+  }
+  .doc-content > form,
+  .doc-content > .doc-page-title {
+    margin: 0 auto 4px;
+  }
+  .doc-content > form input,
+  .doc-content > .doc-page-title {
+    font-size: clamp(22px, 4vw, 28px);
+  }
+}
+@media (max-width: 479px) {
+  .doc-tools > .doc-share span { display: none; }
+}

@@ -44,6 +44,7 @@ export async function history(page, step, saved) {
   await expect(redo).toBeEnabled();
   await shot('desktop');
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: '문서 도구 더보기' }).click();
   await shot('mobile');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await redo.click();

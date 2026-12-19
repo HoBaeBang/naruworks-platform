@@ -25,6 +25,7 @@ export async function textSuggestions(owner, guest, address, step) {
   await saved();
   await expect(guest.locator('output')).toHaveText('보기 전용');
   step('빈 문단에서도 보기 회원이 커서 삽입 제안 창을 열 수 있음');
+  await click(guest, '문서 도구 더보기');
   await line(guest).click();
   await click(guest, '본문 수정 제안');
   await expect(dialog(guest).getByText('커서에 삽입')).toBeVisible();

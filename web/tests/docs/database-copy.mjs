@@ -107,6 +107,7 @@ export async function databaseCopy(page, address, step, reader, editor) {
   await page.setViewportSize({ width: 390, height: 820 });
   await page.goto(folder);
   await saved();
+  await button('문서 도구 더보기').click();
   await button('페이지 복제').click();
   await expect(confirm).toBeDisabled();
   await dialog.getByRole('radio', { name: /구조만/ }).check();

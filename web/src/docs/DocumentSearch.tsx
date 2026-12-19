@@ -18,10 +18,11 @@ type Props = {
   revision?: string;
   checking?: boolean;
 };
-type Request = { sessionId: string; body: string };
+type SessionGuard = { invalidate: (invalid: true) => void };
+type Request = SessionGuard & { sessionId: string; body: string };
 
 // 검색어와 결과는 쿼리 캐시·주소·저장소에 남기지 않는다. 조건이 바뀌면 결과 컴포넌트도 교체한다.
-function Results({ sessionId, body }: Request) {
+function Results({ sessionId, body, invalidate }: Request) {
   const { i18n, t } = useTranslation();
   const en = i18n.language === 'en';
   const [result, setResult] = useState<Matches | null>();
@@ -47,18 +48,28 @@ function Results({ sessionId, body }: Request) {
           body,
           signal,
         });
+        if (response.status === 401) {
+          signal.throwIfAborted();
+          invalidate(true);
+          return;
+        }
         if (!response.ok) throw new Error();
         const data: Matches = await response.json();
         signal.throwIfAborted();
-        if (data.sessionId !== sessionId) throw new Error();
+        if (data.sessionId !== sessionId) {
+          invalidate(true);
+          return;
+        }
         return data;
       }
       try {
         let data = await load();
+        if (!data) return;
         // 새 제목을 표시하기 전에 다시 조회한다. 지연 중 공유·행 제한이 바뀌면 최신 결과만 쓴다.
         if (data.items.length && JSON.stringify(data.items) !== previous) {
           setResult(undefined);
           data = await load();
+          if (!data) return;
         }
         previous = JSON.stringify(data.items);
         setResult(data);
@@ -87,7 +98,7 @@ function Results({ sessionId, body }: Request) {
       window.removeEventListener('pageshow', recheck);
       window.removeEventListener('pagehide', cancel);
     };
-  }, [body, sessionId]);
+  }, [body, sessionId, invalidate]);
 
   const kinds = {
     document: en ? 'Document' : '문서',
@@ -120,7 +131,19 @@ function Results({ sessionId, body }: Request) {
   );
 }
 
-export function DocumentSearch({ sessionId, documentId, backlinks, revision, checking }: Props) {
+export function DocumentSearch(props: Props) {
+  const { i18n } = useTranslation();
+  const [invalid, invalidate] = useState(false);
+  // 다른 세션으로 검색어를 재전송하지 않도록 입력과 필터, 갱신 타이머까지 함께 폐기한다.
+  if (invalid) return (
+    <p role="status">
+      {i18n.language === 'en' ? 'Check your sign-in status.' : '로그인 상태를 확인해 주세요.'}
+    </p>
+  );
+  return <SearchFields {...props} invalidate={invalidate} />;
+}
+
+function SearchFields({ sessionId, documentId, backlinks, revision, checking, invalidate }: Props & SessionGuard) {
   const { i18n, t } = useTranslation();
   const en = i18n.language === 'en';
   const [scope, setScope] = useState(documentId ? 'body' : 'all');
@@ -186,7 +209,7 @@ export function DocumentSearch({ sessionId, documentId, backlinks, revision, che
       </div>
       {checking ? <p role="status">{t('loading')}</p> :
         !composing && (query || backlinks) && (
-          <Results key={[sessionId, revision, body].join('/')} sessionId={sessionId} body={body} />
+          <Results key={[sessionId, revision, body].join('/')} sessionId={sessionId} body={body} invalidate={invalidate} />
         )}
     </div>
   );

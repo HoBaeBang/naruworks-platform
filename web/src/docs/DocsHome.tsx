@@ -66,6 +66,11 @@ export function DocsHome({
   const [tab, setTab] = useState('recent');
   const stars = tab === 'stars';
   const current = useVerifiedHome(data);
+  if (current === null) return (
+    <section className="docs-home">
+      <p role="status">{label('로그인 상태를 확인해 주세요.', 'Check your sign-in status.')}</p>
+    </section>
+  );
   const documents = !current ? [] : stars
     ? current.documents.filter((doc) => doc.favorite)
     : current.documents.slice(0, 8);
@@ -140,9 +145,7 @@ export function DocsHome({
               {label('도움말', 'Help')} · {title}
             </button>
           </div>
-          {current === null ? (
-            <p role="status">{label('로그인 상태를 확인해 주세요.', 'Check your sign-in status.')}</p>
-          ) : tab === 'search' ? (
+          {tab === 'search' ? (
             <DocumentSearch key={data.sessionId} sessionId={data.sessionId} />
           ) : !current ? (
             <p role="status">{label('권한 확인 중…', 'Checking access…')}</p>

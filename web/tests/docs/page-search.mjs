@@ -63,9 +63,15 @@ export async function guestSearch(guest, url, row, step, shot) {
     json: { ...response, sessionId: crypto.randomUUID() },
   }), { times: 1 });
   await search(guest).fill(text);
-  await expect(tree).toContainText('Could not verify access');
+  await expect(tree).toContainText('Check your sign-in status');
   await expect(hits(guest)).toHaveCount(0);
+  await expect(tree.locator('.document-search')).toHaveCount(0);
+  await button(tree, 'Titles').click();
+  await button(tree, 'Body').click();
+  await expect(search(guest)).toHaveValue('');
+  await expect(tree.getByLabel('Result type')).toHaveValue('');
   await tree.getByLabel('Result type').selectOption('row');
+  await search(guest).fill(text);
   await expect(hits(guest)).toContainText(row.title);
   await shot(guest, 'body-mobile');
   await button(tree, 'Titles').click();
@@ -112,13 +118,17 @@ export async function guestSearch(guest, url, row, step, shot) {
       await button(home, 'Recent documents').click();
       await expect(recent.getByRole('link')).toHaveCount(0);
       step('홈 회원이 바뀐 응답 차단');
+      let firstVisit = false;
       await home.route('**/api/v1/docs/home', route => route.fulfill({ json: {
-        sessionId: crypto.randomUUID(), firstVisit: false,
+        sessionId: crypto.randomUUID(), firstVisit,
         documents: [{ id: crypto.randomUUID(), title: '다른 회원의 문서', favorite: true }],
       } }));
-      await home.reload();
-      await expect(home.locator('.docs-home')).toContainText('Check your sign-in status');
-      await expect(home.locator('body')).not.toContainText('다른 회원의 문서');
+      for (firstVisit of [false, true]) {
+        await home.reload();
+        await expect(home.locator('.docs-home')).toContainText('Check your sign-in status');
+        await expect(home.locator('.docs-home button, .docs-recents, .docs-welcome, .document-search')).toHaveCount(0);
+        await expect(home.locator('body')).not.toContainText('다른 회원의 문서');
+      }
       await home.close();
     },
   };

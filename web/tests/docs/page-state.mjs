@@ -129,12 +129,14 @@ export async function pageState(page, guest, other, address, step, shot) {
     await output(page);
     await expect(link(page, '관람 안내')).toHaveCount(0);
     await expect(link(page, '오시는 길')).toHaveCount(0);
+    if (restore === '복원') await page.keyboard.press('Escape');
     await button(page, '보관함과 휴지통').click();
     const dialog = page.getByRole('dialog');
     if (restore === '복원') await shot('restore');
     await button(dialog, '관람 안내 ' + restore).click();
     await button(dialog, restore).click();
     await output(page);
+    if (restore === '복원') await button(page, '페이지 트리').click();
     await expect(link(page, '관람 안내')).toBeVisible();
     await expect(text(guest)).toContainText('지하철', { timeout: 10000 });
     await expect(text(other)).toBeEditable({ timeout: 10000 });

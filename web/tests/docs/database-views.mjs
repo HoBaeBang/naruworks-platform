@@ -35,7 +35,8 @@ export function viewControls(page) {
   const source = '전시 준비';
   const host = '업무 목록';
   const saved = (tab = page) => expect(tab.locator('output')).toHaveText('저장됨');
-  const dialog = (tab = page) => tab.getByRole('dialog');
+  // 탐색 창 위에 열린 작업·알림 대화상자만 조작한다.
+  const dialog = (tab = page) => tab.getByRole('dialog').and(tab.locator(':not(.tree-overlay)'));
   const panel = (tab = page) => tab.locator('.db-panel').filter({ has: views(tab) });
   const views = (tab = page) => tab.getByRole('group', { name: source + ' 표 보기' });
   const table = (tab = page) => panel(tab).getByRole('table');

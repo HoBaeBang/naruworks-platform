@@ -763,6 +763,8 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
               readOnly={!doc.isOwner || rename.isPending}
               onChange={(e) => {
                 dirtyTitle.current = e.target.value.trim() !== doc.title;
+                if (!dirtyTitle.current && state === '저장됨' && warning === 'pending')
+                  warn(undefined);
                 set(e.target.value);
               }}
             />
@@ -858,49 +860,52 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
     </section>
   );
   return (
-    <div
-      className={expanded ? 'doc-layout tools-open' : 'doc-layout'}
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape' || event.nativeEvent.isComposing || !expanded ||
-            event.defaultPrevented || !more.current?.offsetWidth ||
-            !event.currentTarget.contains(event.target as Node) ||
-            !((event.target as Element).closest('.doc-more,.doc-extra,.doc-path,.wiki-switch')))
-          return;
-        event.preventDefault();
-        expand(false);
-        more.current.focus();
-      }}
-    >
-      {doc && pages && (!inactive || doc.isOwner) && (
-        <button
-          ref={more}
-          className="doc-more"
-          type="button"
-          aria-label={label('문서 도구 더보기', 'More document tools')}
-          aria-expanded={expanded}
-          onMouseDown={(event) => {
-            // 선택한 구절에 댓글이나 제안을 달 수 있게 선택 영역을 보존한다.
-            if (root.current?.contains(window.getSelection()?.anchorNode ?? null)) event.preventDefault();
-          }}
-          onClick={() => expand(!expanded)}
-        >
-          <Ellipsis size={20} aria-hidden />
-        </button>
-      )}
-      {doc && pages && (
-        <PageTree
-          linked={Boolean(linked)}
-          documentId={id}
-          title={doc.title}
-          pageId={pageId}
-          view={pages}
-          ready={
-            synced && (state === '저장됨' || state === '보기 전용') && draft.trim() === doc.title
-          }
-          clearWarning={() => warn(undefined)}
-        />
-      )}
-      {paper}
+    <div className="doc-workspace">
+      <div
+        className={expanded ? 'doc-layout tools-open' : 'doc-layout'}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || event.nativeEvent.isComposing || !expanded ||
+              event.defaultPrevented || !more.current?.offsetWidth ||
+              !event.currentTarget.contains(event.target as Node) ||
+              !((event.target as Element).closest('.doc-more,.doc-extra,.doc-path,.wiki-switch')))
+            return;
+          event.preventDefault();
+          expand(false);
+          more.current.focus();
+        }}
+      >
+        {doc && pages && (!inactive || doc.isOwner) && (
+          <button
+            ref={more}
+            className="doc-more"
+            type="button"
+            aria-label={label('문서 도구 더보기', 'More document tools')}
+            aria-expanded={expanded}
+            onMouseDown={(event) => {
+              // 선택한 구절에 댓글이나 제안을 달 수 있게 선택 영역을 보존한다.
+              if (root.current?.contains(window.getSelection()?.anchorNode ?? null)) event.preventDefault();
+            }}
+            onClick={() => expand(!expanded)}
+          >
+            <Ellipsis size={20} aria-hidden />
+          </button>
+        )}
+        {doc && pages && (
+          <PageTree
+            pendingNavigation={warning === 'pending'}
+            linked={Boolean(linked)}
+            documentId={id}
+            title={doc.title}
+            pageId={pageId}
+            view={pages}
+            ready={
+              synced && (state === '저장됨' || state === '보기 전용') && draft.trim() === doc.title
+            }
+            clearWarning={() => warn(undefined)}
+          />
+        )}
+        {paper}
+      </div>
     </div>
   );
 }

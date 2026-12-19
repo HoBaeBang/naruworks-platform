@@ -1,3 +1,4 @@
+import { adaptiveTree } from './adaptive-tree.mjs';
 import { expect } from '@playwright/test';
 
 export async function gettingStarted(page, mobile, url, step) {
@@ -112,9 +113,10 @@ export async function gettingStarted(page, mobile, url, step) {
   await expect(button('찾기 및 바꾸기')).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(more).toBeFocused();
-  await page.setViewportSize({ width: 900, height: 616 });
+  await adaptiveTree(page, step, shot, checkReader);
+  await page.setViewportSize({ width: 1199, height: 616 });
   await expect(more).toBeVisible();
-  await page.setViewportSize({ width: 901, height: 616 });
+  await page.setViewportSize({ width: 1200, height: 616 });
   await expect(more).toHaveCount(0);
   await expect(tools).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 1024 });

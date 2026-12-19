@@ -179,6 +179,7 @@ export async function databaseSprints(page, mobile, address, step) {
   await press('내 작업', mobile);
   await expect(dialog(mobile).getByRole('link')).toHaveCount(0);
   await mobile.keyboard.press('Escape');
+  await mobile.keyboard.press('Escape');
   await press('행 권한');
   await dialog().getByLabel('대상 행').selectOption({ label: '1 · ' + first });
   await dialog().getByLabel('행 접근 범위').selectOption('hidden');

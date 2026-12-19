@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
@@ -15,7 +15,7 @@ import {
   Users,
 } from 'lucide-react';
 import { ApiError, change, get } from '../api';
-import { Feedback } from '../Common';
+import { Feedback, Modal } from '../Common';
 import { ReadingLinkButton } from './ReadingLink';
 import { ReadershipButton } from './Readership';
 import { VersionsButton } from './Versions';
@@ -156,7 +156,8 @@ function Folders({
     </section>
   );
 }
-function Create({ scope }: { scope: Scope }) {
+type QuickCreate = { close: () => void; canLeave: () => boolean };
+function Create({ scope, quick }: { scope: Scope; quick?: QuickCreate }) {
   const { t, label, title, location, error, english } = useLabels();
   const [enteredTitle, setTitle] = useState<string>();
   const [template, selectTemplate] = useState<Template>();
@@ -175,6 +176,7 @@ function Create({ scope }: { scope: Scope }) {
   const [picking, pick] = useState<{ guide: boolean; copyId?: string }>();
   const [copy, setCopy] = useState<string>();
   const home = useQuery({
+    enabled: !quick,
     refetchInterval: 10_000,
     refetchOnWindowFocus: 'always',
     queryKey: ['docs-home', scope.sessionId],
@@ -226,13 +228,13 @@ function Create({ scope }: { scope: Scope }) {
         ['DOCS_ALREADY_STARTED', 'DOCUMENT_UNAVAILABLE'].includes(err.code)
       ) {
         pick(undefined);
-        void home.refetch();
+        if (!quick) void home.refetch();
         void folder.refetch();
       }
     },
     onSuccess: (doc) => {
       void client.invalidateQueries({ queryKey: ['drive', scope.sessionId] });
-      navigate('/docs/' + doc.documentId, { replace: true });
+      if (!quick) navigate('/docs/' + doc.documentId, { replace: true });
     },
   });
   function start(folderId: string | null, copyId?: string) {
@@ -247,20 +249,33 @@ function Create({ scope }: { scope: Scope }) {
     if (problem instanceof ApiError && problem.code === 'DOCUMENT_UNAVAILABLE')
       void client.invalidateQueries({ queryKey: ['catalog', scope.sessionId] });
   }, [client, problem, scope.sessionId]);
+  const display = (content: ReactNode) => quick
+    ? createPortal(
+        <Modal
+          title={label('새 문서', 'New document')}
+          close={() => {
+            if (!submitting.current && !update.isPending) quick.close();
+          }}
+        >
+          {content}
+        </Modal>,
+        document.body,
+      )
+    : content;
   if (
     [folder.error, home.error].some(
       (e) => e instanceof ApiError && e.code === 'DOCUMENT_UNAVAILABLE',
     )
   )
-    return <Feedback text={t('denied')} />;
-  if (folder.isPending || home.isPending) return <Feedback text={t('loading')} />;
+    return display(<Feedback text={t('denied')} />);
+  if (folder.isPending || (!quick && home.isPending)) return display(<Feedback text={t('loading')} />);
   if (home.isError)
-    return <Feedback text={t('files.listError')} retry={() => void home.refetch()} />;
+    return display(<Feedback text={t('files.listError')} retry={() => void home.refetch()} />);
   if (folder.isError)
-    return <Feedback text={t('files.listError')} retry={() => void folder.refetch()} />;
-  return (
-    <div className={picking ? 'doc-start' : 'doc-start with-templates'}>
-      {!picking && (
+    return display(<Feedback text={t('files.listError')} retry={() => void folder.refetch()} />);
+  return display(
+    <div className={quick ? 'doc-start doc-quick' : picking ? 'doc-start' : 'doc-start with-templates'}>
+      {!quick && home.data && !picking && (
         <DocsHome
           copy={copy}
           setCopy={setCopy}
@@ -292,12 +307,15 @@ function Create({ scope }: { scope: Scope }) {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!name.trim() || submitting.current) return;
+            if (!name.trim() || submitting.current || (quick && !quick.canLeave())) return;
             submitting.current = true;
-            create.mutate(undefined);
+            // 원본 권한이 사라져 창이 닫힌 뒤 도착한 생성 응답은 이동에 사용하지 않는다.
+            create.mutate(undefined, quick ? {
+              onSuccess: (doc) => navigate('/docs/' + doc.documentId),
+            } : undefined);
           }}
         >
-          <h1>{label('새 문서', 'New document')}</h1>
+          {!quick && <h1>{label('새 문서', 'New document')}</h1>}
           {template && (
             <div className="template-choice">
               <span>{template.title}</span>
@@ -310,6 +328,7 @@ function Create({ scope }: { scope: Scope }) {
             {title}
             <input
               ref={titleInput}
+              autoFocus={Boolean(quick)}
               value={name}
               onChange={(e) => setTitle(e.target.value)}
               disabled={create.isPending}
@@ -345,12 +364,14 @@ function Create({ scope }: { scope: Scope }) {
                 )}
           </p>
           <div className="drive-controls">
-            {!create.isPending && (
+            {!create.isPending && (quick ? (
+              <button className="drive-btn" type="button" onClick={quick.close}>{t('files.cancel')}</button>
+            ) : (
               <Link className="drive-btn" to="/">
                 {t('files.cancel')}
               </Link>
-            )}
-            <button className="drive-btn primary" disabled={!name.trim() || create.isPending}>
+            ))}
+            <button className="drive-btn primary" disabled={!name.trim() || create.isPending || (quick && !quick.canLeave())}>
               {template
                 ? label('템플릿으로 만들기', 'Create from template')
                 : label('문서 만들기', 'Create document')}
@@ -359,7 +380,7 @@ function Create({ scope }: { scope: Scope }) {
           </div>
         </form>
       )}
-      {!picking && (
+      {!quick && !picking && (
         <Templates
           scope={scope}
           selected={template?.id}
@@ -453,6 +474,7 @@ function PackageDownload({
 }
 function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: string }) {
   const [expanded, expand] = useState(false);
+  const [creating, createDocument] = useState(false);
   const more = useRef<HTMLButtonElement>(null);
   const [sharing, share] = useState(false);
   const [generation, restart] = useState(0);
@@ -476,6 +498,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   useEffect(() => {
     let active = true;
     expand(false);
+    createDocument(false);
     share(false);
     setConflict(undefined);
     showHistory(undefined);
@@ -497,6 +520,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         report(s);
         if (s === '저장됨') warn((w) => (w === 'pending' ? undefined : w));
         if (s === '연결 종료') {
+          createDocument(false);
           setConflict(undefined);
           share(false);
           expand(false);
@@ -591,6 +615,10 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
     synced && pages?.canEdit && pages.headSeq === seq && !pages.checkingColumns &&
     state === '저장됨' && !rename.isPending && draft === doc?.title &&
     !database && !conflict && presentation?.canStart()
+  );
+  const canLeave = () => Boolean(
+    synced && pages && !pages.checkingColumns && !rename.isPending &&
+    (state === '저장됨' || state === '보기 전용') && draft.trim() === doc?.title && pages.canLeave()
   );
   const paper = (
     <section className="doc-paper">
@@ -892,6 +920,10 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         )}
         {doc && pages && (
           <PageTree
+            newDocument={() => {
+              if (!canLeave()) return warn('pending');
+              createDocument(true);
+            }}
             pendingNavigation={warning === 'pending'}
             linked={Boolean(linked)}
             documentId={id}
@@ -905,6 +937,9 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
           />
         )}
         {paper}
+        {creating && doc && pages && !inactive && (
+          <Create scope={scope} quick={{ close: () => createDocument(false), canLeave }} />
+        )}
       </div>
     </div>
   );

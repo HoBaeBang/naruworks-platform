@@ -188,9 +188,9 @@ export async function databaseNotices(page, mobile, second, address, step) {
   expect((await english).ok()).toBe(true);
   await expect(mobile.locator('output')).toHaveText('Saved');
   await mobile.keyboard.press('Escape');
-  if (!(await mobile.getByRole('button', { name: 'Notifications', exact: true }).isVisible()))
-    await mobile.locator('.doc-path button[aria-expanded]').first().tap();
-  await mobile.getByRole('button', { name: 'Notifications', exact: true }).tap();
+  await mobile.getByRole('navigation', { name: 'Document navigation' })
+    .getByRole('button', { name: 'Notifications', exact: true }).tap();
+  await expect(mobile.locator('.tree-overlay:modal')).toHaveCount(0);
   await expect(dialog(mobile)).toContainText('Unread in this document · 1');
   await expect(dialog(mobile)).toContainText('Date reached');
   expect(await dialog(mobile).evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true);

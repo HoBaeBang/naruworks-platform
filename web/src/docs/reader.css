@@ -111,3 +111,64 @@
 @media (max-width: 479px) {
   .doc-tools > .doc-share span { display: none; }
 }
+
+/* 마지막 문단과 공통 푸터를 탐색 막대 위로 스크롤할 수 있게 한다. */
+html:has(.doc-mobile-nav) {
+  scroll-padding-bottom: var(--doc-nav-inset, 65px);
+}
+.shell:has(.doc-mobile-nav) { padding-bottom: var(--doc-nav-inset, 65px); }
+.doc-mobile-nav {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 2px;
+  padding: 5px max(4px, env(safe-area-inset-right))
+    calc(5px + env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
+  border-top: 1px solid var(--nw-border-subtle);
+  background: var(--nw-bg-surface);
+  color: var(--nw-text-secondary);
+  box-shadow: 0 -4px 16px #112a5008;
+}
+.doc-mobile-nav button {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+  min-height: 52px;
+  min-width: 44px;
+  font-size: 12px;
+  line-height: 1.25;
+  font-weight: 600;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.doc-mobile-nav button:last-child {
+  background: var(--nw-bg-selected);
+  color: var(--nw-accent-text);
+}
+.doc-mobile-nav button:is(:hover, :active) { background: var(--nw-bg-hover); }
+.doc-mobile-nav button:focus-visible { outline-offset: -2px; }
+.doc-mobile-nav[hidden],
+body:has(dialog[open], .inline-tools, .block-menu, .doc-find, .doc-body.selecting,
+  .doc-workspace :is(input, textarea, [contenteditable=true]):focus) .doc-mobile-nav {
+  display: none;
+}
+.tree-scope {
+  color: var(--nw-text-muted);
+  margin: 12px 2px 4px;
+  font-size: 13px;
+}
+.doc-start.doc-quick {
+  border: none;
+  padding: 0;
+  width: 100%;
+  box-shadow: none;
+}
+.doc-quick button { min-height: 44px; }
+.doc-quick .drive-controls { flex-wrap: wrap; }
+.doc-quick .drive-btn { padding-inline: 10px; }
+.doc-quick .doc-folders h1 { font-size: 18px; }

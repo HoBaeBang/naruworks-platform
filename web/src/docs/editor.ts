@@ -109,6 +109,7 @@ export type PageControls = ReviewAccess & {
   isOwner: boolean;
   canManagePages: boolean;
   pageState: PageState;
+  canLeave: () => boolean;
   inactivePages: Page[];
   pages: Page[];
   canEdit: boolean;
@@ -1430,6 +1431,7 @@ export function mountEditor(
       canSuggest: snapshot.canSuggest,
       canManagePages,
       pageState: snapshot.pageState ?? 'active',
+      canLeave: () => viewReady(snapshot.headSeq),
       inactivePages: snapshot.inactivePages ?? [],
       pages: snapshot.pages ?? [],
       canEdit,

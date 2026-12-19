@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +29,7 @@ type Item = {
 type Inbox = { items: Item[]; more: boolean; unread: number; sessionId: string };
 
 export function Notifications({
+  shortcut,
   visible,
   documentId,
   pageId,
@@ -36,6 +37,7 @@ export function Notifications({
   ready,
   rootTitle,
 }: {
+  shortcut: Ref<() => void>;
   visible: boolean;
   documentId: string;
   pageId?: string;
@@ -51,6 +53,12 @@ export function Notifications({
   const [error, fail] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
+  function openInbox() {
+    move(0);
+    fail(false);
+    show(true);
+  }
+  useImperativeHandle(shortcut, () => openInbox, []);
   const path = '/docs/documents/' + documentId + '/notifications';
   const title = label('알림함', 'Notifications');
   const query = useQuery({
@@ -133,11 +141,7 @@ export function Notifications({
       <button
         className="doc-my-tasks"
         aria-label={title}
-        onClick={() => {
-          move(0);
-          fail(false);
-          show(true);
-        }}
+        onClick={openInbox}
       >
         <Bell size={17} aria-hidden />
         {title}

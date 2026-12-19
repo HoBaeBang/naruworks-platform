@@ -45,6 +45,7 @@ type Command =
   | { action: 'format'; anchor: TextAnchor; format: SuggestedFormat }
   | { action: 'delete'; anchor: TextAnchor }
   | { action: 'decide'; suggestionId: string; baseSeq: number; accept: boolean };
+type SuggestionRequest = Command & { changeId: string };
 
 function useLabel() {
   const en = useTranslation().i18n.language === 'en';
@@ -76,12 +77,44 @@ export function SuggestionButton(props: Props) {
       {panel &&
         createPortal(
           <Modal title={title} close={close}>
-            <Panel {...props} draft={panel.draft} clear={clear} jump={jump} />
+            <Panel
+              key={[
+                props.sessionId,
+                props.documentId,
+                props.pageId,
+                props.selectable,
+                props.editor,
+              ].join(':')}
+              {...props}
+              draft={panel.draft}
+              clear={clear}
+              jump={jump}
+            />
           </Modal>,
           document.body,
         )}
     </>
   );
+}
+
+function useSuggestionDraft(view: ThreadView, draft?: TextAnchor) {
+  // 문단 객체는 실시간으로 갱신되므로 처음 선택한 시점의 불변 본문과 서식을 보관한다.
+  const [original] = useState(() => {
+    const p = draft && matchAnchor(view, draft);
+    return p && { doc: p.view.state.doc, kind: p.row.dataset.kind, parent: p.parentId };
+  });
+  const [mode, choose] = useState(draft?.quote ? 'after' : 'before');
+  const [text, set] = useState('');
+  const [format, setFormat] = useState<SuggestedFormat>({ kind: 'bold', remove: false });
+  const anchor = draft && view.seq !== undefined ? { ...draft, baseSeq: view.seq } : undefined;
+  const p = anchor && matchAnchor(view, anchor);
+  const unchanged =
+    p &&
+    original &&
+    original.parent === p.parentId &&
+    original.kind === p.row.dataset.kind &&
+    original.doc.eq(p.view.state.doc);
+  return { anchor: unchanged ? anchor : undefined, mode, choose, text, set, format, setFormat };
 }
 
 function Panel(
@@ -93,6 +126,7 @@ function Panel(
     '/docs/documents/' + documentId + '/suggestions' + (pageId ? '?pageId=' + pageId : '');
   const listPath = path + (pageId ? '&' : '?') + 'includeFormatting=true';
   const [history, setHistory] = useState(false);
+  const form = useSuggestionDraft(props, draft);
   const queryKey = ['docs-suggestions', sessionId, path, seq, !!props.selectable, props.editor];
   const client = useQueryClient();
   const query = useQuery({
@@ -110,9 +144,9 @@ function Panel(
       return result;
     },
   });
-  const pending = useRef<{ command: string; changeId: string } | undefined>(undefined);
+  const pending = useRef<{ proposal?: SuggestionRequest; decision?: SuggestionRequest }>({});
   const update = useMutation({
-    mutationFn: async (body: Command & { changeId: string }) => {
+    mutationFn: async (body: SuggestionRequest) => {
       await change(sessionId, path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -122,17 +156,33 @@ function Panel(
     gcTime: 0,
     retry: (count, error) => count === 0 && !(error instanceof ApiError),
     onSettled: () => client.invalidateQueries({ queryKey: ['docs-suggestions', sessionId, path] }),
+    onError: (error, body) => {
+      // 서버가 오래된 순번을 거절했다면 다음 시도는 현재 순번에서 시작한다.
+      if (error instanceof ApiError && error.status === 409 && body.action !== 'decide')
+        pending.current.proposal = undefined;
+    },
     onSuccess: (_, body) => {
-      pending.current = undefined;
+      delete pending.current[body.action === 'decide' ? 'decision' : 'proposal'];
       if (body.action !== 'decide') clear();
     },
   });
   function send(body: Command) {
     if (update.isPending) return;
-    const command = JSON.stringify(body);
-    if (pending.current?.command !== command)
-      pending.current = { command, changeId: crypto.randomUUID() };
-    update.mutate({ ...body, changeId: pending.current.changeId });
+    const key = body.action === 'decide' ? 'decision' : 'proposal';
+    const last = pending.current[key];
+    // 응답이 유실된 동안 다른 문단이 바뀌어도 원래 순번과 변경 번호를 함께 재전송한다.
+    if (last) {
+      const retry = { ...body, changeId: last.changeId };
+      if (retry.action !== 'decide' && last.action !== 'decide')
+        retry.anchor = { ...retry.anchor, baseSeq: last.anchor.baseSeq };
+      if (JSON.stringify(retry) === JSON.stringify(last)) {
+        update.mutate(last);
+        return;
+      }
+    }
+    const request = { ...body, changeId: crypto.randomUUID() };
+    pending.current[key] = request;
+    update.mutate(request);
   }
 
   const result = query.isError ? undefined : query.data;
@@ -172,8 +222,14 @@ function Panel(
       {!history &&
         (create ? (
           draft ? (
-            matchAnchor(props, draft) ? (
-              <Compose draft={draft} view={props} disabled={update.isPending} send={send} />
+            form.anchor ? (
+              <Compose
+                form={form}
+                draft={form.anchor}
+                view={props}
+                disabled={update.isPending}
+                send={send}
+              />
             ) : (
               <p role="status">
                 {l(
@@ -195,10 +251,15 @@ function Panel(
         ))}
       {update.isError && (
         <p role="alert">
-          {l(
-            '저장하지 못했습니다. 최신 본문과 권한을 확인하세요.',
-            'Could not save. Check the latest text and access.',
-          )}
+          {update.error instanceof ApiError
+            ? l(
+                '저장하지 못했습니다. 최신 본문과 권한을 확인하세요.',
+                'Could not save. Check the latest text and access.',
+              )
+            : l(
+                '저장 결과를 확인하지 못했습니다. 제안 목록을 확인하고 이 창에서 다시 시도하세요.',
+                'Save status unknown. Check the suggestions and retry in this window.',
+              )}
         </p>
       )}
       {update.isSuccess && (
@@ -313,21 +374,21 @@ function Preview({
 }
 
 function Compose({
+  form,
   draft,
   view,
   send,
   disabled,
 }: {
+  form: ReturnType<typeof useSuggestionDraft>;
   draft: TextAnchor;
   view: ThreadView;
   send: (body: Command) => void;
   disabled: boolean;
 }) {
   const l = useLabel();
-  const [mode, choose] = useState(draft.quote ? 'after' : 'before');
-  const [text, set] = useState('');
+  const { mode, choose, text, set, format, setFormat } = form;
   const remove = mode === 'delete';
-  const [format, setFormat] = useState<SuggestedFormat>({ kind: 'bold', remove: false });
   const formatting = mode === 'format';
   const marks = matchAnchor(view, draft)?.marks ?? [];
   const unchanged = formatting && !changesFormat(draft, marks, format);

@@ -7,13 +7,15 @@ import { Modal } from '../Common';
 import { Notifications } from './Notifications';
 import { MyTasks } from './Sprints';
 import { PageFilter } from './PageFilter';
+import { DocumentSearch } from './DocumentSearch';
 import { MobileInput } from './MobileInput';
 import type { HistoryControls } from './history';
 import { PageActions } from './PageActions';
 import type { Page, PageControls } from './editor';
 import './pages.css';
 
-function MobileNavigation({ navigation, inbox, newDocument }: {
+function MobileNavigation({ navigation, inbox, newDocument, search }: {
+  search: () => void;
   navigation: ReturnType<typeof useTreeNavigation>;
   inbox: () => void;
   newDocument: () => void;
@@ -56,7 +58,7 @@ function MobileNavigation({ navigation, inbox, newDocument }: {
       <button type="button" aria-haspopup="dialog" onClick={e => navigation.fromBar(e.currentTarget, false)}>
         <FileText size={20} aria-hidden />{label('문서', 'Docs')}
       </button>
-      <button type="button" aria-haspopup="dialog" onClick={e => navigation.fromBar(e.currentTarget, true)}>
+      <button type="button" aria-haspopup="dialog" onClick={e => { search(); navigation.fromBar(e.currentTarget, true); }}>
         <Search size={20} aria-hidden />{label('검색', 'Search')}
       </button>
       <button type="button" aria-haspopup="dialog" onClick={inbox}>
@@ -88,6 +90,7 @@ export function PageTree({ rowSlot, mobileHistory, newDocument, pendingNavigatio
   const { i18n, t } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
   const openInbox = useRef<() => void>(null);
+  const [mode, setMode] = useState('title');
   const [closed, fold] = useState(new Set<string>());
   const [task, start] = useState<{ kind: Task; seq: number }>();
   const [copyId, setCopyId] = useState<string>();
@@ -236,7 +239,12 @@ export function PageTree({ rowSlot, mobileHistory, newDocument, pendingNavigatio
   return (
     <>
       {!navigation.wide && !view.checkingColumns && (
-        <MobileNavigation navigation={navigation} inbox={() => openInbox.current?.()} newDocument={newDocument} />
+        <MobileNavigation
+          navigation={navigation}
+          inbox={() => openInbox.current?.()}
+          newDocument={newDocument}
+          search={() => { if (mode === 'backlinks') setMode('title'); }}
+        />
       )}
       {!navigation.wide && !view.checkingColumns && view.canEdit && mobileHistory && (
         <MobileInput input={view.input} undo={mobileHistory.undo} />
@@ -269,19 +277,41 @@ export function PageTree({ rowSlot, mobileHistory, newDocument, pendingNavigatio
             documentId={documentId} pages={view.pages} />}
           {!view.checkingColumns && <Notifications shortcut={openInbox} visible={navigation.open} key={[documentId, view.sessionId, view.rowSeq, view.columnSeq].join('-')}
             documentId={documentId} pageId={pageId} rootTitle={title} view={view} ready={ready} />}
-          {!navigation.wide && (
+          <div className="search-modes" role="group" aria-label={label('검색 범위', 'Search in')}>
+            {[
+              ['title', label('제목', 'Titles')],
+              ['body', label('본문', 'Body')],
+              ['backlinks', label('역링크', 'Backlinks')],
+            ].map(([value, name]) => (
+              <button key={value} type="button" aria-pressed={mode === value} onClick={() => setMode(value)}>
+                {name}
+              </button>
+            ))}
+          </div>
+          {mode === 'title' && !navigation.wide && (
             <p className="tree-scope">{label('현재 문서의 하위 제목만 검색합니다.', 'Search subpage titles in this document only.')}</p>
           )}
-          <PageFilter
-            key={documentId + view.sessionId}
-            root={root}
-            current={current}
-            branches={children}
-            href={href}
-            checking={Boolean(view.checkingColumns) || !ready}
-          >
-            <ul>{row(root, 0)}</ul>
-          </PageFilter>
+          {mode !== 'title' ? (
+            <DocumentSearch
+              key={documentId + view.sessionId + mode}
+              documentId={documentId}
+              sessionId={view.sessionId}
+              revision={[view.headSeq, view.columnSeq, view.rowSeq].join('/')}
+              backlinks={mode === 'backlinks'}
+              checking={!navigation.open || Boolean(view.checkingColumns) || !ready}
+            />
+          ) : (
+            <PageFilter
+              key={documentId + view.sessionId}
+              root={root}
+              current={current}
+              branches={children}
+              href={href}
+              checking={Boolean(view.checkingColumns) || !ready}
+            >
+              <ul>{row(root, 0)}</ul>
+            </PageFilter>
+          )}
         </nav>, navigation.host,
       )}
       <div className="doc-path">

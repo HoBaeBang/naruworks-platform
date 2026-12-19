@@ -65,12 +65,23 @@ export async function pageSubscriptions(owner, guest, second, address, step) {
   await press(guest, '새 문서');
   const other = '전시 비품 목록';
   await dialog(guest).locator('input').fill(other);
-  const created = guest.waitForResponse('**/api/v1/docs/documents');
+  const created = guest.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' && response.url().endsWith('/api/v1/docs/documents'),
+  );
   await press(dialog(guest), '문서 만들기');
-  expect((await created).ok()).toBe(true);
-  await expect(guest.getByLabel('문서 제목')).toHaveValue(other);
-  await saved(guest);
-  const destination = guest.url();
+  const creation = await created;
+  expect(creation.ok()).toBe(true);
+  const { documentId } = await creation.json();
+  const destination = new URL('/docs/' + documentId, address).href;
+  const expectOtherDocument = async () => {
+    // 생성 응답 직후에는 원래 편집기와 생성 창에 ‘문서 제목’ 입력란이 하나씩 있다.
+    await expect(guest).toHaveURL(destination);
+    await expect(dialog(guest)).toHaveCount(0);
+    await expect(guest.getByLabel('문서 제목')).toHaveValue(other);
+    await saved(guest);
+  };
+  await expectOtherDocument();
   await guest.setViewportSize({ width: 1360, height: 960 });
   await guest.goBack();
   await expect(guest).toHaveURL(address);
@@ -110,8 +121,7 @@ export async function pageSubscriptions(owner, guest, second, address, step) {
   await button(inbox, '댓글 열기').first().press('Enter');
   await expect.poll(() => Boolean(complete)).toBe(true);
   await guest.goForward();
-  await expect(guest.getByLabel('문서 제목')).toHaveValue(other);
-  await saved(guest);
+  await expectOtherDocument();
   await complete();
   await expect(dialog(second)).toContainText('Unread in this document · 1');
   await press(guest, '알림함');

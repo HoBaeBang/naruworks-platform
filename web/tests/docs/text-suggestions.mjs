@@ -35,6 +35,15 @@ export async function textSuggestions(owner, guest, address, step) {
   await expect(line(guest)).toHaveText(text);
   const panel = dialog(guest);
   const review = dialog(owner);
+  const publishedVersions = async () => {
+    await saved();
+    await click(owner, '버전 기록');
+    await expect(review.locator('.version-head')).toContainText('발행 완료', { timeout: 12000 });
+    return review.locator('ol button');
+  };
+  step('전체 복원 전 첫 문단이 저장된 발행본 확인');
+  const prior = await (await publishedVersions()).first().locator('b').innerText();
+  await owner.keyboard.press('Escape');
   const openReview = async () => owner.getByRole('button', { name: /^(본문 수정 )?제안$/ }).click();
   step('제안 전용 회원이 두 번째 문구 뒤에 삽입하고 다른 기기의 편집자가 수락');
   await expect(guest.locator('[contenteditable=true]')).toHaveCount(0);
@@ -59,6 +68,34 @@ export async function textSuggestions(owner, guest, address, step) {
   };
   await editElsewhere('다른 문단');
   await shot(guest, 'draft');
+  step('전체 복원 직후 변경된 문단의 초안만 차단하고 동일한 문단의 입력 유지');
+  const second = await guest.context().newPage();
+  await second.goto(address);
+  await expect(elsewhere(second)).toHaveText('다른 문단');
+  await elsewhere(second).evaluate((root) => {
+    const node = root.querySelector('p').firstChild;
+    window.getSelection().setBaseAndExtent(node, 0, node, node.length);
+  });
+  await click(second, '본문 수정 제안');
+  await dialog(second).getByLabel('삽입할 내용').fill('복원 전 초안');
+  const versions = await publishedVersions();
+  await versions.getByText(prior, { exact: true }).click();
+  await click(review, '문서 전체 복원 검토');
+  await click(review, '이 버전으로 문서 전체 복원');
+  await expect(review.getByRole('status')).toContainText('승인 #');
+  for (const tab of [guest, second]) {
+    await expect(elsewhere(tab)).toHaveText('');
+    await expect(line(tab)).toHaveText(text);
+  }
+  await expect(dialog(second)).toContainText('본문이 바뀌었습니다. 닫고 다시 선택하세요.');
+  await expect(button(dialog(second), '제안 등록')).toHaveCount(0);
+  await expect(panel.getByLabel('삽입할 내용')).toHaveValue(inserted);
+  await expect(button(panel, '제안 등록')).toBeEnabled();
+  await expect(panel.locator('article')).toHaveCount(0);
+  await shot(guest, 'restore-kept');
+  await shot(second, 'restore-blocked');
+  await second.close();
+  await owner.keyboard.press('Escape');
   step('승인된 등록 응답을 두 번 잃고 본문 순번이 달라진 뒤 다시 보내도 한 건');
   const attempts = [];
   await guest.route('**/suggestions', async (route) => {

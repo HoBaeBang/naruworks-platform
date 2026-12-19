@@ -190,8 +190,8 @@ export PATH="$PWD/target/ff-tools/bin:$PATH"
 1. **문서 단위**　드라이브 항목 하나를 루트 문서에 연결한다. 하위 페이지·블록·탭·DB 행은 이름이나 경로와 독립된 ID를 갖는다. 부모와 순서, 본문 서식, 첨부 참조, 스키마 버전을 기록한다. 동기화 블록은 원본 ID를 참조하고 순환 참조를 차단한다. 연결 해제는 허용된 내용을 독립 블록으로 복제한다.
 2. **변경 수신**　실시간 편집과 자동 저장은 동일한 변경 처리기를 사용한다. 기준 버전·클라이언트 변경 ID·대상 ID를 검증하고 권한 확인 후 변경과 증가하는 문서 순번을 한 트랜잭션에 기록한다. 영속화 후 승인하고 허용된 변경만 전파한다. 중복 요청에는 기존 결과를 반환한다.
 3. **병합과 복구**　동시 입력에는 문자와 블록 순서를 보존하는 병합 방식이 필요하다. 4.4.1의 브라우저 검증을 서버 병합 및 복원 검증으로 확장한다. 마지막 승인 순번부터 누락분을 복구하고 미승인 변경만 재전송한다. 복구할 수 없는 충돌은 4.2절의 충돌 사본으로 분리하며 원본의 하위 접근 제한도 유지한다.
-4. **저장 버전**　편집 변경 기록과 드라이브의 복원 버전을 구분한다. 확정 순번의 구조화 원본에서 Markdown·CSV와 `.naru-meta.zip`을 만든다. 원본 구조·보기·댓글·제안·첨부 목록과 각 파일의 SHA-256을 기록한다. 모든 객체를 검증한 뒤 드라이브 현재 버전을 원자적으로 교체한다. 실패하면 이전 버전과 승인된 변경을 유지하고 재시도한다. 오래된 패키징 작업이 최신 버전을 덮어쓰지 못하게 한다.
-5. **재열기와 복원**　마지막 검증 버전과 이후 승인된 변경을 합친다. 외부 수정·첨부 누락·해시 불일치 시 자동 덮어쓰기를 중단한다. 복원은 새 버전으로 기록하며 현재 권한을 다시 적용한다. 버전은 최근 10개·30일 정책을 따르고 현행 문서와 보존 버전이 참조하는 첨부는 지우지 않는다.
+4. **저장 버전**　편집 변경 기록과 드라이브의 복원 버전을 구분한다. 확정 순번의 구조화 원본에서 Markdown·CSV와 `.naru-meta.zip`을 만든다. 원본 구조·공용 보기·댓글·제안·첨부 목록과 각 파일의 SHA-256을 기록한다. 모든 객체를 검증한 뒤 드라이브 현재 버전을 원자적으로 교체한다. 실패하면 이전 버전과 승인된 변경을 유지하고 재시도한다. 오래된 패키징 작업이 최신 버전을 덮어쓰지 못하게 한다.
+5. **재열기와 복원**　전체 복원의 목표는 마지막 검증 버전과 이후 승인된 변경을 합치는 것이다. 외부 수정·첨부 누락·해시 불일치 시 자동 덮어쓰기를 중단한다. 복원은 새 버전으로 기록하며 현재 권한을 다시 적용한다. 버전은 최근 10개·30일 정책을 따르고 현행 문서와 보존 버전이 참조하는 첨부는 지우지 않는다.
 6. **호환성**　Litpage 원본과 실제 내보내기 파일을 각각 확보해 변환 가능 범위를 기록한다. Markdown·CSV만으로 재구성되지 않는 관계, 보기, 댓글, 제안, 권한과 미지원 블록을 식별한다. 원본 ID 대응표와 첨부 해시를 대조하고 누락 시 성공 처리하지 않는다. 원본은 별도 검증 없이 폐기하지 않는다.
 
 #### 4.4.1 공동 편집 시험과 저장 계약
@@ -262,13 +262,16 @@ export PATH="$PWD/target/ff-tools/bin:$PATH"
 2. `POST /api/v1/docs/documents`에 `title`, `folderId`와 선택한 `templateId`를 보낸다. ID를 생략하면 기존대로 빈 문단 하나로 시작한다. 서버는 CSRF와 회원 권한을 다시 확인하고, 등록되지 않은 템플릿은 422로 거부한다. 숨긴 서비스나 타인의 폴더는 404를 반환한다. 클라이언트가 보낸 블록은 허용하지 않는다.
 3. [문서 저장소](../crates/naru-adapters/src/persistence/docs_repo.rs)는 같은 버전의 원본에서 새 블록 ID와 부모 관계를 만들고 순서·종류·본문·서식·체크 상태를 `docs_blocks`에 일괄 저장한다. 기존 생성 트랜잭션이 커밋되면 201과 `documentId`를 반환한다. 도중에 실패하면 새 기본 폴더와 문서까지 롤백한다. 별도 테이블이나 원본과의 연결 없이 회원 소유의 일반 문서로 편집·재열기·복원 ZIP 생성을 처리한다.
 
-**4.2 문단 복원 버전**
+**4.2 복원 ZIP 발행과 누락 확인**
 
 1. `naru-worker`는 API와 같은 PostgreSQL과 파일 저장소를 사용한다. 10초마다 현재 드라이브 버전과 문서의 승인 순번·제목·댓글 순번 중 하나라도 다른 문서를 최대 32개 고른다. 문서와 파일을 잠시 잠가 같은 시점의 문단을 읽고 잠금을 해제한다.
-2. [패키지 처리기](../crates/naru-adapters/src/persistence/docs_packages.rs)는 `document.json`에 문서·드라이브·문단 ID, 순서, 제목, 본문과 승인 순번을 보관한다. `document.md`는 읽기용이고 `blocks.csv`는 문단 목록이다. 수식으로 해석될 수 있는 CSV 셀은 이스케이프한다. `manifest.json`에 각 파일의 SHA-256과 크기를 기록한다. 첨부가 있으면 `attachments/{id}`에 원본을 포함한다. 데이터베이스 표는 후속 범위다.
-3. 새 ZIP을 독립된 키에 쓴 뒤 저장된 바이트를 다시 읽어 비교한다. 승인 순번·제목·기존 리비전과 파일 활성 상태가 그대로일 때만 드라이브 리비전, 복원 버전, 현재 버전 포인터를 한 트랜잭션으로 변경한다. 실패 시 기존 버전과 승인 본문은 유지된다. 다음 주기에 다시 시도하며 이미 최신인 경우 건너뛴다.
+2. [패키지 처리기](../crates/naru-adapters/src/persistence/docs_packages.rs)는 `document.json`에 문서·페이지·블록, DB 구조와 행, 꾸미기, 댓글·제안 및 첨부 참조를 담는다. 첨부 원본은 `attachments/{id}`에 둔다. `manifest.json`의 `files`에는 각 파일의 SHA-256과 크기를 기록한다.
+   - `manifest.json`의 `conversion`은 읽기용 `document.md`·`blocks.csv`와 구조화 원본의 차이를 설명한다. 비활성 페이지, DB 행, 대화·제안, 열 수 없는 동기화 원본, 미지원 블록, 수식 해석을 막으려고 작은따옴표를 붙인 셀 수를 기록한다. 동기화 원본이 없거나 블록 종류를 모르면 읽기용 파일에 안내를 남기고 JSON에 원문을 보존한다.
+   - 공유 대상, 행·열 접근 권한, 개인 보기, 행 반응, 자동화 규칙과 실행 이력은 ZIP에서 제외한다. 댓글에 단 반응은 대화와 함께 보존한다.
+   - [무결성 검사](../crates/naru-adapters/src/persistence/docs_package_integrity.rs)는 발행 이력이 있으면 최신 발행본과 현재 포인터·문서·객체 경로를 대조한다. DB 잠금을 놓고 기존 ZIP을 스트리밍해 크기와 해시를 검증한다. 첨부는 경로·개수·크기·해시를 확인한다. 읽기 실패나 불일치가 있으면 교체를 보류한다.
+3. 새 ZIP을 독립된 키에 쓴 뒤 저장된 바이트를 다시 읽어 비교한다. 본문·댓글 순번, 제목, 기존 리비전과 발행본 메타데이터, 파일 활성 상태를 다시 확인한 뒤 모두 그대로일 때만 드라이브 리비전, 복원 버전, 현재 버전 포인터를 한 트랜잭션으로 변경한다. 실패 시 기존 버전과 승인 본문은 유지된다. 다음 주기에 다시 시도하며 이미 최신인 경우 건너뛴다.
 4. 새 버전을 발행할 때 현재 버전을 제외하고 최근 10개 또는 30일 범위를 벗어난 이전 패키지를 정리한다. 삭제된 버전과 발행하지 못한 임시 객체는 대기열에서 정리한다. 임시 객체에는 한 시간의 유예를 둔다.
-5. 편집 화면의 `복원 ZIP`은 `GET /api/v1/drive/files/{fileId}/download`를 사용한다. 서비스가 공개 상태이고 최신 승인 순번과 제목이 일치할 때만 소유자에게 `.naru-meta.zip`을 전달한다. 저장 중·보류 중에는 버튼을 비활성화한다. ZIP을 다시 가져와 기존 문서로 복원하는 작업은 후속 범위다.
+5. 편집 화면의 `복원 ZIP`은 `GET /api/v1/drive/files/{fileId}/download`를 사용한다. 서비스가 공개 상태이고 최신 본문·댓글 순번과 제목이 일치할 때만 소유자에게 `.naru-meta.zip`을 전달한다. 저장 중·보류 중에는 버튼을 비활성화한다. ZIP을 다시 가져와 기존 문서로 복원하는 작업은 후속 범위다.
 
 **다운로드 금지 회원의 문서 화면용 보기 (`DOC-C3`)**
 
@@ -321,7 +324,7 @@ export PATH="$PWD/target/ff-tools/bin:$PATH"
 - 창을 접은 직후에는 React가 이전 화면의 `data-pinned` 값을 유지할 수 있다. [페이지 스타일](../web/src/docs/pages.css)에서도 `min-width: 840px` 조건 안에서만 고정 트리를 표시하고 왼쪽 공간을 배정한다. 그보다 좁으면 브라우저의 첫 배치부터 본문이 작업 영역 전체를 쓴다. 트리 폭은 계속 측정할 수 있어 넓힌 뒤에도 본문 560px 조건을 확인한다.
 - [페이지 트리](../web/src/docs/PageTree.tsx)의 같은 포털 노드를 고정 영역과 `dialog.showModal()`로 연 탐색 창 사이에서 옮긴다. 화면 너비 600px 미만이면 탐색 창이 화면을 덮는다. 검색·접힘·스크롤을 유지하고 하위 창을 닫을 때 호출 대상이 사라지면 상단 버튼으로 복귀한다. 트리와 알림함이 모두 닫혔을 때 알림 재조회를 멈춘다.
 - 편집기 DOM과 실시간 연결은 유지한다. 본문 너비가 달라지면 화면에 보이는 선택 문단 또는 상단 문단이 여전히 유효할 때만 이전 위치만큼 스크롤을 보정한다. 선택 범위와 한글 조합을 다시 입력하지 않는다.
-- [하단 탐색](../web/src/docs/PageTree.tsx)은 트리를 고정할 수 없고 현재 페이지의 접근 범위 확인이 끝났을 때 표시한다. 실제 높이를 관찰해 문서 끝과 푸터를 위한 공간을 확보한다. 창을 열 때 호출 버튼과 검색 여부를 전달한다. 제목 검색은 기존 트리의 입력란과 검색 조건을 공유한다. 알림은 [기존 알림함](../web/src/docs/Notifications.tsx)의 열기 동작을 호출하며 별도 폴링을 추가하지 않는다.
+- [하단 탐색](../web/src/docs/PageTree.tsx)은 트리를 고정할 수 없고 현재 페이지의 접근 범위 확인이 끝났을 때 표시한다. 실제 높이를 관찰해 문서 끝과 푸터를 위한 공간을 확보한다. 창을 열 때 호출 버튼과 검색 여부를 전달한다. 검색은 트리의 제목·본문 입력란을 사용한다. 역링크에는 입력란이 없어 하단 검색으로 열면 제목으로 돌아간다. 알림은 [기존 알림함](../web/src/docs/Notifications.tsx)의 열기 동작을 호출하며 별도 폴링을 추가하지 않는다.
 - [문서 생성](../web/src/docs/Docs.tsx)은 같은 편집기를 유지한 채 기존 생성 양식을 대화상자로 연다. 문서 홈과 템플릿은 불러오지 않는다. 열기와 제출 직전에 [편집기](../web/src/docs/editor.ts)의 연결·최신 순번·미승인 변경·한글 조합 및 제목 상태를 확인한다. 기존 `GET /api/v1/docs/storage-folder` 응답으로 저장 위치를 보여 주고 변경하면 같은 경로로 `PUT`한다. `POST /api/v1/docs/documents`에 제목과 선택한 폴더 ID를 보내고 성공 응답의 문서 ID로 이동한다. 세션 종료·접근 회수로 대화상자가 사라지면 늦은 성공 응답으로 이동하지 않는다. API·DB 변경은 없다.
 - [모바일 입력](../web/src/docs/MobileInput.tsx)은 트리를 고정할 수 없는 창에서 편집 가능한 문단에만 연결한다. 한글 조합·초점·선택과 `visualViewport`의 크기·스크롤을 관찰한다. 보이는 영역과 도구 높이, 안전 영역, 한 줄 높이를 반영해 문서 끝에 여유를 둔다. 커서 위치는 선택이 접혀 있을 때만 읽으며 편집기 DOM이나 선택을 재생성하지 않는다.
 - [편집기](../web/src/docs/editor.ts)는 입력 요소에 연결된 문단과 편집 권한·연결·승인 순번·조합 상태를 확인한다. [기존 블록 메뉴](../web/src/docs/commands.ts)와 구조 변경·이력 명령을 재사용한다. 본문은 기존 `POST /api/v1/docs/documents/{id}/changes`로 보내며 변경 승인 후 구조 변경을 `POST /api/v1/docs/documents/{id}/blocks`로 보낸다. 응답의 순번과 최신 문서 상태를 확인해 반영한다. API·DB 변경은 없다.
@@ -329,20 +332,33 @@ export PATH="$PWD/target/ff-tools/bin:$PATH"
 - [페이지 트리](../web/src/docs/PageTree.tsx)의 행 추가 버튼은 좁은 전체 페이지에서 표 머리로 옮긴다. 인라인은 기존 행 추가 창을 사용한다. 양쪽 모두 기존 `POST /api/v1/docs/documents/{id}/blocks`에 `createRow`를 보내고 승인된 순번을 반영한다. API·DB 변경은 없다.
 - [전체 표의 위치](../web/src/docs/TableViewport.tsx)는 표가 열려 있는 동안만 관리한다. 열과 행의 기준은 속성·행 ID를 키로 렌더링한 셀과 행이다. 가로로 이동하면 첫 속성의 보이는 경계와 열 안쪽 비율 또는 끝 열을 기록하고, 세로로 이동하면 화면 상단의 행과 좌표를 기록한다. 창과 표의 크기가 변하면 브라우저가 제한한 실제 위치와 마지막으로 직접 읽던 위치를 구분해 복원한다.
 - 검색·필터로 사라진 행은 복귀 대상에서 제외한다. 보기·원본·권한 순번이 바뀌어 표가 교체되면 위치와 관찰자를 폐기한다. 별도의 셀 복사본이나 브라우저 저장소, 서버 요청은 쓰지 않는다. API와 DB 변경은 없다.
-- 후속 댓글·공유·속성 상세는 열었던 대상에 초점을 돌리고 권한을 잃으면 내용과 복귀 대상을 지운다.
+- [상세 창](../web/src/docs/useDetailPanel.ts)은 화면 폭이 840px 경계를 넘을 때 열려 있는 댓글·회원 공유·속성 편집 창을 다시 만들지 않고 배치만 바꾼다. `visualViewport`로 키보드 위의 가용 높이를 계산한다. 닫을 때 호출 버튼이 숨었으면 더보기나 표 전환 버튼을 찾고 문서 위치·행·열 권한 순번이 바뀌면 이전 복귀 예약을 취소한다.
+
+**4.3 문서 검색과 역링크**
+
+1. [검색 경로](../crates/naru-http/src/routes/docs_search.rs)는 검색어를 URL에 남기지 않도록 읽기 전용 `POST /api/v1/docs/search`를 사용한다. `PollingSession`으로 세션을 확인하며 유휴 기한을 연장하지 않는다. 홈은 `documentId`를 생략하고 트리 본문 검색은 현재 문서를 지정한다.
+2. [조건 검사](../crates/naru-adapters/src/persistence/docs_search.rs)에서 `scope`가 `title`, `body`, `all`이면 공백을 다듬은 `query`가 1~200자여야 한다. `backlinks`는 대상 문서 ID와 빈 검색어가 필요하다. 선택 필드 `kind`는 `document`, `page`, `database`, `row` 중 하나다. 잘못된 조건은 422, 열 수 없는 대상 문서는 404로 처리한다.
+3. [검색 SQL](../crates/naru-adapters/src/persistence/docs_search.sql)은 소유자 상태, 편집 또는 다운로드 허용 공유, 상위 폴더 휴지통, 페이지 상태와 숨긴 행을 검사한다. 활성·잠금 페이지만 재귀 탐색하므로 숨긴 행의 자손도 빠진다. 제목·본문·일반 표 셀은 NFC와 소문자로 맞춰 부분 일치시킨다. DB 속성값과 동기화 복사본은 검색하지 않는다. 역링크는 대상 문서와 다른 문서의 읽을 수 있는 블록에서 해당 대상을 가리키는 페이지 멘션을 찾는다.
+4. 경로와 제목, ID 순으로 최대 51건을 읽어 `items`에 최대 50건의 `documentId`, `pageId`, `title`, `path`, `kind`를 보낸다. 응답에 `sessionId`, `more`와 `Cache-Control: no-store`를 포함하며 본문은 보내지 않는다. [검색 화면](../web/src/docs/DocumentSearch.tsx)은 결과가 바뀌면 새 제목을 표시하기 전에 한 번 더 조회한다. 늦은 응답은 버리고 세션이 다르면 결과를 지운다.
 
 **4.3 하위 페이지와 경로**
 
 [트리 제목 검색](../web/src/docs/PageFilter.tsx)은 [편집기](../web/src/docs/PageTree.tsx)가 이미 받은 권한별 활성 `pages`만 사용한다. 트리의 전체 자식 목록을 표시 순서로 순회해 접힌 항목까지 찾는다. 제목과 검색어는 앞뒤 공백을 제거하고 유니코드 NFC·소문자로 맞춰 부분 일치 여부를 본다. `rowId`가 있으면 행, `titlePropertyId`가 있으면 데이터베이스, 나머지는 페이지다. 동명 형제의 순번은 보이는 목록에서만 계산한다. 현재 선택, 접힘과 이동 대상 목록은 바꾸지 않는다.
 
-검색어와 종류는 트리 내부의 React 상태로만 유지한다. URL·웹 저장소·HTTP·WebSocket에 기록하지 않는다. 승인 변경이나 권한 재확인 중에는 필터 결과 링크를 가리고, 최신 목록에서 경로와 결과를 다시 계산한다. 기존 `data-page-link`와 페이지 ID 주소를 사용해 미승인 편집 보호와 서버의 열기 권한 검사를 유지한다. API와 DB 변경은 없다.
+트리 제목 필터의 검색어와 종류는 React 상태로만 유지한다. URL·웹 저장소·HTTP·WebSocket에 기록하지 않는다. 승인 변경이나 권한 재확인 중에는 필터 결과 링크를 가리고, 최신 목록에서 경로와 결과를 다시 계산한다. 기존 `data-page-link`와 페이지 ID 주소를 사용해 미승인 편집 보호와 서버의 열기 권한 검사를 유지한다. API와 DB 변경은 없다.
 
 1. [마이그레이션](../crates/naru-adapters/migrations/20261214000004_docs_pages.sql)은 드라이브 항목과 문서 ID를 그대로 둔다. 루트는 문서 자체다. 하위 페이지만 `docs_pages`에 ID·부모·형제 순서·제목으로 저장한다. 기존 `docs_blocks`, `docs_changes`, `docs_edit_history`의 새 열 `page_id`는 루트에서 NULL이다. 위치 제약에 `NULLS NOT DISTINCT`를 적용해 루트의 블록과 직속 하위 페이지도 각각 위치 중복을 막는다.
 2. [트리와 경로](../web/src/docs/PageTree.tsx)는 `/docs/{id}`와 `/docs/{id}/pages/{pageId}`로 연결한다. `GET /api/v1/docs/documents/{id}`의 선택 쿼리 `pageId`가 없으면 루트를 연다. `pages`는 문서 전체의 하위 페이지 목록이다. `blocks`와 실행 취소·다시 실행 대상은 현재 페이지만 반환한다. 다른 문서의 페이지나 읽을 수 없는 문서는 404다.
 3. `POST /api/v1/docs/documents/{id}/changes`와 `/blocks`는 JSON 본문, `/attachments` 업로드는 쿼리에 선택 값 `pageId`를 받는다. [페이지 명령](../crates/naru-adapters/src/persistence/docs_pages.rs)은 `/blocks`에 현재 페이지의 기준 블록 ID·변경 ID·기준 순번과 함께 보낸다. `createPage`는 클라이언트가 만든 UUID인 `id`와 `title`로 마지막 자식과 빈 첫 문단을 함께 만든다. `renamePage`는 한 줄 제목 1~200자를 받는다. `movePage`는 대상 `parentId`(루트는 null)와 이동 후 0부터 세는 `position`을 받는다. 루트 이동·개명, 잘못된 부모와 자기·자손 아래로의 이동은 422다. 루트 개명에는 기존 소유자 전용 문서 PATCH를 쓴다.
 4. 변경은 문서 잠금과 원문·편집 권한을 확인하고 같은 `headSeq`와 변경 ID 공간을 쓴다. 동일 재전송에 최초 승인 순번을 반환하며 다른 페이지로 같은 변경 ID를 보내거나 오래된 순번의 구조 명령을 보내면 409다. 페이지 명령은 본문 실행 취소 내역에 섞지 않는다. 문서 WebSocket으로 순번을 알리면 트리와 열린 페이지를 다시 읽는다. 일괄 선택·이동·찾기와 바꾸기·이력 복원은 한 페이지로 한정한다.
-5. [복원 ZIP](../crates/naru-adapters/src/persistence/docs_packages.rs)은 같은 문서 잠금 안에서 트리·블록·첨부 참조를 읽는다. `schemaVersion=1`에서 하위 페이지가 없으면 이전 형식을 유지한다. 하위 페이지가 있으면 `document.json`에 `pages`를 추가하고 하위 블록에만 `pageId`를 쓴다. 두 필드가 없는 이전 자료는 루트 한 장으로 읽는다. JSON·Markdown·CSV는 루트 다음으로 부모와 자식을 형제 순서대로 깊이 우선 나열한다. Markdown은 페이지별 제목과 ID·부모·순서 주석, CSV는 페이지 ID·부모·순서·제목 열을 추가한다. 첨부 원본은 한 번씩 담는다. ZIP 재가져오기는 후속 범위다.
+5. [복원 ZIP](../crates/naru-adapters/src/persistence/docs_packages.rs)은 같은 문서 잠금 안에서 트리·블록·첨부 참조를 읽는다. `schemaVersion=1`에서 하위 페이지가 없으면 `pages`를 생략한다. 하위 페이지가 있으면 `document.json`에 `pages`를 추가하고 하위 블록에만 `pageId`를 쓴다. 두 필드가 없는 이전 자료는 루트 한 장으로 읽는다. 페이지는 루트부터 형제 순서대로 깊이 우선 나열한다. 읽기용 파일에서는 보관·휴지통의 페이지를 제외한다. Markdown은 페이지별 제목과 ID·부모·순서 주석, CSV는 페이지 ID·부모·순서·제목 열을 추가한다. 첨부 원본은 한 번씩 담는다. ZIP 재가져오기는 후속 범위다.
 6. `duplicatePage`는 현재 하위 페이지와 선택한 범위의 자손을 같은 부모 아래 원본 바로 다음에 복제한다. 클라이언트는 복제본 첫 페이지의 새 UUID인 `id`와 한 줄 제목 `title`(1~200자)을 보낸다. DB가 없는 가지는 이 두 필드만 쓴다. DB가 있으면 4.4의 복제 범위도 지정한다. 루트와 행 단독 복제는 422다. 원본·상위 페이지·자손 중 하나라도 잠금·보관·휴지통 상태이면 전체 복제를 409로 거절한다. 서버는 한 트랜잭션과 승인 순번으로 자손 페이지·블록에 새 ID를 발급하고 부모 참조를 다시 연결한다. 본문·서식·표·첨부 참조와 문서 권한은 유지하며 편집 이력은 복제하지 않는다.
+
+**페이지 꾸미기와 이전 자료 호환**
+
+- [꾸미기](../web/src/docs/PageStyle.tsx)는 기존 블록 변경 요청의 `operation.action=setPageStyle`에 `style`의 `icon`, `cover`, `font`, `width`를 함께 보낸다. 서버는 편집 권한과 잠금·순번을 확인한다. DB·행 페이지나 허용 목록 밖 값은 422로 거부한다. 본문과 실행 취소 이력을 바꾸지 않으며 꾸미기만 바꾸면 위키 검증을 유지한다.
+- [저장 테이블](../crates/naru-adapters/migrations/20261220000005_docs_page_styles.sql)의 `docs_page_styles`는 문서·페이지별로 JSONB 한 건을 둔다. 루트는 `page_id`가 NULL이다. 조회는 `pageStyle`을 반환하고 기본값으로 복귀하면 행을 지운다. [하위 페이지 복제](../crates/naru-adapters/src/persistence/docs_duplicate.sql)는 자손의 설정까지 새 페이지 ID에 연결한다.
+- ZIP의 `document.json`은 버전 1을 유지한다. 선택 배열 `pageStyles`에 `pageId`와 `style`을 쌍으로 보관하며 루트 ID는 명시적으로 NULL이다. 기본값만 있으면 배열을 생략하고 이전 자료에 배열이 없으면 기본값으로 읽는다. 보관·휴지통의 일반 페이지도 보존한다. 중복 대상, 존재하지 않는 대상, DB·행 대상이나 잘못된 값이 있으면 발행을 막는다.
 
 **하위 페이지 잠금·보관·휴지통**
 
@@ -485,7 +501,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 1. `GET /api/v1/docs/documents/{id}/mention-targets?q=`는 현재 문서의 편집 권한을 확인한 뒤 [대상 검색](../crates/naru-adapters/src/persistence/docs_mentions.rs)을 실행한다. 현재 문서를 제외하고 제목에 검색어가 포함된 문서를 최근 수정 순으로 최대 12개 반환한다. 소유자, 편집자, 다운로드가 허용된 열람자만 조회할 수 있다. 휴지통의 문서와 하위 항목은 제외한다.
 2. `POST /api/v1/docs/documents/{id}/blocks`의 `operation`에 `action=mention`, UTF-16 범위 `start`·`end`, `kind`, `value`, `label`을 보낸다. `date`는 실제 달력에 있는 `YYYY-MM-DD`를 값과 표시 문구로 사용한다. `page`는 문서 ID와 선택한 제목을 보내며 저장 직전에 대상의 접근 권한과 제목을 대조한다. 달라졌다면 422로 거부하고 다시 선택하도록 안내한다.
 3. [멘션 처리](../crates/naru-core/src/application/docs_inline.rs)는 본문과 `docs_blocks.marks`를 한 번에 바꾼다. 승인 순번과 실행 취소 이력을 함께 기록하며 기존 조회·동기화·복원 ZIP의 `document.json`을 사용한다. `format`의 `remove=true`로 연결만 제거할 수 있다. 멘션 내부 글자를 직접 변경하거나 중간에서 블록을 나누면 해당 멘션을 해제한다.
-4. 삽입한 제목은 현재 문서의 본문으로 남는다. 대상 문서를 개명해도 기존 문구는 그대로 유지한다. 열 때는 대상 문서의 현재 접근 권한을 확인한다. 공유 권한 부여, 역링크, 날짜 알림과 사람·그룹 멘션은 이 명령의 범위에 포함하지 않는다.
+4. 삽입한 제목은 현재 문서의 본문으로 남는다. 대상 문서를 개명해도 기존 문구는 그대로 유지한다. 열 때는 대상 문서의 현재 접근 권한을 확인한다. 페이지 멘션은 검색 시 역링크의 근거가 된다. 새 공유 권한이나 알림은 만들지 않는다.
 
 **4.3 일반 표**
 
@@ -530,7 +546,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 2. `GET /api/v1/docs/documents/{id}?pageId={pageId}`의 `pages`에 원본 페이지는 `sourceId`와 `titlePropertyId`, 행 페이지는 `sourceId`와 `rowId`를 추가한다. [제목 열](../web/src/docs/DatabaseTable.tsx)은 해당 원본의 행을 페이지 순서대로 표시한다. 원본 페이지에서 같은 변경 경로로 `operation={action:"createRow",id,title,sourceId}`를 보내면 새 행 페이지와 빈 문단, 행 ID가 함께 생긴다. 제목은 1~200자 한 줄이다. 값은 `docs_pages.title` 하나로 유지하고 `renamePage`로 변경한다. 본문은 행의 페이지 ID로 기존 편집기와 이력을 사용한다.
 3. [원본 마이그레이션](../crates/naru-adapters/migrations/20261214000008_docs_databases.sql)은 `docs_databases`, `docs_properties`(`kind=title`), `docs_rows`에 독립 ID를 발급한다. 문서 ID를 포함한 복합 외래 키로 속성과 원본, 행과 원본 페이지, 행 페이지와 직속 부모를 검증한다. 같은 문서 잠금에서 드라이브 편집 권한과 페이지 상태, 기준 순번을 검사한다. 같은 회원의 동일 변경 ID 재전송은 최초 순번을 반환한다. 다른 요청에 ID를 재사용하거나 오래된 순번으로 생성하면 409다.
 4. 원본의 빈 문단은 페이지 명령의 기준으로만 쓴다. 원본 직접 본문 변경·첨부, 원본 아래 일반 페이지 생성·이동, 잘못된 원본으로 행 생성, 행 자체 이동·단독 복제는 422로 거부한다. 원본 페이지를 이동하면 행과 연결이 유지된다. 상위 잠금은 행까지 읽기 전용으로 만든다. 보관·휴지통은 기존 페이지 상태로 처리하며 원본에서 비활성 행을 숨긴다. 루트에서 복원하면 이전 ID와 본문을 다시 사용한다.
-5. 복원 ZIP의 `document.json`은 같은 순번의 전체 페이지에 위 연결 ID와 자체 상태를 담는다. 읽기용 Markdown·CSV에는 활성·잠금 페이지의 제목과 본문만 내보낸다. ZIP 재가져오기와 추가 보기는 후속 범위다.
+5. 복원 ZIP의 `document.json`은 같은 순번의 전체 페이지에 위 연결 ID와 자체 상태를 담는다. 읽기용 Markdown·CSV에는 활성·잠금 페이지의 제목과 본문만 내보낸다. ZIP 재가져오기는 후속 범위다.
 
 **4.4 직속 부모 본문의 인라인 DB**
 
@@ -840,7 +856,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 1. `GET /api/v1/docs/documents/{id}/threads`는 루트, `?pageId={pageId}`는 하위 페이지와 행 페이지의 대화를 읽는다. 피드는 행 페이지와 같은 스레드를 사용한다. 원문 열람이 불가능하거나 상위 행이 숨겨졌거나 보관·휴지통에 있으면 404다. 잠금·읽기 전용은 읽기만 가능하다. 표와 본문 스냅샷에는 댓글과 개수를 넣지 않는다.
 2. 같은 경로의 `POST`는 `changeId`와 `action`을 받는다. 소유자·편집자·댓글을 허용한 보기 회원은 작성(`create`), 답글(`reply`), 반응(`react`)을 할 수 있다. 편집자와 현재 작성권이 있는 원글 작성자가 스레드 버전 확인 후 해결하거나 재개한다(`resolve`). 해결하면 재개 전까지 대화를 읽기만 한다. 세션 없음은 401, 권한과 위조 방지 검증 실패는 403, 중복 ID의 다른 명령과 버전·상태 충돌은 409, 공백·2,000자 초과·잘못된 반응은 422로 처리한다.
 3. 응답에는 현재 세션과 작성 가능 여부, 스레드별 해결 권한·상태·버전, 댓글별 작성자 표시 이름·내 글 여부·작성 시각·본문·반응 수와 내 선택만 담는다. 읽기는 세션을 연장하지 않으며 응답을 저장하지 않는다.
-4. [이행](../crates/naru-adapters/migrations/20261218000002_docs_threads.sql)에서 `docs_threads`는 문서와 페이지에 연결한다. 루트의 페이지 ID는 비워 두고 원글과 답글은 `docs_thread_comments`, 반응은 `docs_thread_reactions`에 기록한다. 문서를 잠근 뒤 권한을 확인하고 `docs_thread_changes`에 회원별 변경 ID와 대상·명령의 해시를 저장한다. 같은 명령은 재실행하지 않는다. 열린 댓글 창은 2초마다 상태를 다시 읽는다.
+4. [이행](../crates/naru-adapters/migrations/20261218000002_docs_threads.sql)에서 `docs_threads`는 문서와 페이지에 연결한다. 루트의 페이지 ID는 비워 두고 원글과 답글은 `docs_thread_comments`, 반응은 `docs_thread_reactions`에 기록한다. 문서를 잠근 뒤 권한을 확인하고 `docs_thread_changes`에 회원별 변경 ID와 대상·명령의 해시를 저장한다. 같은 명령은 재실행하지 않는다. [댓글 창](../web/src/docs/PageThreads.tsx)은 2초마다 상태를 다시 읽는다. 같은 행에서 다른 기기가 반응해도 댓글·답글 입력을 유지한다. 등록 결과가 불명확하면 같은 내용의 재전송에 원래 `changeId`를 사용한다. 작성 권한이 사라지면 초안과 지연 응답을 버리고 원문 권한까지 사라지면 대화도 제거한다.
 5. 본문 편집 순번을 유지하고 문서의 `thread_seq`를 올린다. [복원 ZIP](../crates/naru-adapters/src/persistence/docs_packages.rs) 대상 선택·생성·게시와 소유자 다운로드는 본문·댓글 버전과 제목을 모두 비교한다. `document.json`에 스레드와 대화·반응을 보존하며 작성자와 반응자는 문서별 해시로 구분한다. Markdown과 CSV 및 페이지 사본에는 넣지 않는다. 계정을 영구 삭제하거나 감사용 회원 행만 남기면 작성자 연결, 해당 반응과 재전송 기록을 지우고 영향을 받은 문서의 댓글 버전을 올린다.
 
 **4.6 본문 선택 영역 댓글**
@@ -930,7 +946,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
 | **회원·세션** | `members` | `id`, `google_subject`(UNIQUE), `google_name`, `google_email`, `photo_url`, `suspended`, `withdrawn_at` |
 | | `member_settings` | `member_id`(PK), `display_name`(UNIQUE, 탈퇴 30일 예약), `language`(`ko`/`en`), `theme`(`system`/`light`/`dark`) |
 | | `sessions` | `id`(PK, `sid`), `member_id`, `credential_digest`(SHA-256), `login_started_at`, `last_activity_at`, `data_restored` |
-| **나루닥스 문서** | `docs_documents` · `docs_blocks` · `docs_attachments` | 드라이브 파일과 루트 문서 연결, 블록 계층·순서·참조, 첨부 객체와 해시 |
+| **나루닥스 문서** | `docs_documents` · `docs_pages` · `docs_page_styles` · `docs_blocks` · `docs_attachments` | 드라이브 파일과 루트 문서 연결, 블록 계층·순서·참조, 첨부 객체와 해시 |
 | **편집·복원** | `docs_changes` · `docs_snapshots` | 문서별 순번·변경 ID 중복 방지, 드라이브 버전과 복원 시점 대응 |
 | **DB** | `docs_databases` · `docs_properties` · `docs_rows` · `docs_property_values` · `docs_views` · `docs_view_rules` · `docs_forms` | 속성·행 페이지·관계·보기·폼 정의, 개인·공용 구분 |
 | **협업** | `docs_access_rules` · `docs_threads` · `docs_suggestions` · `docs_notifications` · `docs_page_subscriptions` · `docs_comment_notifications` · `docs_comment_mentions` · `docs_page_reminders` | 제한 규칙, 댓글·제안 대상과 상태, 구독·알림 |
@@ -966,15 +982,16 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
   - **Trash**: `DELETE /drive/items/{id}`, `GET /drive/trash`, `POST /drive/trash/{id}/restore`
   - **Sharing & PublicLinks**: `POST /drive/files/{id}/share-recipient-lookup`, `GET/PUT/DELETE /drive/files/{id}/shares[/{memberId}]`, `GET /drive/files/{id}/edit-content`, `POST /drive/files/{id}/revisions`, `GET/PUT/DELETE /drive/files/{id}/link`, `GET /public/links/{linkKey}[/view|/download]`
   - **나루닥스 문단 저장**　`GET /docs/documents/{id}`, `POST /docs/documents/{id}/changes`, `GET /docs/documents/{id}/live`(WebSocket).
-  - **나루닥스 블록 변경**　`POST /docs/documents/{id}/blocks`에 `changeId`, `blockId`, `baseSeq`, `operation`을 보낸다. `operation.action`은 `add`, `duplicate`, `delete`, `split`(UTF-16 단위 `offset`), `move`(같은 부모 아래 대상 형제의 0부터 시작하는 문서 내 `position`), `indent`, `outdent`, `convert`(`kind`), `setChecked`(`checked`), `batch`, `undo`, `redo` 중 하나다. 승인 순번 `seq`를 반환하며 단일 블록 생성 시 `createdBlockId`도 제공한다.
+  - **나루닥스 블록 변경**　`POST /docs/documents/{id}/blocks`에 `changeId`, `blockId`, `baseSeq`, `operation`을 보낸다. `operation.action`에는 `setPageStyle`, `add`, `duplicate`, `delete`, `split`(UTF-16 단위 `offset`), `move`(같은 부모 아래 대상 형제의 0부터 시작하는 문서 내 `position`), `indent`, `outdent`, `convert`(`kind`), `setChecked`(`checked`), `batch`, `undo`, `redo` 등이 있다. 승인 순번 `seq`를 반환하며 단일 블록 생성 시 `createdBlockId`도 제공한다.
     - 문서 조회 시 각 블록에 `checked`를 반환한다. `setChecked`는 목표 상태를 불리언으로 보낸다. 같은 `changeId` 재전송은 최초 승인을 반환하고 체크리스트 이외의 대상은 422로 거부한다.
     - `batch`는 `operation.ids`에 선택한 ID를 문서 순서대로 넣고 첫 ID를 `blockId`로 보낸다. `operation.command`는 `up`, `down`, `duplicate`, `delete`를 지원한다. `createdBlockId`는 `null`이다. 클라이언트는 변경 전 기준 순번으로 전체 블록을 다시 조회해 복제본 ID와 순서를 반영한다.
     - 문서 조회의 `undo`와 `redo`는 실행 가능한 대상의 `seq`·`blockId`를 반환하고 대상이 없거나 보기 전용이면 `null`을 반환한다. 취소·다시 실행 요청은 원본 `blockId`, 현재 `baseSeq`, 새 `changeId`와 `operation.action`, `operation.targetSeq`를 보낸다. 응답의 `seq`는 새 승인 순번이고 `createdBlockId`는 `null`이다.
   - **나루닥스 회원 폼**　소유자 구성은 `GET/PUT /docs/documents/{id}/forms/{source}`, 회원 질문 조회와 제출은 `GET/POST /docs/forms/{publication}`을 사용한다.
   - **나루닥스 비회원 폼**　소유자는 `POST /docs/documents/{id}/forms/{source}/link`, 비회원은 `GET/POST /public/forms`를 사용한다.
+  - **나루닥스 검색**　`POST /docs/search`로 제목·본문·역링크를 조회한다. 요청 조건과 권한 필터는 4.3을 따른다.
   - **나루닥스 첫 문서**　`GET /docs/home`, `POST /docs/getting-started`, `PUT /docs/documents/{id}/favorite`, `GET/PUT /docs/storage-folder`, `GET /docs/templates`, `POST /docs/documents`(선택 항목 `templateId`), `PATCH /docs/documents/{id}`. 드라이브는 파일과 연결된 `documentId`로 연다.
   - **복원 제안**　`POST /docs/documents/{id}/restore`.
-  - **추가 설계 대상**　DB·보기·폼·권한·자동화, 댓글·제안·검색·알림, 가져오기·내보내기는 각 단계에서 OpenAPI와 권한별 응답을 먼저 정의한다. 실시간 메시지는 별도로 버전 관리한다.
+  - **API 확장 원칙**　DB·보기·폼·권한·자동화, 댓글·제안·검색·알림, 가져오기·내보내기를 확장할 때는 OpenAPI와 권한별 응답을 먼저 정의한다. 실시간 메시지는 별도로 버전 관리한다.
   - **Admin**: `GET /admin/members` (**20명 고정 페이지네이션**), `PUT /admin/members/{id}/suspension`, `GET /admin/open-sources`, `PUT /admin/open-sources/{id}/visibility`, `GET/POST/PATCH/DELETE /admin/categories[/{id}]`, `GET /admin/service-assignments`, `PUT /admin/services/{id}/category`
   - **서비스 노출 관리**　기존 `/admin/open-sources`는 오픈소스 전용으로 유지한다. `GET /admin/services`와 `PUT /admin/services/{id}/visibility`에서 나루닥스 노출과 감사 기록을 지원한다.
   - **Health (운영 전용)**: `GET /livez`, `GET /readyz`
@@ -997,7 +1014,7 @@ cargo test -p naru-http --test docs_sync native_ime -- --ignored --nocapture
    - **로그 30일 만료 & 성공 지표 집계 분리**: 운영 로그 30일 후 삭제, PRD 성공 지표 일별 비식별 집계는 별도 보존
 2. **[PR CI](../.github/workflows/pr-ci.yml)**
 
-   - 백엔드 작업은 Rust 포맷, Clippy, 워크스페이스 테스트를 검사한다. 나루닥스 실서버 브라우저 검사 두 묶음은 순서대로 실행한다. 두 브라우저의 동시 편집과 읽기 전용 접근은 각 시나리오 안에서 검증한다.
+   - 백엔드 작업은 Rust 포맷, Clippy, 워크스페이스 테스트를 검사한다. [실서버 브라우저 시험](../.github/scripts/browser_groups.py)은 같은 실행 파일에서 `browser_live` 기본 제외 목록을 읽어 PostgreSQL 16과 Chromium을 갖춘 네 러너에 나눈다. `Backend Test`는 선행 작업이 모두 성공하고 각 시험이 정확히 한 번 통과해야 성공한다.
    - 마이그레이션 작업은 백엔드 테스트와 별도 러너에서 PostgreSQL 16을 띄운다. 러너의 루프백에만 포트를 연결하고, 다른 작업과 DB나 볼륨을 공유하지 않는다. SQLx CLI 0.8.6으로 빈 DB에 마이그레이션을 적용하고 한 번 더 실행해 이력을 확인한다.
    - 웹 작업은 의존성 잠금 파일로 설치한 뒤 ESLint, 타입 검사, 빌드, Chromium 회귀 검사를 실행한다. ESLint는 TypeScript 권장 규칙과 React 훅 호출 순서를 검사하고, 훅 의존성 누락은 경고한다.
    - 컨테이너 작업은 [Rust 빌드](../Dockerfile)에서 API와 워커 바이너리를 함께 컴파일하고 각각 별도 이미지로 복사한다. 두 이미지에서 저장 경로 쓰기 권한, Poppler와 FFprobe 설치 여부, FFmpeg의 `fd` 지원을 검사한다. [웹 빌드](../web/Dockerfile)는 Vite 산출물을 Caddy 이미지로 복사하고 [서버 설정](../web/Caddyfile)을 검사한다. 빌드 입력은 [Rust](../.dockerignore)와 [웹](../web/.dockerignore)별 허용 목록으로 제한하며, 이미지를 게시하거나 배포하지 않는다.

@@ -72,6 +72,9 @@ export async function textSuggestions(owner, guest, address, step) {
   const second = await guest.context().newPage();
   await second.goto(address);
   await expect(elsewhere(second)).toHaveText('다른 문단');
+  // 본문이 먼저 표시되므로 제안 권한을 다시 확인한 뒤 선택 이벤트를 보낸다.
+  await expect(second.locator('output')).toHaveText('보기 전용');
+  await expect(second.locator('.doc-review strong')).toHaveText('제안 허용');
   await elsewhere(second).evaluate((root) => {
     const node = root.querySelector('p').firstChild;
     window.getSelection().setBaseAndExtent(node, 0, node, node.length);

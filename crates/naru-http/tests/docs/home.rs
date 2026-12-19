@@ -1,5 +1,20 @@
 use super::*;
 
+#[path = "search.rs"]
+mod search;
+
+async fn checked_home(pool: &PgPool, app: &Router, client: &Client) -> Value {
+    let (status, mut result) = client.request(app, HOME, None).await;
+    assert_eq!(status, 200);
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM sessions WHERE member_id=$1")
+        .bind(client.member)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert!(result.as_object_mut().unwrap().remove("sessionId") == Some(json!(id)));
+    result
+}
+
 const HOME: &str = "/api/v1/docs/home";
 const START: &str = "/api/v1/docs/getting-started";
 pub(super) async fn verify(
@@ -21,11 +36,8 @@ pub(super) async fn verify(
         .execute(pool)
         .await
         .unwrap();
-    let home = async |client: &Client| client.request(&app, HOME, None).await.1;
-    assert_eq!(
-        home(&guest).await,
-        json!({"firstVisit":true,"documents":[]})
-    );
+    let home = async |client: &Client| checked_home(pool, &app, client).await;
+    assert!(home(&guest).await == json!({"firstVisit":true,"documents":[]}));
     assert_eq!(home(&owner).await["firstVisit"], false);
     assert_eq!(owner.request(&app, START, Some(&initial)).await.0, 409);
     assert_eq!(
@@ -59,8 +71,8 @@ pub(super) async fn verify(
         guest.request(&app, START, Some(&initial)),
         guest.request(&app, START, Some(&initial))
     );
-    assert_eq!(a.0, 200, "{:?}", a.1);
-    assert_eq!(a, b);
+    assert_eq!(a.0, 200);
+    assert!(a == b);
     let id = a.1["documentId"].as_str().unwrap();
     let path = format!("/api/v1/docs/documents/{id}");
     let (status, guide) = guest.request(&app, &path, None).await;
@@ -104,7 +116,7 @@ pub(super) async fn verify(
         guest.request(&app, START, Some(&copy))
     );
     assert_eq!(a.0, 200);
-    assert_eq!(a, b);
+    assert!(a == b);
     assert_ne!(a.1["documentId"], id);
     assert_eq!(home(&guest).await["documents"].as_array().unwrap().len(), 2);
     sqlx::query("UPDATE drive_items SET trashed_at=now() WHERE owner_id=$1 AND kind='folder'")
@@ -112,10 +124,7 @@ pub(super) async fn verify(
         .execute(pool)
         .await
         .unwrap();
-    assert_eq!(
-        home(&guest).await,
-        json!({"firstVisit":false,"documents":[]})
-    );
+    assert!(home(&guest).await == json!({"firstVisit":false,"documents":[]}));
     assert_eq!(guest.request(&app, START, Some(&initial)).await.0, 404);
     sqlx::query("DELETE FROM drive_items WHERE owner_id=$1")
         .bind(guest.member)
@@ -125,10 +134,7 @@ pub(super) async fn verify(
     for req in [&initial, &copy] {
         assert_eq!(guest.request(&app, START, Some(req)).await.0, 409);
     }
-    assert_eq!(
-        home(&guest).await,
-        json!({"firstVisit":false,"documents":[]})
-    );
+    assert!(home(&guest).await == json!({"firstVisit":false,"documents":[]}));
     let other = Client::new(pool, &key, Uuid::new_v4()).await;
     sqlx::query("INSERT INTO member_settings(member_id,language) VALUES($1,'en')")
         .bind(other.member)
@@ -180,15 +186,12 @@ pub(super) async fn upgrade(
     .unwrap();
     run_migrations(pool).await.unwrap();
     let app = router(pool, &key);
-    assert_eq!(
-        owner.request(&app, HOME, None).await.1,
-        json!({"firstVisit":false,"documents":[{"id":doc,"title":"문서","favorite":false}]})
+    assert!(
+        checked_home(pool, &app, &owner).await
+            == json!({"firstVisit":false,"documents":[{"id":doc,"title":"문서","favorite":false}]})
     );
     assert_eq!(owner.request(&app, START, Some(&json!({}))).await.0, 409);
-    assert_eq!(
-        guest.request(&app, HOME, None).await.1,
-        json!({"firstVisit":true,"documents":[]})
-    );
+    assert!(checked_home(pool, &app, &guest).await == json!({"firstVisit":true,"documents":[]}));
     let before = guest
         .request(&app, &format!("/api/v1/docs/documents/{doc}"), None)
         .await

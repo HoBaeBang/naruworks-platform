@@ -101,6 +101,7 @@ type ReviewAccess = { canComment?: boolean; canSuggest?: boolean };
 export type LivePerson = { name: string | null; mine: boolean; connections: number };
 export type MobileCommand = 'add' | 'format' | 'checklist' | 'undo';
 export type PageControls = ReviewAccess & {
+  pageStyle?: import('./commands').PageStyle;
   input: (node: HTMLElement) => {
     composing: boolean;
     checklist: boolean;
@@ -124,6 +125,7 @@ export type PageControls = ReviewAccess & {
   run: (op: PageOperation, done?: (error?: string) => void) => boolean;
 };
 export type Snapshot = ReviewAccess & {
+  pageStyle?: import('./commands').PageStyle;
   wiki?: Wiki;
   rowSeq?: number;
   columnSeq?: number;
@@ -1177,6 +1179,7 @@ export function mountEditor(
           'renamePage',
           'movePage',
           'setPageState',
+          'setPageStyle',
           'setWiki',
           'assignWiki',
           'verifyWiki',
@@ -1457,6 +1460,7 @@ export function mountEditor(
     }
     pages?.update({
       input,
+      pageStyle: snapshot.pageStyle,
       wiki: snapshot.wiki,
       sessionId,
       rowSeq,

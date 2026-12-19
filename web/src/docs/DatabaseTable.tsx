@@ -22,6 +22,7 @@ import { ScheduleViews } from './ScheduleViews';
 import { CardViews } from './CardViews';
 import { FormBuilder } from './FormBuilder';
 import { TableViews } from './TableViews';
+import { TableViewport } from './TableViewport';
 import { ThreadButton } from './PageThreads';
 import { threadRow, focusProperty } from './threadProperty';
 import './database.css';
@@ -388,11 +389,11 @@ export function DatabaseTable({ rowSlot, documentId, current, view: parent, read
                 {...result} documentId={documentId} source={current} settings={schedule ? { ...settings, kind: 'list' } : settings}
                 view={view} ready={ready} cell={cell} empty={visibleRows.length === 0} />;
               return (
-              <div className="db-scroll">
+              <TableViewport>
                 <table
                   className="doc-database"
                   aria-label={embedded ? current.title : label('데이터베이스', 'Database')}
-                  style={{ minWidth: `var(--db-table-min, ${184 + 160 * properties.length}px)` }}
+                  style={{ minWidth: `var(--db-table-min, calc(var(--db-title-width, 184px) + ${160 * properties.length}px))` }}
                 >
                   <thead>
                     <tr>
@@ -438,10 +439,10 @@ export function DatabaseTable({ rowSlot, documentId, current, view: parent, read
                       const highlight = highlights.get(row.id);
                       return (
                         <tr key={row.rowId} data-tone={highlight?.color}>
-                          <td>
+                          <td className="db-row-title">
                             <a data-page-link="" href={'/docs/' + documentId + '/pages/' + row.id}>
                               <FileText size={17} aria-hidden />
-                              {row.title}
+                              <span>{row.title}</span>
                               {row.rowReadOnly && <small>{label('읽기 전용', 'Read only')}</small>}
                               {row.state === 'locked' && (
                                 <LockKeyhole size={15} aria-label={label('잠김', 'Locked')} />
@@ -458,7 +459,7 @@ export function DatabaseTable({ rowSlot, documentId, current, view: parent, read
                   </tbody>)}
                   {overall && <tfoot><TableSummary summary={overall} columns={1 + properties.length} total /></tfoot>}
                 </table>
-              </div>
+              </TableViewport>
               );
             }}
           </TableViews>

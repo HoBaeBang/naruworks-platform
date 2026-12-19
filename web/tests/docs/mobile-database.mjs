@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+import { foldTable, foldPage } from './fold-table.mjs';
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 const saved = page => expect(page.locator('output')).toHaveText('저장됨');
@@ -96,6 +97,7 @@ export async function mobileDatabase(page, step, shot) {
   await expect(shape).toHaveValue('list');
   await shape.selectOption('table');
   await expect(headers).toHaveText(columns);
+  await foldTable(page, panel, step, shot);
   expect(writes).toEqual([]);
 
   step('전체 페이지에서 기존 행 추가를 한 번만 실행하고 인라인에서 확인');
@@ -109,21 +111,23 @@ export async function mobileDatabase(page, step, shot) {
   await expect(headers).toHaveText(['제목', '상태']);
   await page.evaluate(() => scrollTo(0, 0));
   await shot('db-page');
+  const longTitle = '행사장 약도 보내기 · 서울 워크숍 오시는길_세부약도.pdf';
   await add.tap();
-  await dialog.getByLabel('행 제목').fill('행사장 약도 보내기');
+  await dialog.getByLabel('행 제목').fill(longTitle);
   await size(1280, 860);
-  await expect(dialog.getByLabel('행 제목')).toHaveValue('행사장 약도 보내기');
+  await expect(dialog.getByLabel('행 제목')).toHaveValue(longTitle);
   await size(416, 657);
   await button(dialog, '행 추가').press('Enter');
   await expect(dialog).toHaveCount(0);
   await saved(page);
   await expect(rows).toHaveCount(count + 1);
+  await foldPage(page, panel, longTitle, step, shot);
   expect(writes).toEqual(['createRow']);
   page.off('request', record);
   await page.goto(guide);
   await saved(page);
   await expect(rows).toHaveCount(count + 1);
-  await expect(table.getByRole('link', { name: '행사장 약도 보내기' })).toHaveCount(1);
+  await expect(table.getByRole('link', { name: longTitle })).toHaveCount(1);
 }
 
 export async function englishDatabase(page, shot) {

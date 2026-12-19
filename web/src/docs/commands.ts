@@ -393,9 +393,11 @@ export function controls(
     option('＋', command('파일 첨부', 'Attach file', '이미지', 'image', 'pdf'), 'file');
     option(
       '⇥',
-      command('파일 가져오기', 'Import file', 'txt', 'md', 'markdown', 'csv', 'tsv', '가져오기'),
+      p.cells
+        ? command('파일에서 행 추가', 'Append rows from file', 'csv', 'tsv', '가져오기')
+        : command('파일 가져오기', 'Import file', 'txt', 'md', 'markdown', 'csv', 'tsv', '가져오기'),
       'importFile',
-      !empty,
+      !empty && !p.cells,
     );
     option('+', command('아래에 추가', 'Add below'), { action: 'add' });
     option('⧉', command('복제', 'Duplicate'), { action: 'duplicate' });

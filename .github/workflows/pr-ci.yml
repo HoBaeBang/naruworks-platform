@@ -14,10 +14,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend-test:
-    name: Backend Test
+  backend-rust:
+    name: Rust 검사 및 브라우저 시험 준비
+    outputs:
+      tests: ${{ steps.plan.outputs.tests }}
+      binary: ${{ steps.upload.outputs.artifact-id }}
     runs-on: ubuntu-latest
-    services:
+    services: &test-services
       postgres:
         image: postgres:16-alpine
         env:
@@ -25,13 +28,13 @@ jobs:
           POSTGRES_USER: naru
           POSTGRES_PASSWORD: naru_test_password
         ports:
-          - 5432:5432
+          - 127.0.0.1:5432:5432
         options: >-
           --health-cmd "pg_isready -U naru -d naruworks_test"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
-    env:
+    env: &test-env
       DATABASE_URL: postgres://naru:naru_test_password@127.0.0.1:5432/naruworks_test
       CARGO_TERM_COLOR: always
     steps:
@@ -43,6 +46,9 @@ jobs:
           components: rustfmt, clippy
       - name: Cargo 캐시
         uses: Swatinem/rust-cache@v2
+        with:
+          # 기존 작업 ID로 저장한 의존성 캐시를 계속 사용한다.
+          shared-key: backend-test
       - name: Rust 포맷 검사
         run: cargo fmt --all -- --check
       - name: Rust Clippy 검사
@@ -53,6 +59,48 @@ jobs:
           bash .github/scripts/prepare-preview.sh
       - name: Rust 워크스페이스 테스트
         run: cargo test --workspace
+      - name: 브라우저 시험 분배와 결과 검증 자체 시험
+        run: python3 -B .github/scripts/test_browser_groups.py
+      - name: 연동 시험 실행 파일과 전체 시험 목록 준비
+        id: plan
+        shell: bash
+        run: |
+          binary=$(cargo test -p naru-http --test docs_sync --no-run --message-format=json |
+            jq -er 'select(.reason == "compiler-artifact" and .target.name == "docs_sync" and .executable != null) | .executable')
+          install -s "$binary" "$RUNNER_TEMP/docs_sync"
+          tests=$(python3 .github/scripts/browser_groups.py list "$RUNNER_TEMP/docs_sync")
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
+          du -h "$RUNNER_TEMP/docs_sync"
+      - name: 같은 실행에서만 사용할 시험 실행 파일 보관
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-sync-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/docs_sync
+          if-no-files-found: error
+          retention-days: 1
+
+  browser:
+    name: 실제 서버 브라우저 검사 ${{ matrix.group }}
+    needs: backend-rust
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3, 4]
+    services: *test-services
+    env: *test-env
+    steps:
+      - name: 소스 가져오기
+        uses: actions/checkout@v5
+      - name: 시험 실행 파일 받기
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.backend-rust.outputs.binary }}
+          path: ${{ runner.temp }}
+          merge-multiple: true
+      - name: 미리보기용 Poppler와 FFmpeg 준비
+        run: bash .github/scripts/prepare-preview.sh
       - name: 나루닥스 연동 검사에 사용할 Node.js 준비
         uses: actions/setup-node@v5
         with:
@@ -65,7 +113,40 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium --only-shell
       - name: 나루닥스 두 브라우저와 실제 서버 연동 검사
-        run: cargo test -p naru-http --test docs_sync browser_live -- --ignored --nocapture --test-threads=1
+        run: |
+          test "${{ strategy.job-total }}" = 4
+          chmod +x "$RUNNER_TEMP/docs_sync"
+          /usr/bin/time -v python3 .github/scripts/browser_groups.py run "$RUNNER_TEMP/docs_sync" ${{ matrix.group }}
+      - name: 실제로 통과한 시험 목록 보관
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-result-${{ matrix.group }}
+          path: group-${{ matrix.group }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  backend-test:
+    name: Backend Test
+    needs: [backend-rust, browser]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rust와 브라우저 검사 실패·취소·건너뜀 차단
+        if: cancelled() || needs.backend-rust.result != 'success' || needs.browser.result != 'success'
+        run: exit 1
+      - name: 소스 가져오기
+        uses: actions/checkout@v5
+      - name: 모든 그룹의 통과 목록 받기
+        uses: actions/download-artifact@v4
+        with:
+          pattern: browser-result-*
+          path: ${{ runner.temp }}/results
+          merge-multiple: true
+      - name: 전체 시험과 그룹별 통과 목록 대조
+        env:
+          BROWSER_TESTS: ${{ needs.backend-rust.outputs.tests }}
+        run: python3 .github/scripts/browser_groups.py verify "$RUNNER_TEMP/results"
 
   frontend-quality:
     name: Frontend Quality

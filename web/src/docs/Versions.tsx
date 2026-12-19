@@ -421,8 +421,8 @@ function VersionText({
                     'Check edit access, saved changes and your connection.',
                   )
                 : label(
-                    '전체 복원은 활성 일반 페이지와 서식 없는 텍스트 블록을 지원합니다. 문서 첫 화면이나 바로 아래 페이지에서는 독립 문단 하나만 선택할 수도 있습니다.',
-                    'Full restoration supports active regular pages with plain text blocks. On the root or a direct child page you can also restore one independent paragraph.',
+                    '전체 복원은 활성 일반 페이지와 꾸미기, 기본 서식이 있는 텍스트 블록을 지원합니다. 문서 첫 화면이나 바로 아래 페이지에서는 독립 문단 하나만 선택할 수도 있습니다.',
+                    'Full restoration supports active regular pages, page styles and basic text formatting. On the root or a direct child page you can also restore one independent paragraph.',
                   )}
           </p>
         )}

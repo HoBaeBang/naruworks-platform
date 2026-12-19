@@ -1,5 +1,7 @@
 //! 일반 문서의 두 발행본 전체를 대조한다. 일부 블록만 골라 적용하지 않는다.
 use super::*;
+use crate::persistence::docs_packages::{PackagedStyle, valid_styles};
+use naru_core::application::docs::{PageStyle, VersionStyleChange};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt::Write;
@@ -26,6 +28,8 @@ struct Snapshot {
     threads: Vec<Value>,
     #[serde(default)]
     pages: Vec<Page>,
+    #[serde(default)]
+    page_styles: Vec<PackagedStyle>,
     blocks: Vec<Block>,
 }
 
@@ -50,16 +54,49 @@ struct Block {
     parent_id: Option<Uuid>,
     kind: String,
     checked: bool,
-    marks: Vec<Value>,
+    #[serde(deserialize_with = "read_marks")]
+    marks: Vec<InlineMark>,
     last_seq: i64,
     text: String,
+}
+
+// 기존 편집기의 UTF-16 경계·색상·겹침 규칙을 그대로 적용한다.
+// 원본에서 모르는 속성이 사라지거나 외부 주소·멘션이 되살아나지 않게 한다.
+fn read_marks<'de, D: serde::Deserializer<'de>>(source: D) -> Result<Vec<InlineMark>, D::Error> {
+    use serde::de::Error;
+    let raw = Vec::<Value>::deserialize(source)?;
+    if raw.len() > 512 {
+        return Err(D::Error::custom("서식 개수 초과"));
+    }
+    raw.into_iter()
+        .map(|item| {
+            let mark: InlineMark =
+                serde_json::from_value(item.clone()).map_err(D::Error::custom)?;
+            if !matches!(
+                mark.kind.as_str(),
+                "bold" | "italic" | "underline" | "strike" | "code" | "color" | "highlight"
+            ) || json!(mark) != item
+            {
+                return Err(D::Error::custom("지원하지 않는 서식"));
+            }
+            Ok(mark)
+        })
+        .collect()
 }
 
 impl Block {
     fn valid(&self) -> bool {
         !self.id.is_nil()
             && self.parent_id.is_none()
-            && self.marks.is_empty()
+            && (self.marks.is_empty()
+                || inline::paste(
+                    String::new(),
+                    Vec::new(),
+                    TextRange { start: 0, end: 0 },
+                    &self.text,
+                    self.marks.clone(),
+                )
+                .is_ok_and(|(_, marks)| marks == self.marks))
             && self.text.len() <= 65536
             && !self.text.contains('\0')
             && (!self.checked || self.kind == "checklist")
@@ -82,13 +119,15 @@ impl Block {
 
 impl Snapshot {
     fn decode(_: archive::Text, bytes: Vec<u8>) -> Result<Self, DomainError> {
-        let doc: Self = serde_json::from_slice(&bytes).map_err(|_| unsupported())?;
+        let mut doc: Self = serde_json::from_slice(&bytes).map_err(|_| unsupported())?;
         if doc.schema_version != 1
             || doc.drive_file_id.is_nil()
             || doc.snapshot_seq < 0
             || validate_entry_name(&doc.title)? != doc.title
             || doc.blocks.len() > 2000
             || doc.pages.len() > 200
+            || doc.page_styles.len() > doc.pages.len() + 1
+            || doc.blocks.iter().map(|b| b.marks.len()).sum::<usize>() > 4096
             || doc.threads.is_empty() != (doc.thread_seq == 0)
             || doc.threads.iter().any(|thread| {
                 thread.get("anchor").is_some()
@@ -130,10 +169,20 @@ impl Snapshot {
         if counts.contains(&0) {
             return Err(unsupported());
         }
+        doc.page_styles.sort_by_key(|entry| entry.page_id);
         Ok(doc)
     }
 
-    fn display(&self) -> String {
+    fn styles(&self) -> impl Iterator<Item = &PackagedStyle> {
+        self.page_styles
+            .iter()
+            .filter(|entry| !entry.style.is_default())
+    }
+
+    fn display(&self) -> (String, Vec<InlineMark>) {
+        let mut marks = Vec::new();
+        let mut units = 0;
+        let mut counted = 0;
         let mut text = format!("# {}", self.title);
         let mut pages = self.pages.iter();
         let mut page = None;
@@ -158,14 +207,61 @@ impl Snapshot {
                 "callout" => "💡 ",
                 _ => "",
             };
-            let _ = write!(text, "\n{prefix}{}", b.text);
+            let _ = write!(text, "\n{prefix}");
+            if !b.marks.is_empty() {
+                units += text[counted..].encode_utf16().count() as i32;
+                counted = text.len();
+                marks.extend(b.marks.iter().cloned().map(|mut mark| {
+                    mark.start += units;
+                    mark.end += units;
+                    mark
+                }));
+            }
+            text.push_str(&b.text);
         }
-        text
+        (text, marks)
     }
 
-    async fn verify_live(&self, tx: &mut Transaction<'_, Postgres>) -> Result<(), DomainError> {
+    async fn verify_live(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        old: &Snapshot,
+        revision: Uuid,
+    ) -> Result<(), DomainError> {
+        // 발행기와 같이 패키지 연결이 누락된 최신 파일도 포함해 현재 포인터를 확인한다.
+        let newest: Option<Uuid> = sqlx::query_scalar(
+            "SELECT r.id FROM file_revisions r LEFT JOIN docs_packages p ON p.revision_id=r.id
+             WHERE r.file_id=$1 AND (p.revision_id IS NOT NULL OR r.object_key LIKE 'docs-packages/%')
+             ORDER BY r.revision_no DESC LIMIT 1 FOR SHARE OF r")
+            .bind(self.drive_file_id).fetch_optional(&mut **tx).await.map_err(db_error)?;
+        if newest != Some(revision) {
+            return Err(invalid());
+        }
+        // 두 발행본의 페이지 집합과 상위 관계가 같고, 아래에서 실제 DB와도 대조한다.
+        let targets = pages::list(tx, self.document_id, &[], &Default::default()).await?;
+        if !valid_styles(&self.page_styles, &targets) || !valid_styles(&old.page_styles, &targets) {
+            return Err(unsupported());
+        }
+        let live: Vec<Value> = sqlx::query_scalar(
+            "SELECT jsonb_build_object('pageId',page_id,'style',style) FROM docs_page_styles
+             WHERE document_id=$1 ORDER BY page_id NULLS FIRST FOR SHARE",
+        )
+        .bind(self.document_id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(db_error)?;
+        let live: Vec<PackagedStyle> =
+            serde_json::from_value(Value::Array(live)).map_err(|_| unsupported())?;
+        if !valid_styles(&live, &targets)
+            || !live
+                .iter()
+                .filter(|e| !e.style.is_default())
+                .eq(self.styles())
+        {
+            return Err(unsupported());
+        }
         // 문서 잠금 하에서 현재 발행본과 실제 페이지·블록 집합을 양방향으로 대조한다.
-        let valid: bool=sqlx::query_scalar(r#"
+        let valid: bool = sqlx::query_scalar(r#"
             SELECT NOT EXISTS (SELECT FROM docs_wikis WHERE document_id=$1)
             AND NOT EXISTS (SELECT FROM docs_databases WHERE document_id=$1)
             AND NOT EXISTS (SELECT FROM docs_suggestions WHERE document_id=$1)
@@ -178,8 +274,8 @@ impl Snapshot {
                 OR (p.parent_id,p.position,p.title) IS DISTINCT FROM (r."parentId",r.position,r.title))
             AND NOT EXISTS (
                 SELECT FROM (SELECT * FROM docs_blocks WHERE document_id=$1) b
-                FULL JOIN jsonb_to_recordset($3) AS r(id uuid,"pageId" uuid,position int,kind text,checked boolean,"lastSeq" bigint,text text) USING(id)
-                WHERE b.id IS NULL OR r.id IS NULL OR b.parent_id IS NOT NULL OR b.marks<>'[]'
+                FULL JOIN jsonb_to_recordset($3) AS r(id uuid,"pageId" uuid,position int,kind text,checked boolean,"lastSeq" bigint,text text,marks jsonb) USING(id)
+                WHERE b.id IS NULL OR r.id IS NULL OR b.parent_id IS NOT NULL OR b.marks IS DISTINCT FROM r.marks
                 OR b.attachment_id IS NOT NULL OR b.image IS NOT NULL OR b.media IS NOT NULL
                 OR b.cells IS NOT NULL OR b.language IS NOT NULL
                 OR (b.page_id,b.position,b.kind,b.checked,b.last_seq,b.body)
@@ -197,6 +293,51 @@ struct Plan {
     old: Snapshot,
     current: Snapshot,
     review: VersionReview,
+    changed: bool,
+}
+
+impl Plan {
+    async fn verify(&self, tx: &mut Transaction<'_, Postgres>) -> Result<(), DomainError> {
+        self.current
+            .verify_live(tx, &self.old, self.review.current)
+            .await?;
+        if !self.changed {
+            return Err(DomainError::Unprocessable {
+                code: "RESTORE_UNCHANGED",
+                message: "현재 문서와 같습니다.".into(),
+            });
+        }
+        Ok(())
+    }
+
+    fn into_review(mut self) -> VersionReview {
+        let styles = |entries: Vec<PackagedStyle>| {
+            entries
+                .into_iter()
+                .filter(|entry| !entry.style.is_default())
+                .map(|entry| (entry.page_id, entry.style))
+                .collect::<HashMap<_, PageStyle>>()
+        };
+        let mut current = styles(self.current.page_styles);
+        let mut previous = styles(self.old.page_styles);
+        for (id, title) in std::iter::once((None, None)).chain(
+            self.current
+                .pages
+                .iter()
+                .map(|p| (Some(p.id), Some(&p.title))),
+        ) {
+            let before = previous.remove(&id);
+            let now = current.remove(&id);
+            if before != now {
+                self.review.style_changes.push(VersionStyleChange {
+                    page_title: title.cloned(),
+                    previous: before,
+                    current: now,
+                });
+            }
+        }
+        self.review
+    }
 }
 
 impl PgDocsRepository {
@@ -221,30 +362,32 @@ impl PgDocsRepository {
         }
         let live: HashMap<_, _> = current.blocks.iter().map(|b| (b.id, b)).collect();
         let mut added = 0;
-        let mut changed = old.pages != current.pages || old.title != current.title;
+        let mut changed = old.pages != current.pages
+            || old.title != current.title
+            || !old.styles().eq(current.styles());
         for b in &old.blocks {
             if let Some(now) = live.get(&b.id) {
                 if b.page_id != now.page_id || b.last_seq > now.last_seq {
                     return Err(unsupported());
                 }
-                changed |= (b.position, &b.kind, b.checked, &b.text)
-                    != (now.position, &now.kind, now.checked, &now.text);
+                changed |= b.marks != now.marks
+                    || (b.position, &b.kind, b.checked, &b.text)
+                        != (now.position, &now.kind, now.checked, &now.text);
             } else {
                 added += 1;
             }
         }
         let removed = current.blocks.len() + added - old.blocks.len();
-        if !changed && added + removed == 0 {
-            return Err(DomainError::Unprocessable {
-                code: "RESTORE_UNCHANGED",
-                message: "현재 문서와 같습니다.".into(),
-            });
-        }
+        let (previous_text, previous_marks) = old.display();
+        let (current_text, current_marks) = current.display();
         let review = VersionReview {
+            style_changes: Vec::new(),
+            previous_marks,
+            current_marks,
             base_seq: history.head_seq,
             current: latest.info.id,
-            previous_text: old.display(),
-            current_text: current.display(),
+            previous_text,
+            current_text,
             added,
             removed,
             review: hex::encode(Sha256::digest(format!(
@@ -262,6 +405,7 @@ impl PgDocsRepository {
             old,
             current,
             review,
+            changed: changed || added + removed != 0,
         })
     }
 
@@ -277,9 +421,9 @@ impl PgDocsRepository {
         if history.pair(revision)? != latest.pair(revision)? {
             return Err(resync());
         }
-        plan.current.verify_live(&mut tx).await?;
+        plan.verify(&mut tx).await?;
         tx.commit().await.map_err(db_error)?;
-        Ok(plan.review)
+        Ok(plan.into_review())
     }
     pub(in super::super) async fn apply_version(
         &self,
@@ -315,7 +459,7 @@ impl PgDocsRepository {
             return Err(resync());
         }
         conflicts::check_folders(&mut tx, plan.current.drive_file_id).await?;
-        plan.current.verify_live(&mut tx).await?;
+        plan.verify(&mut tx).await?;
         // 늦은 문단 편집의 사본 검증에는 복원 전 원문 대신 위치·순번·해시만 남긴다.
         let paragraphs=plan.current.blocks.iter().filter(|b| b.kind=="paragraph").map(|b| {
             (b.id.to_string(),json!({"page":b.page_id,"seq":b.last_seq,"digest":hex::encode(Sha256::digest(b.text.as_bytes()))}))
@@ -333,6 +477,15 @@ impl PgDocsRepository {
         sqlx::query("UPDATE docs_pages p SET title=r.title,position=r.position
             FROM jsonb_to_recordset($2) AS r(id uuid,title text,position int) WHERE p.document_id=$1 AND p.id=r.id")
             .bind(doc).bind(Json(&old.pages)).execute(&mut *tx).await.map_err(db_error)?;
+        // 1판의 생략된 배열과 빈 배열은 모두 기본 꾸미기로 되돌린다.
+        sqlx::query("DELETE FROM docs_page_styles WHERE document_id=$1")
+            .bind(doc)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        sqlx::query(r#"INSERT INTO docs_page_styles(document_id,page_id,style)
+            SELECT $1,r."pageId",r.style FROM jsonb_to_recordset($2) AS r("pageId" uuid,style jsonb)"#)
+            .bind(doc).bind(Json(old.styles().collect::<Vec<_>>())).execute(&mut *tx).await.map_err(db_error)?;
         let ids: Vec<_> = old.blocks.iter().map(|b| b.id).collect();
         sqlx::query("DELETE FROM docs_blocks WHERE document_id=$1 AND id<>ALL($2)")
             .bind(doc)
@@ -340,11 +493,11 @@ impl PgDocsRepository {
             .execute(&mut *tx)
             .await
             .map_err(db_error)?;
-        sqlx::query(r#"INSERT INTO docs_blocks(document_id,id,page_id,position,kind,checked,body,last_seq)
-            SELECT $1,r.id,r."pageId",r.position,r.kind,r.checked,r.text,$3
-            FROM jsonb_to_recordset($2) AS r(id uuid,"pageId" uuid,position int,kind text,checked boolean,text text)
+        sqlx::query(r#"INSERT INTO docs_blocks(document_id,id,page_id,position,kind,checked,body,last_seq,marks)
+            SELECT $1,r.id,r."pageId",r.position,r.kind,r.checked,r.text,$3,r.marks
+            FROM jsonb_to_recordset($2) AS r(id uuid,"pageId" uuid,position int,kind text,checked boolean,text text,marks jsonb)
             ON CONFLICT (document_id,id) DO UPDATE SET position=excluded.position,kind=excluded.kind,
-            checked=excluded.checked,body=excluded.body,last_seq=excluded.last_seq"#)
+            checked=excluded.checked,body=excluded.body,last_seq=excluded.last_seq,marks=excluded.marks"#)
             .bind(doc).bind(Json(&old.blocks)).bind(seq).execute(&mut *tx).await.map_err(db_error)?;
         // 이전 편집의 실행 취소가 전체 복원 경계를 넘지 않도록 한다. 기존 발행본은 계속 보관한다.
         sqlx::query("DELETE FROM docs_edit_history WHERE document_id=$1")
@@ -392,5 +545,55 @@ async fn replay(
         }),
         Some((seq, true)) => Ok(Some(seq)),
         None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn docs_restore_version_checks_optional_styles_and_required_targets() {
+        let mut raw = json!({"schemaVersion":1,"documentId":Uuid::new_v4(),"driveFileId":Uuid::new_v4(),
+            "title":"봄","snapshotSeq":1,"threadSeq":0,"blocks":[]});
+        let styles =
+            |data: &Value| serde_json::from_value::<Snapshot>(data.clone()).map(|s| s.page_styles);
+        assert!(styles(&raw).unwrap().is_empty());
+        raw["pageStyles"] = json!([]);
+        assert!(styles(&raw).unwrap().is_empty());
+        let style = json!({"icon":"book","cover":"sea","font":"serif","width":"wide"});
+        raw["pageStyles"] = json!([{"style":style}]);
+        assert!(styles(&raw).is_err());
+        let root = json!({"pageId":null,"style":style});
+        raw["pageStyles"] = json!([root]);
+        assert!(valid_styles(&styles(&raw).unwrap(), &[]));
+        raw["pageStyles"] = json!([root, root]);
+        assert!(!valid_styles(&styles(&raw).unwrap(), &[]));
+        raw["pageStyles"] = json!([{"pageId":Uuid::new_v4(),"style":style}]);
+        assert!(!valid_styles(&styles(&raw).unwrap(), &[]));
+    }
+
+    #[test]
+    fn docs_restore_version_rejects_invalid_marks_and_references() {
+        let valid = |marks: Value| {
+            serde_json::from_value::<Block>(json!({
+                "id":Uuid::new_v4(),"position":0,"parentId":null,"kind":"paragraph","checked":false,
+                "text":"봄🌱","marks":marks,"lastSeq":1
+            }))
+            .is_ok_and(|block| block.valid())
+        };
+        let bold = json!({"kind":"bold","start":1,"end":3});
+        assert!(valid(json!([bold])));
+        assert!(!valid(json!([bold, bold])));
+        assert!(!valid(json!([{"kind":"italic","start":1,"end":2}])));
+        assert!(!valid(
+            json!([{"kind":"bold","start":1,"end":3,"extra":true}])
+        ));
+        assert!(!valid(
+            json!([{"kind":"page","start":1,"end":3,"value":Uuid::new_v4()}])
+        ));
+        assert!(!valid(
+            json!([{"kind":"color","start":1,"end":3,"value":"unknown"}])
+        ));
     }
 }

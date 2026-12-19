@@ -240,7 +240,18 @@ pub async fn restore_paragraph(
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct ReviewStyleChange {
+    page_title: Option<String>,
+    current: Option<PageStyle>,
+    previous: Option<PageStyle>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct ReviewVersion {
+    style_changes: Vec<ReviewStyleChange>,
+    previous_marks: Vec<Mark>,
+    current_marks: Vec<Mark>,
     session_id: Uuid,
     document_id: Uuid,
     revision: Uuid,
@@ -268,9 +279,32 @@ pub async fn review_version(
         .review_version(access(id, &session.context), revision)
         .await
         .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    let style = |s: naru_core::application::docs::PageStyle| PageStyle {
+        icon: s.icon,
+        cover: s.cover,
+        font: s.font,
+        width: s.width,
+    };
+    let mark = |m: naru_core::application::docs::inline::InlineMark| Mark {
+        start: m.start,
+        end: m.end,
+        kind: m.kind,
+        value: m.value,
+    };
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(ReviewVersion {
+            style_changes: data
+                .style_changes
+                .into_iter()
+                .map(|s| ReviewStyleChange {
+                    page_title: s.page_title,
+                    current: s.current.map(style),
+                    previous: s.previous.map(style),
+                })
+                .collect(),
+            previous_marks: data.previous_marks.into_iter().map(mark).collect(),
+            current_marks: data.current_marks.into_iter().map(mark).collect(),
             session_id: session.context.session.id,
             document_id: id,
             revision,

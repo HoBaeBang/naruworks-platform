@@ -62,6 +62,11 @@ try {
   await expect(confirm).toBeVisible();
   await expect(panel).toContainText('블록 1개 복구 · 1개 삭제');
   await expect(panel).toContainText('☑ 전시장 예약');
+  await expect(panel.locator('.version-styles').first()).toContainText('없음 → 숲');
+  await expect(panel.locator('.version-styles').last()).toContainText('없음 → 별');
+  await expect(panel.locator('.format-comparison strong')).toHaveText('첫눈이');
+  await expect(panel.locator('.format-comparison em')).toHaveText('내리는');
+  await expect(panel).toContainText('실행 취소 기록은 초기화');
   await shot('desktop');
   await button('미리보기로 돌아가기').press('Enter');
   await expect(review).toBeFocused();
@@ -109,6 +114,8 @@ try {
   await expect(panel.getByRole('status')).toContainText('승인 #3');
   await expect(line(owner)).toHaveText(prior);
   await expect(line(guest)).toHaveText(prior);
+  await expect(guest.locator('.page-style')).toHaveAttribute('data-font', 'serif');
+  await expect(guest.locator('.page-style [data-cover="forest"]')).toHaveCount(1);
   await button('버전 목록').press('Enter');
   await expect(versions).toHaveCount(4, { timeout: 12000 });
   await versions.first().press('Enter');
@@ -119,6 +126,27 @@ try {
   await expect(owner.locator('form input[value="겨울 전시 기획안"]')).toHaveCount(1);
   await expect(owner.locator('.doc-body')).toContainText('참여 작가 소개');
   await expect(owner.locator('.doc-body')).not.toContainText('추가한 안내 문구');
+  stage = '꾸미기만 바꾸고 직전 발행본으로 복원';
+  await owner.setViewportSize({ width: 1440, height: 960 });
+  await expect(owner.locator('.page-style')).toHaveAttribute('data-width', 'narrow');
+  await button('페이지 꾸미기').click();
+  await button('기본값으로').click();
+  await button('저장').click();
+  await expect(owner.locator('.page-style')).toHaveAttribute('data-width', 'normal');
+  await button('버전 기록').press('Enter');
+  await expect(versions).toHaveCount(5, { timeout: 12000 });
+  await versions.nth(1).press('Enter');
+  await review.press('Enter');
+  await expect(panel.locator('.version-styles')).toContainText('기본 → 명조');
+  await expect(panel).toContainText('블록 0개 복구 · 0개 삭제');
+  await confirm.press('Enter');
+  await expect(panel.getByRole('status')).toContainText('승인 #5');
+  await expect(versions).toHaveCount(6, { timeout: 12000 });
+  await owner.keyboard.press('Escape');
+  await owner.reload();
+  await expect(line(owner)).toHaveText(prior);
+  await expect(owner.locator('.page-style')).toHaveAttribute('data-font', 'serif');
+  await expect(owner.locator('.page-style [data-cover="forest"]')).toBeVisible();
 } catch {
   throw new Error('문서 전체 복원 시험 실패 · ' + stage);
 } finally {

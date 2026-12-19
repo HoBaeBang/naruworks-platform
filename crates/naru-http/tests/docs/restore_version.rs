@@ -42,7 +42,28 @@ async fn seed(pool: &PgPool, f: &Fixture) -> Scenario {
     sqlx::query("UPDATE docs_blocks SET body=CASE WHEN id=$1 THEN '첫눈이 내리는 날 개막합니다.' ELSE '참여 작가 소개' END,
         kind=CASE WHEN id=$1 THEN 'paragraph' ELSE 'heading2' END WHERE page_id IS NULL")
         .bind(f.a).execute(pool).await.unwrap();
+    sqlx::query("UPDATE docs_blocks SET marks=$2 WHERE id=$1")
+        .bind(f.a)
+        .bind(json!([{"kind":"bold","start":0,"end":3},{"kind":"italic","start":4,"end":7}]))
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO docs_page_styles(document_id,page_id,style) VALUES($1,NULL,$2),($1,$3,$4)",
+    )
+    .bind(f.doc)
+    .bind(json!({"icon":"leaf","cover":"forest","font":"serif","width":"narrow"}))
+    .bind(page)
+    .bind(json!({"icon":"star","cover":"none","font":"default","width":"normal"}))
+    .execute(pool)
+    .await
+    .unwrap();
     tick(pool, &store).await.unwrap();
+    sqlx::query("DELETE FROM docs_page_styles WHERE document_id=$1")
+        .bind(f.doc)
+        .execute(pool)
+        .await
+        .unwrap();
     let history = f
         .owner
         .request(&app, &format!("{base}/versions"), None)
@@ -117,6 +138,9 @@ async fn atomic(pool: &PgPool, f: Fixture) {
     let read = async |path: &str| f.owner.request(&app, path, None).await.1;
     let post = async |data: &Value| f.owner.request(&app, &restore, Some(data)).await;
     let review = read(&restore).await;
+    assert_eq!(review["styleChanges"][0]["previous"]["cover"], "forest");
+    assert_eq!(review["styleChanges"][1]["previous"]["icon"], "star");
+    assert_eq!(review["previousMarks"][0]["kind"], "bold");
     assert_eq!(review["added"], 1);
     assert_eq!(review["removed"], 1);
     assert!(
@@ -153,6 +177,9 @@ async fn atomic(pool: &PgPool, f: Fixture) {
     assert_eq!(after["blocks"][1]["kind"], "heading2");
     let child = read(&format!("{base}?pageId={page}")).await;
     assert_eq!(child["pages"][0]["title"], "전시 일정");
+    assert_eq!(after["pageStyle"]["font"], "serif");
+    assert_eq!(after["blocks"][0]["marks"][1]["kind"], "italic");
+    assert_eq!(child["pageStyle"]["icon"], "star");
     assert_eq!(child["blocks"][0]["checked"], true);
     assert_eq!(child["blocks"][0]["text"], "전시장 예약");
     assert!(
@@ -379,7 +406,7 @@ async fn browser(pool: &PgPool, f: Fixture) {
     .fetch_one(pool)
     .await
     .unwrap();
-    assert_eq!(state, (3, 1, 3));
+    assert_eq!(state, (5, 1, 5));
 }
 
 #[tokio::test]
@@ -469,5 +496,159 @@ async fn reorder(pool: &PgPool, f: Fixture) {
         assert_eq!(after["blocks"][i]["text"], "");
         assert_eq!(after["blocks"][i]["kind"], "paragraph");
     }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn docs_restore_version_style_only_and_inline_only() {
+    isolated(styles).await;
+}
+
+async fn styles(pool: &PgPool, f: Fixture) {
+    enable(pool).await;
+    let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let store = LocalObjectStore::new(&root);
+    let app = router_with_store(pool, &f.key, store.clone());
+    let base = format!("/api/v1/docs/documents/{}", f.doc);
+    let list = format!("{base}/versions");
+    let read = async |path: &str| f.owner.request(&app, path, None).await.1;
+    let publish = async || {
+        tick(pool, &store).await.unwrap();
+        format!(
+            "{list}/{}/restore",
+            read(&list).await["current"].as_str().unwrap()
+        )
+    };
+    let run = async |op: Value| {
+        let body = json!({"blockId":f.a,"changeId":Uuid::new_v4(),"baseSeq":read(&base).await["headSeq"],"operation":op});
+        assert_eq!(
+            f.owner
+                .request(&app, &format!("{base}/blocks"), Some(&body))
+                .await
+                .0,
+            200
+        );
+    };
+    let apply =
+        async |path: &str, proposal: &Value| f.owner.request(&app, path, Some(proposal)).await.0;
+    sqlx::query("UPDATE docs_blocks SET body='봄🌱소식' WHERE id=$1")
+        .bind(f.a)
+        .execute(pool)
+        .await
+        .unwrap();
+    let plain = publish().await;
+    let first = json!({"icon":"book","cover":"sea","font":"serif","width":"wide"});
+    let second = json!({"icon":"flag","cover":"sunset","font":"mono","width":"narrow"});
+    run(json!({"action":"setPageStyle","style":first})).await;
+    let decorated = publish().await;
+    let reset = confirm(&read(&plain).await);
+    run(json!({"action":"setPageStyle","style":second})).await;
+    assert_eq!(apply(&plain, &reset).await, 409);
+    publish().await;
+    assert_eq!(apply(&plain, &reset).await, 409);
+    assert_eq!(read(&base).await["pageStyle"], second);
+    let review = read(&decorated).await;
+    assert_eq!(review["currentText"], review["previousText"]);
+    assert_eq!(
+        review["styleChanges"],
+        json!([{"pageTitle":null,"current":second,"previous":first}])
+    );
+    assert_eq!(apply(&decorated, &confirm(&review)).await, 200);
+    let restored = publish().await;
+    assert_eq!(read(&base).await["pageStyle"], first);
+    // 기본 꾸미기 발행본에는 pageStyles가 없으므로 기본값으로 되돌아가야 한다.
+    assert_eq!(apply(&plain, &confirm(&read(&plain).await)).await, 200);
+    publish().await;
+    assert!(read(&base).await["pageStyle"].is_null());
+    assert_eq!(read(&restored).await["styleChanges"][0]["previous"], first);
+    for (kind, value) in [
+        ("bold", None),
+        ("italic", None),
+        ("underline", None),
+        ("strike", None),
+        ("code", None),
+        ("color", Some("blue")),
+        ("highlight", Some("green")),
+    ] {
+        run(json!({"action":"format","start":1,"end":3,"kind":kind,"value":value,"remove":false}))
+            .await;
+    }
+    let formatted = publish().await;
+    let before = read(&base).await;
+    assert_eq!(before["blocks"][0]["marks"].as_array().unwrap().len(), 7);
+    assert_eq!(apply(&plain, &confirm(&read(&plain).await)).await, 200);
+    publish().await;
+    let review = read(&formatted).await;
+    assert_eq!(review["previousText"], review["currentText"]);
+    assert_eq!(review["styleChanges"], json!([]));
+    assert_eq!(review["previousMarks"].as_array().unwrap().len(), 7);
+    assert_eq!(review["currentMarks"], json!([]));
+    assert_eq!(apply(&formatted, &confirm(&review)).await, 200);
+    publish().await;
+    assert_eq!(
+        read(&base).await["blocks"][0]["marks"],
+        before["blocks"][0]["marks"]
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn docs_restore_version_rejects_missing_package_and_changed_style() {
+    isolated(mismatch).await;
+}
+
+async fn mismatch(pool: &PgPool, f: Fixture) {
+    let Scenario {
+        root,
+        app,
+        base,
+        restore,
+        store,
+        ..
+    } = seed(pool, &f).await;
+    let review = f.owner.request(&app, &restore, None).await.1;
+    let proposal = confirm(&review);
+    let post = async || f.owner.request(&app, &restore, Some(&proposal)).await.0;
+    let original = f.owner.request(&app, &base, None).await.1;
+    let orphan = Uuid::new_v4();
+    sqlx::query("INSERT INTO file_revisions(id,file_id,revision_no,object_key,size_bytes,sha256) VALUES($1,$2,4,$3,1,repeat('0',64))")
+        .bind(orphan).bind(f.file).bind(format!("docs-packages/{}/{orphan}.naru-meta.zip",f.doc)).execute(pool).await.unwrap();
+    assert_eq!(post().await, 422);
+    sqlx::query("DELETE FROM file_revisions WHERE id=$1")
+        .bind(orphan)
+        .execute(pool)
+        .await
+        .unwrap();
+    let key = format!(
+        "docs-packages/{}/{}.naru-meta.zip",
+        f.doc,
+        review["current"].as_str().unwrap()
+    );
+    let bytes = store.get_bytes(&key).await.unwrap();
+    let mut corrupt = bytes.to_vec();
+    corrupt[42] ^= 1;
+    store.delete_if_exists(&key).await.unwrap();
+    store.put_bytes(&key, corrupt.into()).await.unwrap();
+    assert_eq!(post().await, 422);
+    store.delete_if_exists(&key).await.unwrap();
+    store.put_bytes(&key, bytes).await.unwrap();
+    for icon in ["star", "unknown"] {
+        let style = json!({"icon":icon,"cover":"none","font":"default","width":"normal"});
+        sqlx::query("INSERT INTO docs_page_styles(document_id,style) VALUES($1,$2)")
+            .bind(f.doc)
+            .bind(&style)
+            .execute(pool)
+            .await
+            .unwrap();
+        assert_eq!(post().await, 422);
+        let saved: Value =
+            sqlx::query_scalar("DELETE FROM docs_page_styles WHERE document_id=$1 RETURNING style")
+                .bind(f.doc)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert_eq!(saved, style);
+    }
+    assert_eq!(f.owner.request(&app, &base, None).await.1, original);
     std::fs::remove_dir_all(root).unwrap();
 }

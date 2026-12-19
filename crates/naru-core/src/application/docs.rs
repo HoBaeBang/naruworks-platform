@@ -116,7 +116,16 @@ pub struct VersionCounts {
     pub removed: usize,
 }
 
+pub struct VersionStyleChange {
+    pub page_title: Option<String>,
+    pub current: Option<PageStyle>,
+    pub previous: Option<PageStyle>,
+}
+
 pub struct VersionReview {
+    pub style_changes: Vec<VersionStyleChange>,
+    pub previous_marks: Vec<inline::InlineMark>,
+    pub current_marks: Vec<inline::InlineMark>,
     pub current: Uuid,
     pub base_seq: i64,
     pub previous_text: String,

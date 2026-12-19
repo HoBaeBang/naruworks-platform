@@ -1,5 +1,20 @@
 use super::*;
 
+#[path = "search.rs"]
+mod search;
+
+async fn checked_home(pool: &PgPool, app: &Router, client: &Client) -> Value {
+    let (status, mut result) = client.request(app, HOME, None).await;
+    assert_eq!(status, 200);
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM sessions WHERE member_id=$1")
+        .bind(client.member)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert!(result.as_object_mut().unwrap().remove("sessionId") == Some(json!(id)));
+    result
+}
+
 const HOME: &str = "/api/v1/docs/home";
 const START: &str = "/api/v1/docs/getting-started";
 pub(super) async fn verify(
@@ -21,7 +36,7 @@ pub(super) async fn verify(
         .execute(pool)
         .await
         .unwrap();
-    let home = async |client: &Client| client.request(&app, HOME, None).await.1;
+    let home = async |client: &Client| checked_home(pool, &app, client).await;
     assert_eq!(
         home(&guest).await,
         json!({"firstVisit":true,"documents":[]})
@@ -181,12 +196,12 @@ pub(super) async fn upgrade(
     run_migrations(pool).await.unwrap();
     let app = router(pool, &key);
     assert_eq!(
-        owner.request(&app, HOME, None).await.1,
+        checked_home(pool, &app, &owner).await,
         json!({"firstVisit":false,"documents":[{"id":doc,"title":"문서","favorite":false}]})
     );
     assert_eq!(owner.request(&app, START, Some(&json!({}))).await.0, 409);
     assert_eq!(
-        guest.request(&app, HOME, None).await.1,
+        checked_home(pool, &app, &guest).await,
         json!({"firstVisit":true,"documents":[]})
     );
     let before = guest

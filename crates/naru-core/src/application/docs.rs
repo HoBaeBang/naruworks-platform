@@ -139,6 +139,21 @@ pub struct VersionLine {
     pub text: String,
 }
 
+pub struct SearchRequest {
+    pub document_id: Option<Uuid>,
+    pub scope: String,
+    pub kind: Option<String>,
+    pub query: String,
+}
+
+pub struct SearchHit {
+    pub document_id: Uuid,
+    pub page_id: Option<Uuid>,
+    pub title: String,
+    pub path: Vec<String>,
+    pub kind: String,
+}
+
 pub struct DocumentOutline {
     pub file_id: Uuid,
     pub folder_id: Option<Uuid>,
@@ -1310,6 +1325,11 @@ pub trait DocsRepository: Send + Sync {
         access: DocumentAccess,
         query: &str,
     ) -> Result<Vec<MentionTarget>, DomainError>;
+    async fn search(
+        &self,
+        session: &SessionRecord,
+        search: SearchRequest,
+    ) -> Result<Vec<SearchHit>, DomainError>;
     async fn home(&self, session: &SessionRecord) -> Result<DocsHome, DomainError>;
     async fn reminder(
         &self,

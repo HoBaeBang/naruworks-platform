@@ -212,6 +212,10 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/docs/documents/{id}/notifications/{notice}/read",
             put(routes::docs::read_notice),
         )
+        .route(
+            "/api/v1/docs/search",
+            post(routes::docs::search::search_documents),
+        )
         .route("/api/v1/docs/home", get(routes::docs::docs_home))
         .route(
             "/api/v1/docs/getting-started",

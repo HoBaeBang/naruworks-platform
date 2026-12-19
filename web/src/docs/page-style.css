@@ -12,6 +12,13 @@
   padding: 14px;
   align-items: end;
 }
+/* 좁은 창에서는 위키 전환과 함께 더보기에서 열고, 저장한 장식은 그대로 보여 준다. */
+@media (max-width: 1023px), (max-width: 1199px) and (max-height: 720px) {
+  .doc-layout:not(.tools-open) .page-style button,
+  .doc-layout:not(.tools-open) .page-style:not(:has(.page-emblem, .page-landscape)) {
+    display: none;
+  }
+}
 .page-style:empty {
   display: none;
 }

@@ -101,7 +101,22 @@ export async function pageStyle(page, guest, other, step) {
 export async function mobileStyle(page, step) {
   step('영문 모바일 다크 모드의 선택 영역, 대비, 넓은 본문 확인');
   const dialog = page.getByRole('dialog', { name: 'Customize page' });
-  await button(page, 'Customize page').click();
+  const more = button(page, 'More document tools');
+  const customize = button(page, 'Customize page');
+  await expect(customize).toHaveCount(0);
+  await expect(page.locator('.page-style')).toBeHidden();
+  await more.click();
+  await expect(customize).toBeVisible();
+  const box = await customize.boundingBox();
+  expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+  await customize.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(customize).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+  await expect(customize).toHaveCount(0);
+  await more.click();
+  await customize.click();
   for (const name of ['Star', 'Sunset', 'Mono', 'Wide']) await radio(dialog, name).check();
   await checkControls(dialog);
   await shot(page, 'mobile');
@@ -109,6 +124,10 @@ export async function mobileStyle(page, step) {
   await checkControls(dialog);
   await button(dialog, 'Save').click();
   await expect(dialog).toHaveCount(0);
+  await more.click();
+  await expect(customize).toHaveCount(0);
+  await expect(page.locator('.page-style .page-emblem')).toBeVisible();
+  await expect(page.locator('.page-style [data-cover="sunset"]')).toBeVisible();
   await expect(page.locator('.doc-body')).toHaveCSS('max-width', 'none');
   await expect(page.locator('.page-style')).toHaveAttribute('data-font', 'mono');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

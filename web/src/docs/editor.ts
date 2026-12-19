@@ -19,6 +19,7 @@ import {
 } from './commands';
 import { ApiError, change, get, getSession } from '../api';
 import { isEmptyBlock, isSource } from './paragraph';
+import { bindFileImport } from './fileImport';
 import { bindBookmarks } from './bookmarks';
 import { bindSources } from './source';
 import { bindTables } from './table';
@@ -266,6 +267,7 @@ export function mountEditor(
       )
     : undefined;
   const attachments = bindAttachments(editor, ordered, issue, blockLocked, abort.signal);
+  const imports = bindFileImport(abort.signal);
   const tools = controls(
     id,
     editor,
@@ -278,6 +280,7 @@ export function mountEditor(
     formatting.blocks,
     attachments.pick,
     bookmarks.open,
+    openImport,
   );
   const content = contentBlocks(
     ordered,
@@ -303,6 +306,49 @@ export function mountEditor(
       !undoAfterSave &&
       !unsaved()
     );
+  }
+  function openImport(p: Paragraph) {
+    const seq = head;
+    const connection = socket;
+    const ready = () =>
+      viewReady(seq) &&
+      !busy &&
+      connection === socket &&
+      reviewVersion === reviewed &&
+      canEdit &&
+      paragraphs.get(p.id) === p &&
+      p.row.isConnected &&
+      !p.row.hidden &&
+      p.view.editable &&
+      p.row.dataset.kind === 'paragraph' &&
+      !p.text &&
+      !ordered().some((child) => child.parentId === p.id);
+
+    imports.open(p, ready, async (operation, signal, done) => {
+      try {
+        // 미리보기 도중 바뀐 세션·권한·본문은 저장 대기열에 넣지 않는다.
+        const snapshot = await read(-1, AbortSignal.any([signal, AbortSignal.timeout(8000)]));
+        if (
+          !ready() ||
+          signal.aborted ||
+          !snapshot.fullSnapshot ||
+          !snapshot.canEdit ||
+          snapshot.headSeq !== seq ||
+          !snapshot.blocks.some((b) => b.blockId === p.id && b.kind === 'paragraph' && b.text === '') ||
+          snapshot.blocks.some((b) => b.parentId === p.id)
+        )
+          return false;
+        const accepted = issue(p, operation, undefined, (error) => {
+          if (!stopped && p.row.isConnected) p.view.setProps({ editable: () => canEdit });
+          done(error);
+        });
+        if (accepted) p.view.setProps({ editable: () => false });
+        return Boolean(accepted);
+      } catch (error) {
+        if (!signal.aborted && fatal(error)) deny();
+        return false;
+      }
+    });
   }
   function publishView(result?: FindControls['result']) {
     const seq = head;
@@ -1164,6 +1210,21 @@ export function mountEditor(
         delay = 0;
       } else if (
         error instanceof ApiError &&
+        task?.done &&
+        (task.operation.action === 'paste' || task.operation.action === 'setTable') &&
+        [400, 409, 413, 422].includes(error.status) &&
+        task.payload &&
+        !task.receipt &&
+        !pending
+      ) {
+        if (error.status === 409) superseded = 'block';
+        task.done(error.code);
+        task = undefined;
+        undoAfterSave = false;
+        refresh = true;
+        delay = 0;
+      } else if (
+        error instanceof ApiError &&
         (restricted || error.status === 409 || error.status === 422 ||
           (task?.operation.action === 'uploadCell' && [400, 413, 500].includes(error.status))) &&
         task &&
@@ -1388,6 +1449,7 @@ export function mountEditor(
       }
       received = true;
       if (seq > head) {
+        imports.invalidate();
         cursors?.clear();
         redactSynced();
       }
@@ -1397,6 +1459,7 @@ export function mountEditor(
     };
     ws.onclose = () => {
       if (stopped || ws !== socket) return;
+      imports.invalidate();
       clearPresence();
       onRemote?.(undefined);
       redactSynced();

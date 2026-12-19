@@ -127,7 +127,32 @@ export async function databaseFeed(page, mobile, address, step) {
   await submit('원본 연결');
   await reaction(third, '축하해요').press('Enter');
   await expect(reaction(third, '축하해요', mobile)).toContainText('1');
+  step('연결한 표에서 작성한 피드 댓글에 원본 표의 편집자가 답글과 해결·재개');
+  const discussion = '해설 신청 마감 시간을 정해 주세요.';
+  const answer = '내일 정오까지 받겠습니다.';
+  const comments = third + ' · 댓글';
+  const closeComments = async tab => {
+    await tab.keyboard.press('Escape');
+    await expect(dialog(tab)).toHaveCount(0);
+  };
+  await press(comments, page, card(third));
+  await dialog().getByLabel('댓글 작성').fill(discussion);
+  await press('댓글 등록', page, dialog());
+  await expect(dialog().getByText(discussion)).toBeVisible();
+  await press(comments, mobile, card(third, mobile));
+  await expect(dialog(mobile).getByText(discussion)).toBeVisible();
+  await press('답글', mobile, dialog(mobile));
+  await dialog(mobile).getByLabel('답글 작성').fill(answer);
+  await press('답글 등록', mobile, dialog(mobile));
+  await expect(dialog().getByText(answer)).toBeVisible();
+  await press('해결', mobile, dialog(mobile));
+  await expect(dialog().getByText('해결됨 · 1')).toBeVisible();
+  await press('재개', mobile, dialog(mobile));
+  await expect(dialog().getByText(answer)).toBeVisible();
+  await closeComments(mobile);
+  await closeComments(page);
   await open(source);
+  step('구조 잠금과 페이지 잠금');
   await press('구조 잠금');
   await submit('구조 잠금');
   await reaction(third, '응원해요').press('Enter');
@@ -153,9 +178,15 @@ export async function databaseFeed(page, mobile, address, step) {
     await dialog().getByLabel('행 접근 범위').selectOption(mode);
     await submit('행 권한 저장');
   };
+  await press(comments, mobile, card(third, mobile));
+  await expect(dialog(mobile).getByText(answer)).toBeVisible();
+  await dialog(mobile).getByLabel('댓글 작성').fill('회수 전 초안');
   await whileCheckingAccess(mobile, () => limitRow('3 · ' + third, 'hidden'), async () => {
     await expect(mobile.locator('body')).toHaveClass(/doc-checking-row/);
     await expect(feed(mobile)).toHaveCount(0);
+    await expect(mobile.locator('.doc-threads')).toHaveCount(0);
+    await expect(mobile.getByText(discussion)).toHaveCount(0);
+    await expect(mobile.getByText(answer)).toHaveCount(0);
   });
   await expect(table(mobile).getByRole('link')).toHaveCount(2);
   await expect(panel(mobile)).not.toContainText(/본관|전시 해설 신청|이번 주 소식/);

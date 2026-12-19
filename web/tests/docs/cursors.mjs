@@ -51,7 +51,9 @@ export async function liveCursors(owner, guest, mobile, address, step) {
   await saved();
   await expect(button(owner, '이 페이지 접속자')).toHaveText('2');
   step('모바일 회원 메뉴에서 키보드로 다크 테마와 영어 선택');
+  await button(mobile, '문서 도구 더보기').press('Enter');
   await expect(button(mobile, '이 페이지 접속자')).toHaveText('2');
+  await button(mobile, '문서 도구 더보기').press('Escape');
   await button(mobile, '회원 메뉴').press('Enter');
   for (const name of ['어둡게', 'EN']) {
     await expect(button(mobile, name)).toBeEnabled();

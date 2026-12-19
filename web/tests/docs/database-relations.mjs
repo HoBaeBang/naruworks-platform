@@ -114,6 +114,7 @@ export async function databaseRelations(page, mobile, address, step) {
   await expect(related(mobile)).toHaveText(['가을 음악회', '겨울 독주회']);
   expect(await mobile.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await shot(mobile, 'mobile');
+  await button('문서 도구 더보기', mobile).press('Enter');
   await button('제목 변경', mobile).press('Enter');
   await dialog(mobile).getByLabel('페이지 제목').fill('공연장 설치');
   await submit('제목 변경', mobile);

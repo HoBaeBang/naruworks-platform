@@ -88,6 +88,7 @@ export async function tables(page, step) {
   await command('취소').click();
   await other.close();
   step('표를 실행 취소하고 재열기');
+  await page.getByRole('button', { name: '문서 도구 더보기' }).click();
   await page.getByRole('button', { name: '실행 취소', exact: true }).click();
   await saved();
   await expect(table).toContainText('모바일 검토');

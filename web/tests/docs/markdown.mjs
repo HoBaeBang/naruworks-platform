@@ -152,6 +152,7 @@ export async function markdown(page, url, step) {
   await saved();
   await expect(text(8)).toHaveText('1. ');
   await expect(rows.last()).toHaveAttribute('data-kind', 'paragraph');
+  await button('문서 도구 더보기').click();
   await button('다시 실행').click();
   await saved();
   await expect(rows.last()).toHaveAttribute('data-kind', 'numbered');

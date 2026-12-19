@@ -43,6 +43,83 @@ export async function gettingStarted(page, mobile, url, step) {
   await expect(page.locator('.doc-tree')).toContainText('데이터베이스 활용');
   await expect(page.locator('.db-views')).toBeVisible();
   await shot('guide');
+  step('좁은 창의 첫 본문과 공통 탐색, 더보기 터치 영역');
+  const more = button('문서 도구 더보기');
+  const tools = button('위키로 전환');
+  const checkReader = async (tab, width) => {
+    await expect(tab.locator('.doc-body').first()).toBeInViewport();
+    const y = await tab.locator('.doc-body').first().evaluate(el => el.getBoundingClientRect().y);
+    expect(y).toBeGreaterThan(0);
+    expect(y).toBeLessThanOrEqual(180);
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    for (const selector of ['header', 'footer', '.doc-share', '.doc-path button[aria-expanded]', '.doc-tools > a', '.doc-more']) {
+      const target = tab.locator(selector).first();
+      await expect(target).toBeVisible();
+      const box = await target.boundingBox();
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+  };
+  await expect(more).toHaveCount(0);
+  await expect(tools).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.reload();
+  await saved();
+  for (const [width, height] of [[320, 640], [738, 819], [816, 616], [416, 657], [360, 840]]) {
+    await page.setViewportSize({ width, height });
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await expect(tools).toHaveCount(0);
+    await checkReader(page, width);
+    await shot('reader-' + width);
+  }
+  step('미저장 제목을 유지하고 더보기에서 위키·찾기 열기와 초점 복귀');
+  const input = page.getByLabel('문서 제목');
+  await input.fill('수정 중');
+  await expect(page.locator('output')).toHaveText('제목 미저장');
+  await more.tap();
+  await expect(button('하위 페이지 만들기')).toBeDisabled();
+  await expect(button('복원 ZIP')).toBeDisabled();
+  await expect(tools).toBeDisabled();
+  await input.fill(title);
+  await saved();
+  await expect(tools).toBeEnabled();
+  await input.blur();
+  await page.evaluate(() => scrollTo(0, 0));
+  await shot('reader-tools');
+  for (const name of ['보관함과 휴지통', '실행 취소', '다시 실행', '찾기 및 바꾸기', '발표 시작', '문서 조회 분석',
+    '버전 기록', '복원 ZIP', '공개 읽기 링크', '댓글', '이 페이지 접속자', '위키로 전환']) {
+    const target = button(name);
+    await expect(target).toBeVisible();
+    const box = await target.boundingBox();
+    expect(box.width, name).toBeGreaterThanOrEqual(44);
+    expect(box.height, name).toBeGreaterThanOrEqual(44);
+  }
+  await tools.press('Enter');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(tools).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Control+f');
+  await expect(page.getByLabel('찾을 내용')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+  await more.press('Space');
+  await button('찾기 및 바꾸기').press('Enter');
+  await expect(page.getByLabel('찾을 내용')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(button('찾기 및 바꾸기')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+  await page.setViewportSize({ width: 900, height: 616 });
+  await expect(more).toBeVisible();
+  await page.setViewportSize({ width: 901, height: 616 });
+  await expect(more).toHaveCount(0);
+  await expect(tools).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 1024 });
+  await page.reload();
+  await saved();
   step('본문 편집과 체크 저장');
   const sentence = page.locator('.ProseMirror').nth(1);
   await sentence.click();
@@ -113,6 +190,7 @@ export async function gettingStarted(page, mobile, url, step) {
   expect(await mobile.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     390,
   );
+  await checkReader(mobile, 390);
   await shot('mobile', mobile);
   await button('Page tree', mobile).click();
   await mobile.locator('.doc-tree').getByText('Using databases').click();

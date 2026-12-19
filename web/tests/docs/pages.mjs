@@ -231,6 +231,7 @@ export async function pages(page, address, step, reader, file, member, editor) {
   await expect(link('방문 안내')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await shot('mobile');
+  await button('More document tools').click();
   await button('Manage page').click();
   await expect(button('Lock page', dialog)).toBeVisible();
   await expect(button('Archive page', dialog)).toBeVisible();

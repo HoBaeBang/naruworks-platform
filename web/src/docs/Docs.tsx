@@ -11,6 +11,7 @@ import {
   ChevronRight,
   ArrowRight,
   HardDrive,
+  Ellipsis,
   Users,
 } from 'lucide-react';
 import { ApiError, change, get } from '../api';
@@ -40,6 +41,7 @@ import { Templates, type Template } from './Templates';
 import { mountEditor, type Snapshot, type State, type FindControls } from './editor';
 import 'prosemirror-view/style/prosemirror.css';
 import './docs.css';
+import './reader.css';
 
 type Choice = { folderId: string | null; name: string | null };
 const storage = '/docs/storage-folder';
@@ -450,6 +452,8 @@ function PackageDownload({
   );
 }
 function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: string }) {
+  const [expanded, expand] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
   const [sharing, share] = useState(false);
   const [generation, restart] = useState(0);
   const [pages, setPages] = useState<PageControls>();
@@ -471,6 +475,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   const client = useQueryClient();
   useEffect(() => {
     let active = true;
+    expand(false);
     share(false);
     setConflict(undefined);
     showHistory(undefined);
@@ -494,6 +499,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         if (s === '연결 종료') {
           setConflict(undefined);
           share(false);
+          expand(false);
           opened(undefined);
           showPresentation(undefined);
           setPages(undefined);
@@ -589,97 +595,99 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   const paper = (
     <section className="doc-paper">
       <div className="doc-tools">
-        <Link to="/drive">
+        <Link to="/drive" aria-label={t('files.my')} title={t('files.my')}>
           <HardDrive size={17} />
-          {t('files.my')}
+          <span>{t('files.my')}</span>
         </Link>
-        {doc && !database && pages?.canEdit && history && (
-          <div
-            className="doc-history"
-            role="group"
-            aria-label={label('본문 편집 이력', 'Document history')}
-          >
-            <button
-              type="button"
-              disabled={!history.undo}
-              aria-label={label('실행 취소', 'Undo')}
-              title={label('실행 취소', 'Undo') + ' (Ctrl/⌘ Z)'}
-              onClick={() => history.run('undo')}
+        <div className="doc-extra">
+          {doc && !database && pages?.canEdit && history && (
+            <div
+              className="doc-history"
+              role="group"
+              aria-label={label('본문 편집 이력', 'Document history')}
             >
-              <Undo2 aria-hidden size={17} />
-            </button>
-            <button
-              type="button"
-              disabled={!history.redo}
-              aria-label={label('다시 실행', 'Redo')}
-              title={label('다시 실행', 'Redo') + ' (Ctrl/⌘ Shift Z)'}
-              onClick={() => history.run('redo')}
-            >
-              <Redo2 aria-hidden size={17} />
-            </button>
-          </div>
-        )}
-        {doc && !inactive && !database && find && slot && (
-          <Find key={id} view={find} slot={slot} ready={state === '저장됨'} />
-        )}
-        {doc && !inactive && !database && presentation && (
-          <Presentation
-            key={'presentation-' + (pageId ?? id)}
-            view={presentation}
-            synced={synced}
-            title={current?.title ?? doc.title}
-            ready={
-              (state === '저장됨' || state === '보기 전용') &&
-              !rename.isPending &&
-              draft.trim() === doc.title
-            }
-          />
-        )}
-        {doc?.isOwner && !inactive && (
-          <VersionsButton key={locationKey} documentId={id} scope={scope}
-            editor={{
-              pageId, title: current?.title ?? doc.title,
-              ready: readyForApproval,
-            }}
-          />
-        )}
-        {doc?.isOwner && !inactive && (
-          <ReadershipButton key={'readership-' + locationKey} documentId={id} scope={scope} />
-        )}
-        {doc?.isOwner && !pageId && !inactive && (
-          <ReadingLinkButton key={'reading-' + locationKey} documentId={id} scope={scope}
-            ready={readyForApproval} />
-        )}
+              <button
+                type="button"
+                disabled={!history.undo}
+                aria-label={label('실행 취소', 'Undo')}
+                title={label('실행 취소', 'Undo') + ' (Ctrl/⌘ Z)'}
+                onClick={() => history.run('undo')}
+              >
+                <Undo2 aria-hidden size={17} />
+              </button>
+              <button
+                type="button"
+                disabled={!history.redo}
+                aria-label={label('다시 실행', 'Redo')}
+                title={label('다시 실행', 'Redo') + ' (Ctrl/⌘ Shift Z)'}
+                onClick={() => history.run('redo')}
+              >
+                <Redo2 aria-hidden size={17} />
+              </button>
+            </div>
+          )}
+          {doc && !inactive && !database && find && slot && (
+            <Find key={id} view={find} slot={slot} ready={state === '저장됨'} />
+          )}
+          {doc && !inactive && !database && presentation && (
+            <Presentation
+              key={'presentation-' + (pageId ?? id)}
+              view={presentation}
+              synced={synced}
+              title={current?.title ?? doc.title}
+              ready={
+                (state === '저장됨' || state === '보기 전용') &&
+                !rename.isPending &&
+                draft.trim() === doc.title
+              }
+            />
+          )}
+          {doc?.isOwner && !inactive && (
+            <VersionsButton key={locationKey} documentId={id} scope={scope}
+              editor={{
+                pageId, title: current?.title ?? doc.title,
+                ready: readyForApproval,
+              }}
+            />
+          )}
+          {doc?.isOwner && !inactive && (
+            <ReadershipButton key={'readership-' + locationKey} documentId={id} scope={scope} />
+          )}
+          {doc?.isOwner && !pageId && !inactive && (
+            <ReadingLinkButton key={'reading-' + locationKey} documentId={id} scope={scope}
+              ready={readyForApproval} />
+          )}
+          {doc?.isOwner && (
+            <PackageDownload
+              key={doc.title}
+              title={doc.title}
+              file={doc.driveFileId}
+              disabled={draft.trim() !== doc.title || state !== '저장됨'}
+            />
+          )}
+          {doc && pages && !inactive && !pages.checkingColumns && (
+            <ThreadButton key={'threads-' + (pageId ?? id)} documentId={id} pageId={pageId}
+              row={threadRow(pages, current)}
+              view={database ? undefined : find}
+              seq={synced && (state === '저장됨' || state === '보기 전용') ? pages.headSeq : undefined}
+              selectable={pages.canEdit || pages.canComment}
+              title={current?.title ?? doc.title} sessionId={scope.sessionId} />
+          )}
+          {doc && pages && !inactive && !database && !pages.checkingColumns && (
+            <SuggestionButton key={'suggestions-' + (pageId ?? id)} documentId={id} pageId={pageId}
+              view={find} seq={synced && (state === '저장됨' || state === '보기 전용') ? pages.headSeq : undefined}
+              selectable={pages.canEdit || pages.canSuggest} editor={pages.canEdit}
+              title={current?.title ?? doc.title} sessionId={scope.sessionId} />
+          )}
+          {doc && pages && !inactive && !pages.checkingColumns && (
+            <div className="doc-presence-slot">
+              {presence?.key === locationKey && <Presence people={presence.people} />}
+            </div>
+          )}
+        </div>
         {doc?.isOwner && (
-          <PackageDownload
-            key={doc.title}
-            title={doc.title}
-            file={doc.driveFileId}
-            disabled={draft.trim() !== doc.title || state !== '저장됨'}
-          />
-        )}
-        {doc && pages && !inactive && !pages.checkingColumns && (
-          <ThreadButton key={'threads-' + (pageId ?? id)} documentId={id} pageId={pageId}
-            row={threadRow(pages, current)}
-            view={database ? undefined : find}
-            seq={synced && (state === '저장됨' || state === '보기 전용') ? pages.headSeq : undefined}
-            selectable={pages.canEdit || pages.canComment}
-            title={current?.title ?? doc.title} sessionId={scope.sessionId} />
-        )}
-        {doc && pages && !inactive && !database && !pages.checkingColumns && (
-          <SuggestionButton key={'suggestions-' + (pageId ?? id)} documentId={id} pageId={pageId}
-            view={find} seq={synced && (state === '저장됨' || state === '보기 전용') ? pages.headSeq : undefined}
-            selectable={pages.canEdit || pages.canSuggest} editor={pages.canEdit}
-            title={current?.title ?? doc.title} sessionId={scope.sessionId} />
-        )}
-        {doc && pages && !inactive && !pages.checkingColumns && (
-          <div className="doc-presence-slot">
-            {presence?.key === locationKey && <Presence people={presence.people} />}
-          </div>
-        )}
-        {doc?.isOwner && (
-          <button className="doc-share" type="button" onClick={() => share(true)}>
-            <Users aria-hidden size={16} />{t('share.title')}
+          <button className="doc-share" type="button" aria-label={t('share.title')} onClick={() => share(true)}>
+            <Users aria-hidden size={16} /><span>{t('share.title')}</span>
           </button>
         )}
         {sharing && doc?.isOwner && createPortal(
@@ -696,159 +704,189 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
               : t('loading')}
         </output>
       </div>
-      {state === '보기 전용' && pages && !pages.checkingColumns && (pages.canComment || pages.canSuggest) && (
-        <div className="doc-review" role="status">
-          <strong>{[pages.canComment && label('댓글 허용', 'Comments allowed'),
-            pages.canSuggest && label('제안 허용', 'Suggestions allowed')].filter(Boolean).join(' · ')}</strong>
-          {pages.canSuggest && !database && label('본문을 선택한 뒤 제안을 열어 보세요.', 'Select text and open Suggestions.')}
-        </div>
-      )}
-      {(state === '연결 종료' || (state === '보기 전용' && pages && !pages.checkingColumns && !pages.canManagePages)) && (
-        <Applicant key={id} scope={scope} id={id} viewer={state === '보기 전용'}
-          comment={pages?.canComment} suggestion={pages?.canSuggest} />
-      )}
-      {warning && (
-        <p role="alert">
-          {warning === 'pending'
-            ? label(
-                '변경 사항을 저장한 뒤 페이지를 이동해 주세요.',
-                'Save your changes before navigating.',
-              )
-            : label(
-                '페이지 변경을 저장하지 못했습니다. 최신 트리와 제목을 확인해 주세요.',
-                'Could not save changes. Check the latest tree and title.',
-              )}
-        </p>
-      )}
-      <div className="doc-find-slot" ref={setSlot} />
-      {doc && pages?.canEdit && history?.superseded && (
-        <p className="history-notice" role="status">
-          {history.superseded === 'block'
-            ? label(
-                '다른 변경이 먼저 저장되어 블록 변경을 중단했습니다. 최신 내용을 확인해 주세요.',
-                'Another edit was saved first. Review the document before changing the block.',
-              )
-            : label(
-                '다른 변경이 먼저 저장되어 되돌리기를 중단했습니다. 최신 내용을 확인해 주세요.',
-                'Another edit was saved first. Review the latest document before trying again.',
-              )}
-        </p>
-      )}
-      {pageId && pages && !inactive && (
-        <h1 className="doc-page-title">
-          {current?.title}
-          {current?.rowReadOnly && <small>{label('읽기 전용', 'Read only')}</small>}
-        </h1>
-      )}
-      {doc && !pageId && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (doc.isOwner && draft.trim() && draft.trim() !== doc.title && !rename.isPending)
-              rename.mutate();
-          }}
-        >
-          <input
-            aria-label={title}
-            value={draft}
-            readOnly={!doc.isOwner || rename.isPending}
-            onChange={(e) => {
-              dirtyTitle.current = e.target.value.trim() !== doc.title;
-              set(e.target.value);
+      <div className="doc-content">
+        {state === '보기 전용' && pages && !pages.checkingColumns && (pages.canComment || pages.canSuggest) && (
+          <div className="doc-review" role="status">
+            <strong>{[pages.canComment && label('댓글 허용', 'Comments allowed'),
+              pages.canSuggest && label('제안 허용', 'Suggestions allowed')].filter(Boolean).join(' · ')}</strong>
+            {pages.canSuggest && !database && label('본문을 선택한 뒤 제안을 열어 보세요.', 'Select text and open Suggestions.')}
+          </div>
+        )}
+        {(state === '연결 종료' || (state === '보기 전용' && pages && !pages.checkingColumns && !pages.canManagePages)) && (
+          <Applicant key={id} scope={scope} id={id} viewer={state === '보기 전용'}
+            comment={pages?.canComment} suggestion={pages?.canSuggest} />
+        )}
+        {warning && (
+          <p role="alert">
+            {warning === 'pending'
+              ? label(
+                  '변경 사항을 저장한 뒤 페이지를 이동해 주세요.',
+                  'Save your changes before navigating.',
+                )
+              : label(
+                  '페이지 변경을 저장하지 못했습니다. 최신 트리와 제목을 확인해 주세요.',
+                  'Could not save changes. Check the latest tree and title.',
+                )}
+          </p>
+        )}
+        <div className="doc-find-slot" ref={setSlot} />
+        {doc && pages?.canEdit && history?.superseded && (
+          <p className="history-notice" role="status">
+            {history.superseded === 'block'
+              ? label(
+                  '다른 변경이 먼저 저장되어 블록 변경을 중단했습니다. 최신 내용을 확인해 주세요.',
+                  'Another edit was saved first. Review the document before changing the block.',
+                )
+              : label(
+                  '다른 변경이 먼저 저장되어 되돌리기를 중단했습니다. 최신 내용을 확인해 주세요.',
+                  'Another edit was saved first. Review the latest document before trying again.',
+                )}
+          </p>
+        )}
+        {pageId && pages && !inactive && (
+          <h1 className="doc-page-title">
+            {current?.title}
+            {current?.rowReadOnly && <small>{label('읽기 전용', 'Read only')}</small>}
+          </h1>
+        )}
+        {doc && !pageId && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (doc.isOwner && draft.trim() && draft.trim() !== doc.title && !rename.isPending)
+                rename.mutate();
             }}
-          />
-          {doc.isOwner && draft.trim() !== doc.title && (
-            <button className="drive-btn primary" disabled={!draft.trim() || rename.isPending}>
-              {label('제목 저장', 'Save title')}
-            </button>
-          )}
-        </form>
-      )}
-      {doc && pages && !inactive && !pages.checkingColumns && (!pageId || (current && !current.sourceId)) && (
-        <Wiki
-          key={'wiki-' + (pageId ?? id)}
-          view={pages}
-          documentId={id}
-          title={doc.title}
-          current={current}
-          ready={synced && (state === '저장됨' || state === '보기 전용') && draft.trim() === doc.title}
-        />
-      )}
-      {doc && rename.isError && (
-        <p role="alert">
-          {label(
-            '제목을 저장하지 못했습니다. 이름이 중복되거나 변경됐는지 확인해 주세요.',
-            'Could not save the title. Check for a duplicate or changed name.',
-          )}
-        </p>
-      )}
-      {state === '연결 종료' && (
-        <p role="alert">
-          {label(
-            '문서를 열 수 없습니다. 로그인 상태와 접근 권한을 확인해 주세요.',
-            'Check your sign-in and access to this document.',
-          )}{' '}
-          <button onClick={() => window.location.reload()}>{t('retry')}</button>
-        </p>
-      )}
-      {state === '저장 보류' && (
-        <p role="alert" className="doc-conflict">
-          {conflict === 'saving' ? label(
-            '충돌한 문단의 사본을 저장하고 있습니다. 이 탭을 열어 두세요.',
-            'Saving a copy of the conflicting paragraph. Keep this tab open.',
-          ) : conflict ? (
-            <>
-              {label(
-                '원본 폴더에 충돌한 문단의 텍스트만 저장했습니다. 다른 미저장 내용은 복사한 뒤 원본을 다시 열어 주세요.',
-                'Only the conflicting paragraph’s text was saved in the original folder. Copy any other unsaved edits before reopening the original.',
-              )}{' '}
-              <a href={'/docs/' + conflict.documentId} target="_blank" rel="noopener noreferrer">
-                {label('사본 열기', 'Open copy')} · {conflict.title} {label('(새 탭)', '(new tab)')}
-              </a>
-            </>
-          ) : label(
-            '저장하지 못했습니다. 입력한 내용을 복사한 뒤 문서를 다시 열어 주세요.',
-            'Copy your unsaved text before reopening this document.',
-          )}
-        </p>
-      )}
-      {pages && database && current && (
-        <SourceLinks
-          key={'sources-' + current.id}
-          host={current}
-          linked={linked}
-          view={pages}
-          ready={synced && (state === '저장됨' || state === '보기 전용')}
-          select={select}
-        />
-      )}
-      {pages && pageId && (
-        <DatabaseTable
-          key={linked?.id ?? pageId}
-          linked={Boolean(linked)}
-          documentId={id}
-          current={linked ?? current}
-          view={pages}
-          ready={synced && state === '저장됨'}
-        />
-      )}
-      <div className="doc-body" hidden={Boolean(database)} ref={root} />
-      {pages && !inactive && !database && pages.pages
-        .filter((p) => p.inline && p.parentId === (pageId ?? null))
-        .map((source) => (
-          <DatabaseTable
-            key={source.id}
-            embedded
-            documentId={id}
-            current={source}
+          >
+            <input
+              aria-label={title}
+              value={draft}
+              readOnly={!doc.isOwner || rename.isPending}
+              onChange={(e) => {
+                dirtyTitle.current = e.target.value.trim() !== doc.title;
+                set(e.target.value);
+              }}
+            />
+            {doc.isOwner && draft.trim() !== doc.title && (
+              <button className="drive-btn primary" disabled={!draft.trim() || rename.isPending}>
+                {label('제목 저장', 'Save title')}
+              </button>
+            )}
+          </form>
+        )}
+        {doc && pages && !inactive && !pages.checkingColumns && (!pageId || (current && !current.sourceId)) && (
+          <Wiki
+            key={'wiki-' + (pageId ?? id)}
             view={pages}
-            ready={synced && state === '저장됨' && draft.trim() === doc?.title}
+            documentId={id}
+            title={doc.title}
+            current={current}
+            ready={synced && (state === '저장됨' || state === '보기 전용') && draft.trim() === doc.title}
           />
-        ))}
+        )}
+        {doc && rename.isError && (
+          <p role="alert">
+            {label(
+              '제목을 저장하지 못했습니다. 이름이 중복되거나 변경됐는지 확인해 주세요.',
+              'Could not save the title. Check for a duplicate or changed name.',
+            )}
+          </p>
+        )}
+        {state === '연결 종료' && (
+          <p role="alert">
+            {label(
+              '문서를 열 수 없습니다. 로그인 상태와 접근 권한을 확인해 주세요.',
+              'Check your sign-in and access to this document.',
+            )}{' '}
+            <button onClick={() => window.location.reload()}>{t('retry')}</button>
+          </p>
+        )}
+        {state === '저장 보류' && (
+          <p role="alert" className="doc-conflict">
+            {conflict === 'saving' ? label(
+              '충돌한 문단의 사본을 저장하고 있습니다. 이 탭을 열어 두세요.',
+              'Saving a copy of the conflicting paragraph. Keep this tab open.',
+            ) : conflict ? (
+              <>
+                {label(
+                  '원본 폴더에 충돌한 문단의 텍스트만 저장했습니다. 다른 미저장 내용은 복사한 뒤 원본을 다시 열어 주세요.',
+                  'Only the conflicting paragraph’s text was saved in the original folder. Copy any other unsaved edits before reopening the original.',
+                )}{' '}
+                <a href={'/docs/' + conflict.documentId} target="_blank" rel="noopener noreferrer">
+                  {label('사본 열기', 'Open copy')} · {conflict.title} {label('(새 탭)', '(new tab)')}
+                </a>
+              </>
+            ) : label(
+              '저장하지 못했습니다. 입력한 내용을 복사한 뒤 문서를 다시 열어 주세요.',
+              'Copy your unsaved text before reopening this document.',
+            )}
+          </p>
+        )}
+        {pages && database && current && (
+          <SourceLinks
+            key={'sources-' + current.id}
+            host={current}
+            linked={linked}
+            view={pages}
+            ready={synced && (state === '저장됨' || state === '보기 전용')}
+            select={select}
+          />
+        )}
+        {pages && pageId && (
+          <DatabaseTable
+            key={linked?.id ?? pageId}
+            linked={Boolean(linked)}
+            documentId={id}
+            current={linked ?? current}
+            view={pages}
+            ready={synced && state === '저장됨'}
+          />
+        )}
+        <div className="doc-body" hidden={Boolean(database)} ref={root} />
+        {pages && !inactive && !database && pages.pages
+          .filter((p) => p.inline && p.parentId === (pageId ?? null))
+          .map((source) => (
+            <DatabaseTable
+              key={source.id}
+              embedded
+              documentId={id}
+              current={source}
+              view={pages}
+              ready={synced && state === '저장됨' && draft.trim() === doc?.title}
+            />
+          ))}
+      </div>
     </section>
   );
   return (
-    <div className="doc-layout">
+    <div
+      className={expanded ? 'doc-layout tools-open' : 'doc-layout'}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.nativeEvent.isComposing || !expanded ||
+            event.defaultPrevented || !more.current?.offsetWidth ||
+            !event.currentTarget.contains(event.target as Node) ||
+            !((event.target as Element).closest('.doc-more,.doc-extra,.doc-path,.wiki-switch')))
+          return;
+        event.preventDefault();
+        expand(false);
+        more.current.focus();
+      }}
+    >
+      {doc && pages && (!inactive || doc.isOwner) && (
+        <button
+          ref={more}
+          className="doc-more"
+          type="button"
+          aria-label={label('문서 도구 더보기', 'More document tools')}
+          aria-expanded={expanded}
+          onMouseDown={(event) => {
+            // 선택한 구절에 댓글이나 제안을 달 수 있게 선택 영역을 보존한다.
+            if (root.current?.contains(window.getSelection()?.anchorNode ?? null)) event.preventDefault();
+          }}
+          onClick={() => expand(!expanded)}
+        >
+          <Ellipsis size={20} aria-hidden />
+        </button>
+      )}
       {doc && pages && (
         <PageTree
           linked={Boolean(linked)}

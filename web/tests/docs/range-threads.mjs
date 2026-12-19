@@ -29,6 +29,7 @@ export async function rangeThreads(owner, guest, address, step) {
   await expect(line(guest)).toHaveText(text);
   step('같은 구절의 두 번째 위치에서 단축키로 댓글 달기');
   await choose(guest, last, text.length);
+  await click(guest, '문서 도구 더보기');
   await expect(button(guest, '선택 영역에 댓글')).toBeVisible();
   await guest.keyboard.press('Control+Alt+m');
   await expect(dialog(guest).locator('blockquote')).toHaveText(phrase);

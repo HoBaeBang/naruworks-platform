@@ -110,6 +110,7 @@ export async function databaseRows(owner, editor, address, step) {
   await editor.setViewportSize({ width: 390, height: 820 });
   await expect(editor.locator('output')).toHaveText('보기 전용');
   await expect(editor.locator('.doc-page-title')).toContainText('읽기 전용');
+  await button(editor, '문서 도구 더보기').click();
   await expect(button(editor, '제목 변경')).toHaveCount(0);
   await expect(editor.locator('[contenteditable=true]')).toHaveCount(0);
   await absent();

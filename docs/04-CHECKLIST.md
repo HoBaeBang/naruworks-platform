@@ -233,6 +233,14 @@
 - [x] [#157](https://github.com/HoBaeBang/naruworks-platform/pull/157)의 격리 컨테이너에서 PostgreSQL만 중단하자 Caddy 경유 `/livez`는 200을 유지하고 `/readyz`는 503을 반환했다. DB 재시작 후 API와 웹을 재시작하지 않아도 두 경로 모두 200으로 복구됐다.
 - [ ] 실제 배포 환경에서 API·워커 중단과 재기동을 검증한다. 이후 블록·DB 표·협업 기록·첨부가 추가될 때마다 패키지를 확장하고 ZIP 가져오기와 버전 복원을 검증한다.
 
+#### 모바일 읽기와 편집
+
+- [ ] S-04 첫 화면을 [시작하기 시험](../web/tests/docs/getting-started.mjs)으로 확인한다. 트리를 닫고 320·360·390·416·738·816px에서 가로 넘침이 없고 첫 `.doc-body` 상단이 180px 이내인지 측정한다. 공통 헤더·푸터, 저장·보류·미저장, 한영·다크, 44px 도구, 키보드와 대화상자 초점, 소유자·편집·보기 권한과 회수, 900/901px 전환을 대조한다.
+- [ ] 후속 탐색에서 하단 문서·검색·알림·새 문서와 독립 트리를 확인한다. 599/600·839/840px, 본문 559/560px, 접기·펼치기·회전 전후의 문단·선택·트리 위치와 직접 선택을 비교한다.
+- [ ] 후속 입력에서 한글 조합 중 화면을 바꾸고 키보드 위 편집 도구, 커서 아래 한 줄, 저장 후 다시 열었을 때 글자 누락과 중복 여부를 확인한다.
+- [ ] 후속 DB 목록·카드·전체 표의 제목 고정과 마지막 행·열·필터 복원, 댓글·공유·속성 상세의 초점 복귀와 권한 회수 시 내용 제거를 확인한다.
+- [ ] 실기기 검증은 모의 시험과 따로 기록한다. 폴드 7·8 바깥·안쪽 화면에서 Chrome·삼성 인터넷의 주소창 표시와 숨김, 분할 화면·큰 글꼴·회전, 삼성 키보드와 Gboard의 한글 입력을 확인한다. iOS Safari에서도 키보드와 터치 동작을 확인한다.
+
 ### 4.3 블록 편집기와 페이지
 
 - [x] `DOC-A1`　[블록 편집](assets/blocks/blocks.png)에서 Enter 분할, [명령 메뉴](assets/blocks/menu.png)와 슬래시로 추가·복제·변환, 손잡이 드래그와 키보드 이동, [모바일](assets/blocks/mobile.png)에서 삭제를 확인했다.
@@ -283,7 +291,7 @@
 - [x] `DOC-C1·DOC-A3`　[브라우저 시험](../web/tests/docs/pages.mjs)으로 [트리와 경로](assets/docs-pages/tree.png), 키보드 이동, 두 기기의 미승인 입력 보존, 보기 전용·권한 회수, [모바일 영어 다크 화면](assets/docs-pages/mobile.png)에서 직접 주소 재열기를 확인했다.
 - [x] `DOC-C1`　[#163](https://github.com/HoBaeBang/naruworks-platform/pull/163)의 [복제 API 시험](../crates/naru-http/tests/docs/page_copy.rs)과 [브라우저 시험](../web/tests/docs/pages.mjs)에서 같은 부모 아래 원본 바로 다음에 [사본과 모든 자손](assets/docs-pages/duplicate.png)이 생기는 것을 확인했다. 새 페이지·블록 ID로 중첩과 순서, 서식·표·미디어·첨부 참조와 문서 권한을 유지하고 이력은 분리했다. 중복 재전송은 한 번만 승인됐고 실패 시 형제 위치가 복구됐다. 사본 이동·편집·재열기 후 원본이 유지됐으며 루트·타 문서·열람자·공유 회수 후의 복제는 차단됐다.
 - [x] `DOC-C1`　[#164](https://github.com/HoBaeBang/naruworks-platform/pull/164)의 [상태 API 시험](../crates/naru-http/tests/docs/page_state.rs)과 [브라우저 시험](../web/tests/docs/page-state.mjs)에서 편집자의 [잠금·해제](assets/docs-pages/locked.png), [보관·휴지통과 복원](assets/docs-pages/restore.png)을 검증했다. 상위 상태로 자손 편집·업로드·이력 변경과 이동 대상 우회를 막고, 잠금·보관·휴지통 상태의 자손이 하나라도 있으면 상위 페이지 복제 전체를 거절했다. 상태 해제 뒤에는 복제할 수 있었다. 비활성 페이지는 일반 트리·이전 주소의 본문·열린 발표·Markdown·CSV에서 제외했고, 복원 ZIP에는 상태와 첨부 원본을 보존했다. 보이는 형제 사이 이동과 복원 뒤 순서·ID·이력, 재연결과 공유 회수도 확인했다.
-- [ ] `DOC-C1`　[트리의 하위 제목 검색](assets/docs-tree-filter/desktop.png)과 [영문 모바일 다크](assets/docs-tree-filter/mobile.png)에서 접힌 가지·종류·공백·동명과 경로·초기화·한글 조합·키보드 열기를 확인한다. [실서버 시험](../web/tests/docs/tree-filter.mjs)은 다른 기기의 제목 변경·이동·보관·행 숨김·공유 회수와 검색어 미전송·미저장을 대조한다. 격리 PostgreSQL 16에서 `cargo test -p naru-http --test docs_sync browser_live_tree_filter -- --ignored`로 확인한다. 본문·여러 문서 검색은 후속 범위다.
+- [x] `DOC-C1`　[#236](https://github.com/HoBaeBang/naruworks-platform/pull/236)의 PR·개발 브랜치 CI와 총괄 독립 검증 7건 통과. [트리의 하위 제목 검색](assets/docs-tree-filter/desktop.png)과 [영문 모바일 다크](assets/docs-tree-filter/mobile.png)에서 접힌 가지·종류·공백·동명과 경로·초기화·한글 조합·키보드 열기를 확인한다. [실서버 시험](../web/tests/docs/tree-filter.mjs)은 다른 기기의 제목 변경·이동·보관·행 숨김·공유 회수와 검색어 미전송·미저장을 대조한다. 격리 PostgreSQL 16에서 `cargo test -p naru-http --test docs_sync browser_live_tree_filter -- --ignored`로 확인한다. 본문·여러 문서 검색은 후속 범위다.
 - [ ] `DOC-C1`　아이콘·커버·글꼴·폭, 즐겨찾기·최근·검색 필터·역링크의 권한별 결과를 대조한다.
 - [x] `DOC-C2`　S-03에서 한·영 문서 템플릿을 검색하고 읽기 전용으로 미리 본다. 취소 시 파일이 생기지 않고, 선택한 제목·폴더로 만든 독립 사본만 편집·재열기·복원 ZIP에 반영되는지 확인했다. [권한·롤백·ZIP 시험](../crates/naru-http/tests/docs/templates.rs)과 [브라우저 시험](../web/tests/docs/templates.mjs)에서 중복 제출 방지, 초점 복귀, [모바일 다크 화면](assets/templates/mobile.png)을 함께 확인했다.
 - [x] `DOC-C2`　[발표 브라우저 시험](../web/tests/docs/presentation.mjs)으로 [데스크톱](assets/presentation/desktop.png)과 [모바일](assets/presentation/mobile.png)에서 구분선과 중첩, 긴 본문, 읽기 전용 표시, 키보드·터치 전환, 초점 복귀, 다른 탭 변경과 권한 회수·로그아웃을 확인했다. 서비스 숨김은 [실제 서버 시험](../crates/naru-http/tests/docs_sync.rs)과 브라우저의 연결 종료·404 응답 재현을 함께 대조했다.

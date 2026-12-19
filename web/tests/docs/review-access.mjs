@@ -70,6 +70,7 @@ export async function reviewAccess(owner, first, second, address, recipient, ste
     });
   });
   await Promise.all(viewers.map(tab => tab.goto(address)));
+  await button(second, '문서 도구 더보기').press('Enter');
   await check('댓글 허용');
   step('본문 편집 없이 두 보기 기기의 댓글과 제안 권한 변경·회수');
   await edit();

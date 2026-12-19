@@ -104,6 +104,7 @@ export async function databaseRecords(page, editor, address, step) {
   await expect(first.nth(3).locator('time')).toHaveAttribute('datetime', created);
   const last = await first.nth(5).locator('time').getAttribute('datetime');
   expect(Date.parse(last)).toBeGreaterThan(Date.parse(created));
+  await button('문서 도구 더보기', editor).click();
   await button('제목 변경', editor).click();
   await dialog(editor).getByLabel('페이지 제목').fill('봄 정기 연주회');
   await button('제목 변경', dialog(editor)).click();

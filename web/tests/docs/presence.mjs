@@ -38,6 +38,7 @@ export async function livePresence(owner, guest, mobile, address, step) {
     expect((await req).ok()).toBe(true);
   }
   await mobile.keyboard.press('Escape');
+  await press(mobile, 'More document tools');
   await press(mobile, 'People on this page');
   const panel = dialog(mobile).locator('.doc-roster');
   await expect(panel).toContainText('2 people · 3 connections');

@@ -70,6 +70,7 @@ export async function versions(owner, guest, address, step, switchDevice) {
   await expect(owner.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(owner.locator('output')).toHaveText('Saved');
   await owner.keyboard.press('Escape');
+  await button('More document tools').press('Enter');
   await button('Version history').press('Enter');
   await expect(choose(5)).toContainText('Discussion changed');
   await shot('mobile-list');

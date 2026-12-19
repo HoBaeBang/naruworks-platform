@@ -53,7 +53,9 @@ export function Find({
   function close() {
     setOpen(false);
     setSources(false);
-    toggle.current?.focus({ preventScroll: true });
+    const button = toggle.current;
+    const target = button?.offsetWidth ? button : button?.closest('.doc-layout')?.querySelector<HTMLButtonElement>('.doc-more');
+    target?.focus({ preventScroll: true });
   }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {

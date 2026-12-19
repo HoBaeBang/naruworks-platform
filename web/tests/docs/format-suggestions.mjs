@@ -35,6 +35,7 @@ export async function formatSuggestions(owner, guest, address, step) {
   step('한글과 이모지의 두 번째 구절을 선택해 단축키로 굵게 지정 제안');
   await expect(guest.locator('[contenteditable=true]')).toHaveCount(0);
   await select(guest);
+  await click(guest, '문서 도구 더보기');
   await expect(button(guest, '본문 수정 제안')).toBeVisible();
   await guest.keyboard.press('Control+Alt+j');
   await button(panel, '서식').press('Enter');

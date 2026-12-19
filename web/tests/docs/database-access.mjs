@@ -107,6 +107,7 @@ export async function databaseAccess(owner, editor, address, step, file, member)
   await editor.setViewportSize({ width: 390, height: 820 });
   await editor.reload();
   await saved(editor);
+  await button(editor, '문서 도구 더보기').click();
   await submit(editor, '행 추가', '행 제목', '독주회');
   await button(editor, '독주회 · 공연장 · 비어 있음').click();
   await dialog(editor).getByLabel('공연장').fill('본관');
@@ -118,6 +119,7 @@ export async function databaseAccess(owner, editor, address, step, file, member)
   await editor.getByRole('table').getByRole('link').click();
   await saved(editor);
   await expect(status).toBeVisible();
+  await button(editor, '문서 도구 더보기').click();
   await expect(button(editor, '페이지 관리')).toHaveCount(0);
   await submit(editor, '제목 변경', '페이지 제목', '피아노 독주회');
   await editor.locator('.ProseMirror').first().fill('저녁 7시');
@@ -125,6 +127,7 @@ export async function databaseAccess(owner, editor, address, step, file, member)
   await expect(button(owner, '피아노 독주회 · 공연장 · 본관')).toBeVisible();
   await editor.goto(folder);
   await saved(editor);
+  await button(editor, '문서 도구 더보기').click();
   for (const action of ['페이지 관리', '페이지 이동', '페이지 복제'])
     await expect(button(editor, action)).toHaveCount(0);
   step('드라이브 공유 회수 시 대화상자와 초안 정리');

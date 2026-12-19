@@ -75,6 +75,7 @@ export async function find(page, address, step, reader) {
   await expect(panel).toContainText('3건을 바꿨습니다.');
   await saved();
   await expect(guest.locator('.find-count')).toHaveText('결과 없음');
+  await button('문서 도구 더보기').click();
   await guest.close();
   await button('실행 취소').click();
   await saved();
@@ -89,6 +90,7 @@ export async function find(page, address, step, reader) {
   await saved();
   await expect(rows.first()).toContainText('나루 회의실');
   await expect(page.locator('td').last()).toHaveText('나루 회의실');
+  await button('문서 도구 더보기').click();
   step('오래된 검색 결과를 다시 실행하지 않고 편집 재개');
   await button('찾기 및 바꾸기').click();
   await query.fill('나루');

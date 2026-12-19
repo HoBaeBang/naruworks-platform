@@ -1,3 +1,4 @@
+import { fileImport } from './file-import.mjs';
 import { expect } from '@playwright/test';
 
 export async function paste(page, url, step) {
@@ -163,4 +164,5 @@ export async function paste(page, url, step) {
   await expect(rows.last().locator('strong')).toHaveText('중간');
   await expect(rows.nth(3).locator('strong')).toHaveCount(2);
   expect(await rows.nth(5).textContent()).toBe('# 제목\n**그대로**');
+  await fileImport(page, url, step);
 }

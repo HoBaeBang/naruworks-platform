@@ -12,6 +12,11 @@ WITH RECURSIVE tree(src,dst,parent_id,position,title) AS (
 ), new_pages AS (
     INSERT INTO docs_pages(document_id,id,parent_id,position,title)
     SELECT $1,dst,parent_id,position,title FROM tree
+), new_styles AS (
+    -- 복제 대상인 일반 페이지만, 자손까지 각각의 새 ID에 연결한다.
+    INSERT INTO docs_page_styles(document_id,page_id,style)
+    SELECT $1,t.dst,s.style FROM tree t
+    JOIN docs_page_styles s ON s.document_id=$1 AND s.page_id=t.src
 ), sources AS MATERIALIZED (
     SELECT d.id AS src,gen_random_uuid() AS dst,t.dst AS page_id,d.is_inline,d.structure_locked,d.shared_structure_editable
     FROM tree t JOIN docs_databases d ON d.document_id=$1 AND d.page_id=t.src

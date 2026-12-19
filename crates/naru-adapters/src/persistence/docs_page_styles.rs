@@ -21,23 +21,13 @@ pub(super) async fn save(
     access: DocumentAccess,
     style: &PageStyle,
 ) -> Result<(), DomainError> {
-    if !matches!(
-        style.icon.as_str(),
-        "none" | "book" | "leaf" | "star" | "flag" | "bulb"
-    ) || !matches!(style.cover.as_str(), "none" | "sea" | "forest" | "sunset")
-        || !matches!(style.font.as_str(), "default" | "serif" | "mono")
-        || !matches!(style.width.as_str(), "normal" | "narrow" | "wide")
-    {
+    if !style.is_valid() {
         return Err(DomainError::Unprocessable {
             code: "INVALID_PAGE_STYLE",
             message: "목록에서 아이콘, 커버, 글꼴과 본문 폭을 골라 주세요.".into(),
         });
     }
-    if style.icon == "none"
-        && style.cover == "none"
-        && style.font == "default"
-        && style.width == "normal"
-    {
+    if style.is_default() {
         sqlx::query(
             "DELETE FROM docs_page_styles WHERE document_id=$1 AND page_id IS NOT DISTINCT FROM $2",
         )

@@ -1,6 +1,7 @@
 //! 승인된 문단을 한 시점에 읽고 검증한 ZIP만 드라이브 버전으로 공개한다.
 use super::sharing_repo::PgSharingRepository;
 use bytes::Bytes;
+use naru_core::application::docs::{Page, PageStyle};
 use naru_core::application::ports::ObjectStore;
 use naru_core::domain::{
     error::DomainError,
@@ -52,6 +53,31 @@ struct Block {
     last_seq: i64,
     text: String,
 }
+// 루트는 pageId: null이다. 누락된 키를 루트로 오인하지 않는다.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PackagedStyle {
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) page_id: Option<Uuid>,
+    pub(crate) style: PageStyle,
+}
+
+// 잠금·보관·휴지통 상태여도 복원 대상인 일반 페이지의 꾸미기는 유지한다.
+pub(crate) fn valid_styles(styles: &[PackagedStyle], pages: &[Page]) -> bool {
+    if styles.is_empty() {
+        return true;
+    }
+    let mut targets: HashSet<_> = pages
+        .iter()
+        .filter(|p| p.source_id.is_none() && p.row_id.is_none() && p.title_property_id.is_none())
+        .map(|p| Some(p.id))
+        .collect();
+    targets.insert(None);
+    styles
+        .iter()
+        .all(|entry| targets.remove(&entry.page_id) && entry.style.is_valid())
+}
+
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Document {
@@ -67,7 +93,9 @@ struct Document {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     suggestions: Vec<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pages: Vec<naru_core::application::docs::Page>,
+    pages: Vec<Page>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    page_styles: Vec<PackagedStyle>,
     blocks: Vec<Block>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<naru_core::application::docs::Attachment>,
@@ -448,6 +476,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     let mut tx = pool.begin().await.map_err(failed)?;
     let Some(row) = sqlx::query(
         "SELECT d.file_id,d.head_seq,i.name,f.current_revision_id,
+            to_regclass('docs_page_styles') IS NOT NULL AS has_styles,
             COALESCE((to_jsonb(d)->>'thread_seq')::bigint,0) AS thread_seq FROM docs_documents d
         JOIN drive_items i ON i.id=d.file_id JOIN drive_files f ON f.item_id=i.id
         LEFT JOIN docs_packages p ON p.revision_id=f.current_revision_id
@@ -477,6 +506,25 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
         super::docs_repo::properties::Scope::Package,
     )
     .await?;
+    // 이전 스키마에서도 ZIP을 발행할 수 있다. 새 스키마에서는 문서 잠금 안에서 한 번에 읽는다.
+    let mut page_styles = Vec::new();
+    if row.get::<bool, _>("has_styles") {
+        for (page_id, sqlx::types::Json(style)) in
+            sqlx::query_as::<_, (Option<Uuid>, sqlx::types::Json<PageStyle>)>(
+                "SELECT page_id,style FROM docs_page_styles WHERE document_id=$1 ORDER BY page_id NULLS FIRST",
+            )
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(failed)?
+        {
+            page_styles.push(PackagedStyle { page_id, style });
+        }
+        if !valid_styles(&page_styles, &pages) {
+            return Err(failed(()));
+        }
+        page_styles.retain(|entry| !entry.style.is_default());
+    }
     let thread_seq = row.get("thread_seq");
     let threads = if thread_seq > 0 {
         // 계정 ID와 이름을 내보내지 않고 문서 안에서 작성자와 반응자를 구별한다.
@@ -578,6 +626,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
             threads,
             suggestions,
             pages,
+            page_styles,
             blocks,
             attachments,
         },
@@ -691,4 +740,45 @@ pub async fn tick(pool: &PgPool, store: &dyn ObjectStore) -> Result<(), DomainEr
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod style_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn old_document_and_style_contract() {
+        let old = json!({
+            "schemaVersion":1,"documentId":Uuid::new_v4(),"driveFileId":Uuid::new_v4(),
+            "title":"이전 문서","snapshotSeq":0,"blocks":[]
+        });
+        let doc: Document = serde_json::from_value(old).unwrap();
+        assert!(doc.page_styles.is_empty());
+        assert!(
+            serde_json::to_value(doc)
+                .unwrap()
+                .get("pageStyles")
+                .is_none()
+        );
+
+        let style = json!({"icon":"flag","cover":"sunset","font":"mono","width":"narrow"});
+        assert!(serde_json::from_value::<PackagedStyle>(json!({"style":style})).is_err());
+        let entry = json!({"pageId":null,"style":style});
+        let root: PackagedStyle = serde_json::from_value(entry.clone()).unwrap();
+        assert!(valid_styles(std::slice::from_ref(&root), &[]));
+        let duplicate = serde_json::from_value(entry.clone()).unwrap();
+        assert!(!valid_styles(&[root, duplicate], &[]));
+        let mut bad = entry.clone();
+        bad["pageId"] = json!(Uuid::new_v4());
+        assert!(!valid_styles(&[serde_json::from_value(bad).unwrap()], &[]));
+        let mut bad = entry;
+        bad["style"]["cover"] = json!("unknown");
+        assert!(!valid_styles(
+            &[serde_json::from_value(bad.clone()).unwrap()],
+            &[]
+        ));
+        bad["style"]["extra"] = json!(true);
+        assert!(serde_json::from_value::<PackagedStyle>(bad).is_err());
+    }
 }

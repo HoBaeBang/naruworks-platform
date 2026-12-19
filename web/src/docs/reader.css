@@ -117,7 +117,8 @@ html:has(.doc-mobile-nav) {
   scroll-padding-bottom: var(--doc-nav-inset, 65px);
 }
 .shell:has(.doc-mobile-nav) { padding-bottom: var(--doc-nav-inset, 65px); }
-.doc-mobile-nav {
+.doc-mobile-nav,
+.doc-input-bar {
   position: fixed;
   inset: auto 0 0;
   z-index: 3;
@@ -132,7 +133,8 @@ html:has(.doc-mobile-nav) {
   color: var(--nw-text-secondary);
   box-shadow: 0 -4px 16px #112a5008;
 }
-.doc-mobile-nav button {
+.doc-mobile-nav button,
+.doc-input-bar button {
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -151,7 +153,28 @@ html:has(.doc-mobile-nav) {
   color: var(--nw-accent-text);
 }
 .doc-mobile-nav button:is(:hover, :active) { background: var(--nw-bg-hover); }
-.doc-mobile-nav button:focus-visible { outline-offset: -2px; }
+.doc-mobile-nav button:focus-visible,
+.doc-input-bar button:focus-visible { outline-offset: -2px; }
+html:has(.doc-input-bar:not([hidden])) {
+  scroll-padding-bottom: var(--doc-input-inset, var(--doc-nav-inset, 65px));
+}
+.shell:has(.doc-input-bar:not([hidden])) {
+  padding-bottom: var(--doc-input-inset, var(--doc-nav-inset, 65px));
+}
+.doc-input-bar button[aria-pressed=true],
+.doc-input-bar button:enabled:is(:hover, :active) {
+  color: var(--nw-accent-text);
+  background: var(--nw-bg-selected);
+}
+.doc-input-bar button:disabled { opacity: 0.5; }
+.block-menu.mobile-block-menu {
+  position: fixed;
+  padding-bottom: calc(7px + env(safe-area-inset-bottom));
+}
+.block-menu.mobile-block-menu button { min-height: 44px; }
+.doc-input-bar[hidden],
+body:has(dialog[open], .inline-tools, .block-menu, .doc-find, .doc-body.selecting) .doc-input-bar,
+body:has(.doc-input-bar:not([hidden])) .doc-mobile-nav,
 .doc-mobile-nav[hidden],
 body:has(dialog[open], .inline-tools, .block-menu, .doc-find, .doc-body.selecting,
   .doc-workspace :is(input, textarea, [contenteditable=true]):focus) .doc-mobile-nav {

@@ -156,17 +156,41 @@ export async function reconnectEdits(owner, editor, address, step) {
   await check('전시 안내 🎨 오전', '편집자 초안');
 
   step('본문 앞뒤 입력과 속성 변경을 합치고 본문 승인 응답 유실 후 원래 요청으로 재시도');
+  // 느린 기기에서 클릭 위치가 먼저 반영된 뒤 Home이 문단 처음으로 이동한다.
+  // 다음 selectionchange에서 클릭 위치로 되돌아가면 실제 전송 범위가 달라진다.
+  const cdp = await editor.context().newCDPSession(editor);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   await line(editor).click();
   await editor.keyboard.press('Home');
+  const input = editor.locator('.doc-input-bar');
+  await expect(input).toBeVisible();
   const paragraph = await intercept(editor, '**/changes', () => editor.keyboard.insertText('오늘 '));
+  await expect(input).toBeVisible();
+  await expect(line(editor)).toBeFocused();
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  await cdp.detach();
+  const start = paragraph.request().postDataJSON();
+  expect(start).toMatchObject({ baseSeq: base + 6, range: { start: 0, end: 0 }, text: '오늘 ' });
+  await expect(line(editor)).toHaveText('오늘 전시 안내 🎨 오전');
   await line(owner).click();
   await owner.keyboard.press('End');
+  const sent = owner.waitForRequest('**/changes');
   await owner.keyboard.insertText(' 열 시');
+  const end = '전시 안내 🎨 오전'.length;
+  expect((await sent).postDataJSON()).toMatchObject({
+    blockId: start.blockId, baseSeq: base + 6, range: { start: end, end }, text: ' 열 시',
+  });
   await saved();
   await change(owner, '소극장');
+  const before = await snapshot(owner);
+  expect(before.headSeq).toBe(base + 8);
+  expect(before.blocks.map(b => b.text)).toEqual(['전시 안내 🎨 오전 열 시']);
   await approve(paragraph, base + 9);
-  await lost(editor, '**/changes', paragraph, base + 9);
   const finalText = '오늘 전시 안내 🎨 오전 열 시';
+  const merged = await snapshot(owner);
+  expect(merged.headSeq).toBe(base + 9);
+  expect(merged.blocks.map(b => b.text)).toEqual([finalText]);
+  await lost(editor, '**/changes', paragraph, base + 9);
   await check(finalText, '소극장');
   await Promise.all([owner.reload(), editor.reload()]);
   await check(finalText, '소극장');
@@ -180,7 +204,9 @@ export async function reconnectEdits(owner, editor, address, step) {
   await shot(editor, 'mobile');
   step('조합 중 연결이 끊기고 다른 회원으로 바뀌면 순번이 같아도 진행 중인 편집을 닫기');
   await editor.route('**/catalog/revision', (route) => route.abort());
+  await line(editor).click();
   await line(editor).dispatchEvent('compositionstart');
+  await expect(input.locator('button:disabled')).toHaveCount(4);
   pause = true;
   connect = undefined;
   const delayed = await intercept(editor, incremental, () => editor.evaluate(() => window.disconnectDocument()));
@@ -195,6 +221,7 @@ export async function reconnectEdits(owner, editor, address, step) {
   expect(heads.at(-1)).toBe(base + 9);
   await expect(editor.getByRole('alert')).toContainText('문서를 열 수 없습니다');
   await expect(line(editor)).toHaveCount(0);
+  await expect(input).toHaveCount(0);
   await expect(cell(editor)).toHaveCount(0);
   await expect(line(owner)).toHaveText(finalText);
 }

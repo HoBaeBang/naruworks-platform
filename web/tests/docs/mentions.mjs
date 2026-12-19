@@ -79,7 +79,7 @@ export async function mentions(page, step) {
   await expect(text).toContainText('2027-01-15');
   await saved();
   await button('문서 도구 더보기').click();
-  await button('실행 취소').click();
+  await page.locator('.doc-tools').getByRole('button', { name: '실행 취소', exact: true }).click();
   await expect(text.locator('time')).toHaveCount(1);
   await saved();
   await page.reload();

@@ -172,11 +172,15 @@ export async function pendingState(page, guest, address, file, member, originalT
   await text(guest).fill('회수 전 미승인 본문');
   await expect.poll(() => Boolean(pending)).toBe(true);
   await expect(button(guest, '페이지 관리')).toBeDisabled();
+  await guest.setViewportSize({ width: 390, height: 844 });
+  await expect(text(guest)).toBeFocused();
+  await expect(guest.locator('.doc-input-bar')).toBeVisible();
   await manage(page, '페이지 잠금');
   const rejection = await pending.fetch();
   expect(rejection.status()).toBe(409);
   await pending.fulfill({ response: rejection });
   await output(guest, '저장 보류');
+  await expect(guest.locator('.doc-input-bar')).toHaveCount(0);
   await expect(text(guest)).toHaveText('회수 전 미승인 본문');
   await manage(page, '잠금 해제');
   await expect(text(page)).toHaveText(originalText);

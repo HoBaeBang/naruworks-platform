@@ -92,11 +92,13 @@ export async function mobileNavigation(page, step, shot) {
   step('입력·찾기·발표에서는 하단 탐색을 접고 제목 미저장 중에는 이동 차단');
   await page.keyboard.press('Control+f');
   await expect(page.getByLabel('찾을 내용')).toBeFocused();
+  await expect(page.locator('.doc-input-bar')).toBeHidden();
   await expect(nav).toBeHidden();
   await escape();
   await button('문서 도구 더보기').press('Enter');
   await button('발표 시작').press('Enter');
   await expect(page.locator('.doc-stage')).toBeVisible();
+  await expect(page.locator('.doc-input-bar')).toBeHidden();
   await expect(nav).toBeHidden();
   await escape();
   await escape();
@@ -107,6 +109,7 @@ export async function mobileNavigation(page, step, shot) {
   await page.keyboard.press('Home');
   await page.keyboard.press('Shift+ArrowRight');
   await expect(page.locator('.inline-tools')).toBeVisible();
+  await expect(page.locator('.doc-input-bar')).toBeHidden();
   await expect(nav).toBeHidden();
   step('방향키로 선택을 해제한 뒤 본문을 떠나면 하단 탐색 복구');
   await page.keyboard.press('ArrowRight');
@@ -128,6 +131,7 @@ export async function mobileNavigation(page, step, shot) {
   step('새 문서 제목과 저장 위치 변경을 취소하면 원본 문서와 위치 유지');
   await button('새 문서').press('Enter');
   await expect(create.locator('input')).toBeFocused();
+  await expect(page.locator('.doc-input-bar')).toBeHidden();
   await expect(create.locator('.doc-location')).toContainText('워크숍');
   await create.locator('input').fill('준비 목록');
   await create.locator('.doc-location').click();

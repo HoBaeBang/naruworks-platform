@@ -172,8 +172,23 @@ export function controls(
   const selection = blockSelection(editor, visible, issue, locked, format);
   let menu: HTMLDivElement | undefined;
   let dragging: Paragraph | undefined;
+  // 문단이 화면보다 길어도 모바일 서식 메뉴의 첫 항목이 보이게 한다.
+  function placeMobileMenu() {
+    if (!menu) return;
+    const viewport = window.visualViewport;
+    const width = viewport?.width ?? innerWidth;
+    const height = viewport?.height ?? innerHeight;
+    const margin = Math.max(4, (width - 440) / 2);
+    menu.style.left = ((viewport?.offsetLeft ?? 0) + margin) + 'px';
+    menu.style.width = (width - 2 * margin) + 'px';
+    menu.style.bottom = Math.max(0, innerHeight - height - (viewport?.offsetTop ?? 0)) + 'px';
+    menu.style.maxHeight = Math.min(420, height - 8) + 'px';
+  }
   function close() {
     selection.reset();
+    window.removeEventListener('resize', placeMobileMenu);
+    window.visualViewport?.removeEventListener('resize', placeMobileMenu);
+    window.visualViewport?.removeEventListener('scroll', placeMobileMenu);
     menu?.remove();
     menu = undefined;
     editor
@@ -185,7 +200,7 @@ export function controls(
   function outside(e: Event) {
     if (e.target instanceof Node && !menu?.contains(e.target)) close();
   }
-  function open(p: Paragraph, handle: HTMLButtonElement, search = false) {
+  function open(p: Paragraph, handle: HTMLButtonElement, mode: 'block' | 'search' | 'mobile' = 'block') {
     close();
     if (locked() || !p.view.editable || p.composing) return;
     const list = ordered();
@@ -409,18 +424,26 @@ export function controls(
     };
     handle.setAttribute('aria-expanded', 'true');
     p.row.append(box);
-    const rect = p.row.getBoundingClientRect();
-    const below = window.innerHeight - rect.bottom - 16;
-    if (below < 300 && rect.top > below) {
-      box.style.bottom = '100%';
-      box.style.maxHeight = Math.max(110, rect.top - 16) + 'px';
+    if (mode === 'mobile') {
+      box.classList.add('mobile-block-menu');
+      placeMobileMenu();
+      window.addEventListener('resize', placeMobileMenu);
+      window.visualViewport?.addEventListener('resize', placeMobileMenu);
+      window.visualViewport?.addEventListener('scroll', placeMobileMenu);
     } else {
-      box.style.top = '100%';
-      box.style.maxHeight = Math.max(110, below) + 'px';
+      const rect = p.row.getBoundingClientRect();
+      const below = window.innerHeight - rect.bottom - 16;
+      if (below < 300 && rect.top > below) {
+        box.style.bottom = '100%';
+        box.style.maxHeight = Math.max(110, rect.top - 16) + 'px';
+      } else {
+        box.style.top = '100%';
+        box.style.maxHeight = Math.max(110, below) + 'px';
+      }
     }
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('focusin', outside, true);
-    if (search) slashSearch(box, aliases, cancel);
+    if (mode === 'search') slashSearch(box, aliases, cancel);
     else box.querySelector('button')?.focus({ preventScroll: true });
   }
   function attach(p: Paragraph) {
@@ -492,7 +515,7 @@ export function controls(
         ) {
           event.preventDefault();
           event.stopPropagation();
-          open(p, handle, true);
+          open(p, handle, 'search');
           return;
         }
         if (event.inputType === 'insertParagraph' && p.view.state.selection.empty) {
@@ -555,7 +578,7 @@ export function controls(
           }
         } else if (e.key === '/' && !p.text && !e.metaKey && !e.ctrlKey && !locked()) {
           consume();
-          open(p, handle, true);
+          open(p, handle, 'search');
         } else if (e.key === 'Enter' && isSource(p.row.dataset.kind)) {
           consume();
           source(p, p.row.dataset.kind);
@@ -616,5 +639,12 @@ export function controls(
       true,
     );
   }
-  return { attach, close };
+  return {
+    attach,
+    close,
+    format(p: Paragraph) {
+      const handle = p.row.querySelector<HTMLButtonElement>('.block-handle');
+      if (handle) open(p, handle, 'mobile');
+    },
+  };
 }

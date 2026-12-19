@@ -113,6 +113,7 @@ export async function treeFilter(owner, guest, url, doc, file, member, step) {
   const nav = guest.getByRole('navigation', { name: 'Document navigation' });
   await expect(nav).toBeVisible();
   await expect(guest.locator('output')).toHaveText('Read only');
+  await expect(guest.locator('.doc-input-bar')).toHaveCount(0);
   await expect(nav.getByRole('button')).toHaveText(['Docs', 'Search', 'Notifications', 'New doc']);
   if (process.env.DOCS_PAGE_SHOTS)
     await guest.screenshot({ path: process.env.DOCS_PAGE_SHOTS + '/nav-dark.png' });

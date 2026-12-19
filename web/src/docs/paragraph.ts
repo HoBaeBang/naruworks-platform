@@ -119,6 +119,31 @@ export function difference(before: string, after: string) {
   return { range: { start, end }, text: b.slice(left, b.length - right).join('') };
 }
 
+// 초점 직후 ProseMirror는 문단 시작으로 이동한 커서를 브라우저의 자동 초기화로
+// 보고 되돌릴 수 있다. Home의 기본 동작은 그대로 두고 실제로 처음에 도달했을
+// 때만 선택을 먼저 동기화한다. 줄바꿈과 플랫폼별 키 동작은 브라우저가 결정한다.
+function syncHome(view: EditorView) {
+  const doc = view.dom.ownerDocument;
+  const controller = new AbortController();
+  const options = { capture: true, signal: controller.signal };
+  const cancel = () => controller.abort();
+  const sync = () => {
+    cancel();
+    const selection = doc.getSelection();
+    if (view.isDestroyed || !view.hasFocus() || !view.editable || view.composing ||
+        !selection?.isCollapsed || !selection.focusNode || !view.dom.contains(selection.focusNode) ||
+        view.posAtDOM(selection.focusNode, selection.focusOffset) !== 1 || view.state.selection.head === 1)
+      return;
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1)));
+  };
+  // selectionchange가 keyup보다 먼저 오는 경우와 다음 프레임에 오는 경우를 모두 처리한다.
+  doc.addEventListener('selectionchange', sync, options);
+  doc.addEventListener('keyup', sync, options);
+  doc.addEventListener('keydown', cancel, options);
+  doc.addEventListener('blur', cancel, options);
+  doc.addEventListener('compositionstart', cancel, options);
+}
+
 export class Paragraph {
   synced?: import('./synced').Synced & { title: string; href: string; detachable: boolean };
   syncDraft?: { original: string; value: string; source: string };
@@ -220,7 +245,11 @@ export class Paragraph {
           parent.childElementCount,
       },
       editable: () => editable,
-      handleKeyDown(view, event) {
+      handleKeyDown: (view, event) => {
+        if (event.key === 'Home' && !event.shiftKey && !event.altKey && !event.metaKey &&
+            !event.isComposing && event.keyCode !== 229 && view.editable && !this.composing &&
+            view.state.selection.empty)
+          syncHome(view);
         if (!view.editable || event.key !== 'Enter' || event.isComposing || view.composing)
           return false;
         view.dispatch(view.state.tr.insertText('\n').scrollIntoView());

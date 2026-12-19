@@ -3,7 +3,7 @@ import { expect } from '@playwright/test';
 export async function history(page, step, saved) {
   const rows = page.locator('.doc-block');
   const text = (i) => rows.nth(i).locator('.ProseMirror');
-  const undo = page.getByRole('button', { name: '실행 취소', exact: true });
+  const undo = page.locator('.doc-tools').getByRole('button', { name: '실행 취소', exact: true });
   const redo = page.getByRole('button', { name: '다시 실행', exact: true });
   const shot = async (name) => {
     if (process.env.HISTORY_SHOTS)

@@ -158,7 +158,11 @@ export async function reconnectEdits(owner, editor, address, step) {
   step('본문 앞뒤 입력과 속성 변경을 합치고 본문 승인 응답 유실 후 원래 요청으로 재시도');
   await line(editor).click();
   await editor.keyboard.press('Home');
+  const input = editor.locator('.doc-input-bar');
+  await expect(input).toBeVisible();
   const paragraph = await intercept(editor, '**/changes', () => editor.keyboard.insertText('오늘 '));
+  await expect(input).toBeVisible();
+  await expect(line(editor)).toBeFocused();
   await line(owner).click();
   await owner.keyboard.press('End');
   await owner.keyboard.insertText(' 열 시');
@@ -180,7 +184,9 @@ export async function reconnectEdits(owner, editor, address, step) {
   await shot(editor, 'mobile');
   step('조합 중 연결이 끊기고 다른 회원으로 바뀌면 순번이 같아도 진행 중인 편집을 닫기');
   await editor.route('**/catalog/revision', (route) => route.abort());
+  await line(editor).click();
   await line(editor).dispatchEvent('compositionstart');
+  await expect(input.locator('button:disabled')).toHaveCount(4);
   pause = true;
   connect = undefined;
   const delayed = await intercept(editor, incremental, () => editor.evaluate(() => window.disconnectDocument()));
@@ -195,6 +201,7 @@ export async function reconnectEdits(owner, editor, address, step) {
   expect(heads.at(-1)).toBe(base + 9);
   await expect(editor.getByRole('alert')).toContainText('문서를 열 수 없습니다');
   await expect(line(editor)).toHaveCount(0);
+  await expect(input).toHaveCount(0);
   await expect(cell(editor)).toHaveCount(0);
   await expect(line(owner)).toHaveText(finalText);
 }

@@ -920,6 +920,9 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         )}
         {doc && pages && (
           <PageTree
+            mobileHistory={
+              !inactive && !database && (state === '저장됨' || state === '저장 중') ? history : undefined
+            }
             newDocument={() => {
               if (!canLeave()) return warn('pending');
               createDocument(true);

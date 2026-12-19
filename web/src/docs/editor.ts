@@ -99,7 +99,14 @@ export type WikiAssignment = {
 type Wiki = { assignments: WikiAssignment[]; choices: AssigneeChoice[] };
 type ReviewAccess = { canComment?: boolean; canSuggest?: boolean };
 export type LivePerson = { name: string | null; mine: boolean; connections: number };
+export type MobileCommand = 'add' | 'format' | 'checklist' | 'undo';
 export type PageControls = ReviewAccess & {
+  input: (node: HTMLElement) => {
+    composing: boolean;
+    checklist: boolean;
+    disabled: boolean;
+    run: (command: MobileCommand) => void;
+  } | undefined;
   wiki?: Wiki;
   sessionId: string;
   assignees: (rowId: string, propertyId: string, name: string | null, signal: AbortSignal, sourcePage?: string) => Promise<AssigneeChoice[]>;
@@ -403,6 +410,32 @@ export function mountEditor(
       focus?.focus(focus.text.length);
     }
   }
+  // 모바일 버튼도 현재 문단과 기존 편집 명령을 사용한다. 아직 승인되지 않은
+  // 문단은 서버 ID를 받기 전까지 구조를 바꾸지 않는다.
+  const inputs = new WeakMap<HTMLElement, Paragraph>();
+  const input: PageControls['input'] = node => {
+    const p = inputs.get(node);
+    if (!p || !node.isConnected || !canEdit || stopped || p.leaf || !p.view.editable) return;
+    const disabled = () =>
+      p.composing || blockLocked() || paragraphs.get(p.id) !== p || head < target ||
+      socket?.readyState !== WebSocket.OPEN || !p.view.editable || p.row.hidden;
+    return {
+      composing: p.composing,
+      checklist: p.row.dataset.kind === 'checklist',
+      disabled: disabled(),
+      run(command) {
+        if (!node.isConnected || disabled() || document.querySelector('dialog:modal')) return;
+        p.view.focus();
+        if (command === 'undo') requestHistory('undo');
+        else if (command === 'format') tools.format(p);
+        else if (command === 'add') issue(p, { action: 'add' });
+        else issue(p, {
+          action: 'convert',
+          kind: p.row.dataset.kind === 'checklist' ? 'paragraph' : 'checklist',
+        });
+      },
+    };
+  };
   function paragraph(id: string, text: string, seq: number) {
     const p = new Paragraph(
       editor,
@@ -422,6 +455,7 @@ export function mountEditor(
       formatting.refresh,
     );
     if (canEdit) {
+      inputs.set(p.view.dom, p);
       tools.attach(p);
       bindMarkdown(p, (operation, edit) => issue(p, operation, edit));
       bindPaste(p, (operation, edit) => issue(p, operation, edit));
@@ -1422,6 +1456,7 @@ export function mountEditor(
       }, Math.min(next, 2_147_483_647));
     }
     pages?.update({
+      input,
       wiki: snapshot.wiki,
       sessionId,
       rowSeq,

@@ -59,6 +59,21 @@ try {
   await keys('Shift+space', 'g', 'k', 's');
   await check('한', 1);
   expect(await page.evaluate(() => window.updates)).toEqual(['ㅎ', '하', '한']);
+  // 실제 입력기에서 조합 중인 글과 커서, 입력 대상이 창 크기를 따라 유지되는지 확인한다.
+  const desktop = page.viewportSize();
+  const bar = page.locator('.doc-input-bar');
+  for (const [width, height] of [[360, 840], [816, 616], [416, 657]]) {
+    await page.setViewportSize({ width, height });
+    await expect(bar).toBeVisible();
+    await expect(bar.locator('button:disabled')).toHaveCount(4);
+    await expect(first).toBeFocused();
+    await check('한', 1);
+    expect(writes).toEqual([]);
+  }
+  await page.setViewportSize(desktop);
+  await expect(bar).toHaveCount(0);
+  await expect(first).toBeFocused();
+  await check('한', 1);
   await keys('BackSpace');
   await check('하', 1);
   await keys('s', 'r', 'm', 'f');

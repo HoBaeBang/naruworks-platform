@@ -7,6 +7,8 @@ import { Modal } from '../Common';
 import { Notifications } from './Notifications';
 import { MyTasks } from './Sprints';
 import { PageFilter } from './PageFilter';
+import { MobileInput } from './MobileInput';
+import type { HistoryControls } from './history';
 import { PageActions } from './PageActions';
 import type { Page, PageControls } from './editor';
 import './pages.css';
@@ -69,6 +71,7 @@ function MobileNavigation({ navigation, inbox, newDocument }: {
 
 type Task = 'create' | 'database' | 'row' | 'duplicate' | 'rename' | 'move';
 type Props = {
+  mobileHistory?: HistoryControls;
   newDocument: () => void;
   pendingNavigation: boolean;
   linked?: boolean;
@@ -80,7 +83,7 @@ type Props = {
   clearWarning: () => void;
 };
 
-export function PageTree({ newDocument, pendingNavigation, linked, documentId, title, pageId, view, ready, clearWarning }: Props) {
+export function PageTree({ mobileHistory, newDocument, pendingNavigation, linked, documentId, title, pageId, view, ready, clearWarning }: Props) {
   const { i18n, t } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
   const openInbox = useRef<() => void>(null);
@@ -227,6 +230,9 @@ export function PageTree({ newDocument, pendingNavigation, linked, documentId, t
     <>
       {!navigation.wide && !view.checkingColumns && (
         <MobileNavigation navigation={navigation} inbox={() => openInbox.current?.()} newDocument={newDocument} />
+      )}
+      {!navigation.wide && !view.checkingColumns && view.canEdit && mobileHistory && (
+        <MobileInput input={view.input} undo={mobileHistory.undo} />
       )}
       <div ref={navigation.dock} className="tree-dock" data-pinned={navigation.wide && navigation.open} />
       <dialog

@@ -83,7 +83,7 @@ export async function inline(page, step) {
   await expect(text.locator('a')).toHaveCount(0);
   await saved();
   await page.getByRole('button', { name: '문서 도구 더보기' }).click();
-  await page.getByRole('button', { name: '실행 취소', exact: true }).click();
+  await page.locator('.doc-tools').getByRole('button', { name: '실행 취소', exact: true }).click();
   await saved();
   await expect(text.locator('a')).toHaveText('배포 안내');
   await page.reload();

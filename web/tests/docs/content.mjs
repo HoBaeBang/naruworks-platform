@@ -97,7 +97,7 @@ export async function content(page, step) {
   await expect(other.getByRole('checkbox').nth(1)).toBeChecked({ timeout: 10000 });
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await page.getByRole('button', { name: '문서 도구 더보기' }).click();
-  await page.getByRole('button', { name: '실행 취소', exact: true }).click();
+  await page.locator('.doc-tools').getByRole('button', { name: '실행 취소', exact: true }).click();
   await saved();
   await expect(rows.nth(2).getByRole('checkbox')).not.toBeChecked();
   await expect(rows.nth(7)).toBeHidden();

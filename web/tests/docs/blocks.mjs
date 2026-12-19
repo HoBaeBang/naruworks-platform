@@ -1,3 +1,4 @@
+import { watchFold } from './fold-reflow.mjs';
 import { history } from './history.mjs';
 import { nesting } from './nesting.mjs';
 import { selection } from './selection.mjs';
@@ -150,9 +151,11 @@ export async function blocks(page, step) {
   await screenshot('menu');
   await page.keyboard.press('Escape');
   await expect(text(1)).toBeFocused();
+  const checkFold = await watchFold(page, 390);
   await page.setViewportSize({ width: 390, height: 844 });
-  await screenshot('mobile');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await checkFold();
+  await screenshot('mobile');
   await menu(2);
   await choose('삭제');
   await saved();

@@ -11,10 +11,6 @@
   width: min(100%, 1190px);
   --tree-space: clamp(212px, 22%, 250px);
 }
-.doc-workspace:has(.tree-dock[data-pinned=true]) .doc-layout {
-  width: calc(100% - var(--tree-space));
-  margin-inline-start: var(--tree-space);
-}
 .tree-dock {
   position: absolute;
   inset: 0 auto 0 0;
@@ -22,7 +18,15 @@
   padding-inline-end: 12px;
   visibility: hidden;
 }
-.tree-dock[data-pinned=true] { visibility: visible; }
+/* 화면을 접은 첫 배치에서는 아직 이전 창의 고정 상태가 남아 있을 수 있다.
+   840px 미만이면 트리의 표시와 가로 공간을 함께 해제한다. */
+@media (min-width: 840px) {
+  .doc-workspace:has(.tree-dock[data-pinned=true]) .doc-layout {
+    width: calc(100% - var(--tree-space));
+    margin-inline-start: var(--tree-space);
+  }
+  .tree-dock[data-pinned=true] { visibility: visible; }
+}
 .tree-dock > div { height: 100%; }
 .tree-dock .tree-heading button { display: none; }
 .doc-tree {

@@ -98,3 +98,53 @@
   background: var(--nw-bg-selected);
   color: var(--nw-accent-text);
 }
+.import-mapping:empty,
+.import-columns:empty {
+  display: none;
+}
+.import-mapping {
+  min-width: 0;
+  flex: none;
+}
+.import-mapping label {
+  display: grid;
+  align-items: center;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  padding: 4px 2px;
+  font-size: 14px;
+}
+.import-mapping > label {
+  font-weight: 600;
+}
+.import-mapping label select {
+  grid-column: 3;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 8px;
+  background: var(--nw-bg-surface);
+  color: var(--nw-text-primary);
+  border: 1px solid var(--nw-border-subtle);
+  border-radius: 9px;
+}
+.import-columns {
+  overflow: auto;
+  max-height: min(24dvh, 216px);
+  border-bottom: 1px solid var(--nw-border-subtle);
+  padding: 4px;
+}
+.import-columns bdi {
+  white-space: pre-wrap;
+}
+.import-columns span {
+  color: var(--nw-accent-text);
+}
+.doc-file-import:has(.import-columns) .import-preview {
+  min-height: 108px;
+}
+@media (max-width: 480px) {
+  .doc-file-import:has(.import-columns) .import-preview :is(th, td) {
+    min-width: 6rem;
+    padding-inline: 10px;
+  }
+}

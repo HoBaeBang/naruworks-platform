@@ -58,7 +58,32 @@ async fn seed(pool: &PgPool, f: &Fixture) -> Scenario {
     .execute(pool)
     .await
     .unwrap();
+    let toggle = Uuid::new_v4();
+    let child = Uuid::new_v4();
+    let table = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO docs_blocks(document_id,id,position,kind,parent_id,body,cells) VALUES
+        ($1,$2,2,'toggle',NULL,'작품 배치',NULL),
+        ($1,$3,3,'bullet',$2,'제1전시실',NULL),
+        ($1,$4,4,'table',$3,'',$5)",
+    )
+    .bind(f.doc)
+    .bind(toggle)
+    .bind(child)
+    .bind(table)
+    .bind(json!([
+        ["작품", "위치", "비고"],
+        ["첫눈", "입구", ""],
+        ["겨울 숲", "창가", "조명 확인"]
+    ]))
+    .execute(pool)
+    .await
+    .unwrap();
     tick(pool, &store).await.unwrap();
+    sqlx::query("UPDATE docs_blocks SET parent_id=NULL,position=CASE id WHEN $1 THEN 2 WHEN $2 THEN 3 ELSE 4 END,
+        cells=CASE WHEN id=$1 THEN $4 ELSE NULL END WHERE id IN ($1,$2,$3)")
+        .bind(table).bind(toggle).bind(child).bind(json!([["작품","위치"],["첫눈","복도"]]))
+        .execute(pool).await.unwrap();
     sqlx::query("DELETE FROM docs_page_styles WHERE document_id=$1")
         .bind(f.doc)
         .execute(pool)
@@ -141,6 +166,11 @@ async fn atomic(pool: &PgPool, f: Fixture) {
     assert_eq!(review["styleChanges"][0]["previous"]["cover"], "forest");
     assert_eq!(review["styleChanges"][1]["previous"]["icon"], "star");
     assert_eq!(review["previousMarks"][0]["kind"], "bold");
+    assert_eq!(review["previousBlocks"][4]["depth"], 2);
+    assert_eq!(review["previousBlocks"][4]["parentPosition"], 3);
+    assert_eq!(review["previousBlocks"][4]["cells"][1][2], "");
+    assert_eq!(review["currentBlocks"][2]["cells"][1][1], "복도");
+    assert_eq!(review["currentBlocks"][2]["moved"], true);
     assert_eq!(review["added"], 1);
     assert_eq!(review["removed"], 1);
     assert!(
@@ -175,6 +205,17 @@ async fn atomic(pool: &PgPool, f: Fixture) {
     assert_eq!(after["blocks"][0]["text"], "첫눈이 내리는 날 개막합니다.");
     assert_eq!(after["blocks"][1]["blockId"], json!(f.b));
     assert_eq!(after["blocks"][1]["kind"], "heading2");
+    assert_eq!(after["blocks"][2]["kind"], "toggle");
+    for i in [3, 4] {
+        assert_eq!(
+            after["blocks"][i]["parentId"],
+            after["blocks"][i - 1]["blockId"]
+        );
+    }
+    assert_eq!(
+        after["blocks"][4]["cells"],
+        review["previousBlocks"][4]["cells"]
+    );
     let child = read(&format!("{base}?pageId={page}")).await;
     assert_eq!(child["pages"][0]["title"], "전시 일정");
     assert_eq!(after["pageStyle"]["font"], "serif");
@@ -361,7 +402,7 @@ async fn browser_live_restore_version() {
 
 async fn browser(pool: &PgPool, f: Fixture) {
     use std::{path::Path, process::Stdio};
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let Scenario {
         root, app, store, ..
     } = seed(pool, &f).await;
@@ -381,6 +422,7 @@ async fn browser(pool: &PgPool, f: Fixture) {
         .env_remove("DATABASE_URL")
         .env_remove("POSTGRES_PASSWORD")
         .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .unwrap();
@@ -392,7 +434,24 @@ async fn browser(pool: &PgPool, f: Fixture) {
         .write_all(data.to_string().as_bytes())
         .await
         .unwrap();
-    let result = timeout(Duration::from_secs(90), child.wait()).await;
+    let result = timeout(Duration::from_secs(90), async {
+        // 검토창을 연 뒤에만 가상 회원의 소유권을 회수한다.
+        if child.stdout.take().unwrap().read_u8().await.ok() == Some(1) {
+            sqlx::query("DELETE FROM member_file_shares WHERE file_id=$1")
+                .bind(f.file)
+                .execute(pool)
+                .await
+                .unwrap();
+            sqlx::query("UPDATE drive_items SET owner_id=$2 WHERE id=$1")
+                .bind(f.file)
+                .bind(f.guest.member)
+                .execute(pool)
+                .await
+                .unwrap();
+        }
+        child.wait().await
+    })
+    .await;
     server.abort();
     worker.abort();
     let _ = worker.await;
@@ -650,5 +709,93 @@ async fn mismatch(pool: &PgPool, f: Fixture) {
         assert_eq!(saved, style);
     }
     assert_eq!(f.owner.request(&app, &base, None).await.1, original);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn docs_restore_version_tree_and_table_round_trip() {
+    isolated(tree_and_table).await;
+}
+
+async fn tree_and_table(pool: &PgPool, f: Fixture) {
+    enable(pool).await;
+    let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let store = LocalObjectStore::new(&root);
+    let app = router_with_store(pool, &f.key, store.clone());
+    let base = format!("/api/v1/docs/documents/{}", f.doc);
+    let read = async |path: &str| f.owner.request(&app, path, None).await.1;
+    let publish = async || {
+        tick(pool, &store).await.unwrap();
+        let list = format!("{base}/versions");
+        format!(
+            "{list}/{}/restore",
+            read(&list).await["current"].as_str().unwrap()
+        )
+    };
+    let edit = async |id: Uuid, op: Value| {
+        let data = json!({"changeId":Uuid::new_v4(),"baseSeq":read(&base).await["headSeq"],"blockId":id,"operation":op});
+        assert_eq!(
+            f.owner
+                .request(&app, &format!("{base}/blocks"), Some(&data))
+                .await
+                .0,
+            200
+        );
+    };
+    let post =
+        async |path: &str, approval: &Value| f.owner.request(&app, path, Some(approval)).await.0;
+    let cells = json!([["작품🎨", "비고"], ["", ""], ["<b>겨울</b>", "=1+2 | 봄"]]);
+    edit(f.a, json!({"action":"convert","kind":"toggle"})).await;
+    edit(f.b, json!({"action":"setTable","cells":cells})).await;
+    let flat = publish().await;
+    edit(f.b, json!({"action":"indent"})).await;
+    let nested = publish().await;
+    let review = read(&flat).await;
+    assert_eq!(review["previousText"], review["currentText"]);
+    assert_eq!(review["currentBlocks"][1]["depth"], 1);
+    assert_eq!(review["previousBlocks"][1]["depth"], 0);
+    assert_eq!(review["currentBlocks"][1]["moved"], true);
+    let stale = confirm(&review);
+    edit(f.b, json!({"action":"setTable","cells":[["새 표"]]})).await;
+    assert_eq!(post(&flat, &stale).await, 409);
+    publish().await;
+    let review = read(&nested).await;
+    let approval = confirm(&review);
+    assert_eq!(review["previousBlocks"][1]["cells"], cells);
+    assert_eq!(review["currentBlocks"][1]["moved"], false);
+    // 순번을 그대로 둔 채 실제 자료만 달라진 경우도 덮어쓰지 않는다.
+    for mutation in [
+        "UPDATE docs_blocks SET parent_id=NULL WHERE id=$1",
+        "UPDATE docs_blocks SET cells='[[\"변경\"]]' WHERE id=$1",
+    ] {
+        sqlx::query(mutation).bind(f.b).execute(pool).await.unwrap();
+        let before = read(&base).await;
+        assert_eq!(post(&nested, &approval).await, 422);
+        assert_eq!(read(&base).await, before);
+        sqlx::query("UPDATE docs_blocks SET parent_id=$2,cells=$3 WHERE id=$1")
+            .bind(f.b)
+            .bind(f.a)
+            .bind(json!([["새 표"]]))
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(post(&nested, &approval).await, 200);
+    let restored = publish().await;
+    let snapshot = read(&base).await;
+    assert_eq!(snapshot["blocks"][1]["cells"], cells);
+    assert_eq!(snapshot["blocks"][1]["parentId"], json!(f.a));
+    assert_eq!(post(&flat, &confirm(&read(&flat).await)).await, 200);
+    publish().await;
+    assert!(read(&base).await["blocks"][1]["parentId"].is_null());
+    assert_eq!(read(&restored).await["previousBlocks"][1]["cells"], cells);
+    edit(f.a, json!({"action":"delete"})).await;
+    publish().await;
+    assert_eq!(post(&restored, &confirm(&read(&restored).await)).await, 200);
+    publish().await;
+    let reopened = read(&base).await;
+    assert_eq!(reopened["blocks"][0]["blockId"], json!(f.a));
+    assert_eq!(reopened["blocks"][1]["parentId"], json!(f.a));
+    assert_eq!(reopened["blocks"][1]["cells"], cells);
     std::fs::remove_dir_all(root).unwrap();
 }

@@ -44,7 +44,7 @@ try {
     if (process.env.DOCS_VERSION_SHOTS)
       await owner.screenshot({ path: process.env.DOCS_VERSION_SHOTS + '/' + name + '.png' });
   };
-  await owner.setViewportSize({ width: 1440, height: 960 });
+  await owner.setViewportSize({ width: 1440, height: 1340 });
   stage = '공유 편집자와 미승인 제목 차단';
   await expect(guest.locator('.version-open')).toHaveCount(0);
   const title = owner.locator('form input[value="겨울 전시 기획안 최종"]');
@@ -67,6 +67,25 @@ try {
   await expect(panel.locator('.format-comparison strong')).toHaveText('첫눈이');
   await expect(panel.locator('.format-comparison em')).toHaveText('내리는');
   await expect(panel).toContainText('실행 취소 기록은 초기화');
+  const tables = panel.locator('.version-table');
+  await expect(tables).toHaveCount(2);
+  await expect(tables.first().locator('td').last()).toHaveText('복도');
+  await expect(tables.last().locator('caption')).toHaveText('일반 표 · 3행 3열');
+  await expect(tables.last().locator('i')).toHaveText('빈 셀');
+  await expect(tables.last().locator('th')).toHaveText(['작품', '위치', '비고']);
+  await expect(tables.last().locator('td').last()).toHaveText('조명 확인');
+  const moved = panel.locator('.version-block[data-moved="true"] .version-position');
+  await expect(moved.first()).toContainText('순서 3 · 1단계');
+  await expect(moved.last()).toContainText('순서 5 · 3단계 · 상위 4번');
+  await expect(moved.last()).toContainText('위치 변경');
+  const showTree = async () => {
+    await tables.last().evaluate((node) => {
+      node.scrollIntoView({ block: 'end' });
+      node.closest('.version-detail').scrollBy(0, 64);
+    });
+    await expect(tables.last()).toBeInViewport();
+  };
+  await showTree();
   await shot('desktop');
   await button('미리보기로 돌아가기').press('Enter');
   await expect(review).toBeFocused();
@@ -108,6 +127,7 @@ try {
   await review.press('Enter');
   await expect(confirm).toBeVisible();
   await expect(panel).toContainText(later);
+  await showTree();
   await shot('mobile');
   stage = '복원 후 원격 동기화와 재열기';
   await confirm.press('Enter');
@@ -126,6 +146,11 @@ try {
   await expect(owner.locator('form input[value="겨울 전시 기획안"]')).toHaveCount(1);
   await expect(owner.locator('.doc-body')).toContainText('참여 작가 소개');
   await expect(owner.locator('.doc-body')).not.toContainText('추가한 안내 문구');
+  for (const page of [owner, guest]) {
+    await expect(page.locator('.doc-block').nth(3)).toHaveAttribute('data-depth', '1');
+    await expect(page.locator('.doc-block').nth(4)).toHaveAttribute('data-depth', '2');
+    await expect(page.locator('.doc-table td')).toHaveText(['첫눈', '입구', '', '겨울 숲', '창가', '조명 확인']);
+  }
   stage = '꾸미기만 바꾸고 직전 발행본으로 복원';
   await owner.setViewportSize({ width: 1440, height: 960 });
   await expect(owner.locator('.page-style')).toHaveAttribute('data-width', 'narrow');
@@ -147,6 +172,18 @@ try {
   await expect(line(owner)).toHaveText(prior);
   await expect(owner.locator('.page-style')).toHaveAttribute('data-font', 'serif');
   await expect(owner.locator('.page-style [data-cover="forest"]')).toBeVisible();
+  stage = '검토 중 소유권 회수 시 검토창 및 저장 동작 제거';
+  await button('버전 기록').press('Enter');
+  await expect(versions).toHaveCount(6);
+  await versions.nth(1).press('Enter');
+  await review.press('Enter');
+  await expect(confirm).toBeVisible();
+  await expect(tables).toHaveCount(2);
+  const sentBefore = sent;
+  process.stdout.write(Buffer.from([1]));
+  await expect(panel).toHaveCount(0, { timeout: 15000 });
+  await expect(owner.locator('.version-restore')).toHaveCount(0);
+  expect(sent).toBe(sentBefore);
 } catch {
   throw new Error('문서 전체 복원 시험 실패 · ' + stage);
 } finally {

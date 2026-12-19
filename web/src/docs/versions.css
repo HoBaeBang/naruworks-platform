@@ -265,3 +265,47 @@ dialog[open]:has(.versions) {
 .version-restore .version-mark {
   margin-left: 8px;
 }
+.version-block {
+  margin-block: 10px;
+  border-inline-start: 2px solid var(--nw-border-subtle);
+  padding-inline-start: 10px;
+  color: var(--nw-text-primary);
+}
+.version-block[data-moved='true'] {
+  border-color: var(--nw-accent-primary);
+}
+.version-position {
+  color: var(--nw-text-secondary);
+  font-size: 12px;
+}
+.version-restore .version-block p {
+  margin-block: 2px;
+}
+.version-table {
+  overflow-x: auto;
+}
+.version-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.version-table caption {
+  text-align: start;
+  padding-block: 4px;
+  font-weight: 600;
+}
+.version-table th,
+.version-table td {
+  padding: 6px 10px;
+  border: 1px solid var(--nw-border-subtle);
+  text-align: start;
+  white-space: pre-wrap;
+  min-width: 6em;
+}
+.version-table th {
+  background: var(--nw-bg-accent-soft);
+}
+.version-table i {
+  color: var(--nw-text-secondary);
+  font-size: 12px;
+}

@@ -1,6 +1,7 @@
 //! 승인된 문단을 한 시점에 읽고 검증한 ZIP만 드라이브 버전으로 공개한다.
 use super::sharing_repo::PgSharingRepository;
 use bytes::Bytes;
+use naru_core::application::docs::{Page, PageStyle};
 use naru_core::application::ports::ObjectStore;
 use naru_core::domain::{
     error::DomainError,
@@ -9,9 +10,13 @@ use naru_core::domain::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
+use std::collections::HashSet;
 use std::io::{Cursor, Write};
 use uuid::Uuid;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+#[path = "docs_package_integrity.rs"]
+mod integrity;
 
 fn failed<T>(_: T) -> DomainError {
     DomainError::Internal("나루닥스 복원 파일 처리 실패".into())
@@ -48,6 +53,31 @@ struct Block {
     last_seq: i64,
     text: String,
 }
+// 루트는 pageId: null이다. 누락된 키를 루트로 오인하지 않는다.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PackagedStyle {
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) page_id: Option<Uuid>,
+    pub(crate) style: PageStyle,
+}
+
+// 잠금·보관·휴지통 상태여도 복원 대상인 일반 페이지의 꾸미기는 유지한다.
+pub(crate) fn valid_styles(styles: &[PackagedStyle], pages: &[Page]) -> bool {
+    if styles.is_empty() {
+        return true;
+    }
+    let mut targets: HashSet<_> = pages
+        .iter()
+        .filter(|p| p.source_id.is_none() && p.row_id.is_none() && p.title_property_id.is_none())
+        .map(|p| Some(p.id))
+        .collect();
+    targets.insert(None);
+    styles
+        .iter()
+        .all(|entry| targets.remove(&entry.page_id) && entry.style.is_valid())
+}
+
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Document {
@@ -63,7 +93,9 @@ struct Document {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     suggestions: Vec<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pages: Vec<naru_core::application::docs::Page>,
+    pages: Vec<Page>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    page_styles: Vec<PackagedStyle>,
     blocks: Vec<Block>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<naru_core::application::docs::Attachment>,
@@ -73,6 +105,7 @@ pub struct Candidate {
     keys: Vec<String>,
     doc: Document,
     previous: Option<Uuid>,
+    published: Option<integrity::Published>,
 }
 
 fn markdown_table(out: &mut String, indent: &str, cells: &[Vec<String>]) {
@@ -99,6 +132,18 @@ fn markdown_table(out: &mut String, indent: &str, cells: &[Vec<String>]) {
     }
 }
 
+fn csv_guard(text: &str) -> &'static str {
+    if text
+        .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+        .starts_with(['=', '+', '-', '@'])
+        || text.starts_with(['\t', '\r', '\n'])
+    {
+        "'"
+    } else {
+        ""
+    }
+}
+
 fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> {
     let json = serde_json::to_vec(doc).map_err(failed)?;
     // 현재 지원하는 일반 텍스트는 실행 가능한 HTML과 링크로 해석하지 않는다.
@@ -116,6 +161,23 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
     let mut csv = String::new();
     let mut current = None;
     let pages: std::collections::HashMap<_, _> = doc.pages.iter().map(|p| (p.id, p)).collect();
+    let sources: HashSet<_> = doc
+        .blocks
+        .iter()
+        .filter(|b| {
+            b.kind == "paragraph"
+                && b.page_id.is_none_or(|id| {
+                    pages.get(&id).is_some_and(|page| {
+                        page.effective == naru_core::application::docs::PageState::Active
+                            && page.title_property_id.is_none()
+                    })
+                })
+        })
+        .map(|b| b.id)
+        .collect();
+    let mut unavailable = 0;
+    let mut unsupported = 0;
+    let mut guarded = 0;
     if !pages.is_empty() {
         csv.push_str("pageId,pageParentId,pagePosition,pageTitle,");
     }
@@ -146,11 +208,8 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
                     page.position
                 ));
             }
-            let guard = if page.title.starts_with(['=', '+', '-', '@']) {
-                "'"
-            } else {
-                ""
-            };
+            let guard = csv_guard(&page.title);
+            guarded += usize::from(!guard.is_empty());
             csv.push_str(&format!(
                 "{id},{parent},{},\"{guard}{}\",",
                 page.position,
@@ -169,7 +228,9 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
         let number = counters.entry(b.parent_id).or_default();
         *number = if b.kind == "numbered" { *number + 1 } else { 0 };
         let numbered;
-        let marker = match b.kind.as_str() {
+        let mut kind = b.kind.as_str();
+        let mut placeholder = None;
+        let marker = match kind {
             "numbered" => {
                 numbered = format!("{number}. ");
                 &numbered
@@ -187,6 +248,11 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
             "tabs" => "[탭 묶음]",
             "column" => "단 · ",
             "tab" => "탭 · ",
+            "synced" if !b.synced_source_id.is_some_and(|id| sources.contains(&id)) => {
+                unavailable += 1;
+                placeholder = Some("동기화 원본을 열 수 없음");
+                ""
+            }
             "synced" => "[동기화 참조] ",
             "toc" => "[TOC]",
             "heading1" => "# ",
@@ -195,10 +261,23 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
             "heading4" => "#### ",
             "bullet" => "- ",
             "quote" => "> ",
-            _ => "    ",
+            "paragraph" | "table" | "bookmark" | "attachment" | "code" | "math" | "mermaid" => {
+                "    "
+            }
+            _ => {
+                unsupported += 1;
+                kind = "unsupported";
+                placeholder = Some("미지원 블록 · 원문은 document.json 참고");
+                ""
+            }
         };
         let encoded;
-        let csv_text = if let Some(id) = b.attachment_id {
+        let csv_text = if let Some(message) = placeholder {
+            markdown.push_str(&indent);
+            markdown.push_str(message);
+            markdown.push('\n');
+            message
+        } else if let Some(id) = b.attachment_id {
             let file = doc
                 .attachments
                 .iter()
@@ -310,25 +389,34 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
         };
         markdown.push('\n');
         // 스프레드시트 수식 실행을 막고 원문은 문서 JSON에 보존한다.
-        let prefix = if csv_text.trim_start().starts_with(['=', '+', '-', '@'])
-            || csv_text.starts_with(['\t', '\r', '\n'])
-        {
-            "'"
-        } else {
-            ""
-        };
+        let prefix = csv_guard(csv_text);
+        guarded += usize::from(!prefix.is_empty());
         csv.push_str(&format!(
             "{},{},{},{},{},{},\"{}{}\"\r\n",
             b.position,
             b.id,
             b.last_seq,
-            b.kind,
+            kind,
             b.parent_id.map(|id| id.to_string()).unwrap_or_default(),
             b.checked,
             prefix,
             csv_text.replace('"', "\"\"")
         ));
     }
+    // 읽기용 파일에서 생략한 항목과 ZIP 전체에서 제외한 설정을 구분한다. 민감한 원문과 계정 정보는 요약하지 않는다.
+    let conversion = serde_json::json!({
+        "readingCopies": ["document.md", "blocks.csv"],
+        "notice": "Markdown과 CSV는 읽기용입니다. 구조·서식·표 속성·댓글·제안과 첨부 참조는 document.json을 확인하세요.",
+        "excluded": "공유 대상과 행·열별 접근 권한, 개인 보기, 행 반응, 자동화 규칙과 해당 실행 이력은 이 ZIP으로 복원할 수 없습니다. 공유와 자동 실행을 중지한 상태에서 원본을 대조하세요.",
+        "inactivePages": doc.pages.iter().filter(|page| page.effective.inactive()).count(),
+        "databaseRows": doc.pages.iter().filter(|page| page.row_id.is_some()).count(),
+        "threads": doc.threads.len(),
+        "suggestions": doc.suggestions.len(),
+        "unavailableSyncedBlocks": unavailable,
+        "unsupportedBlocks": unsupported,
+        "escapedCsvCells": guarded,
+    });
+    markdown.push_str("> 읽기용 사본입니다. 변환 범위와 누락 항목은 `manifest.json`의 `conversion`을 확인하세요.\n");
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let mut files = serde_json::Map::new();
@@ -354,7 +442,18 @@ fn archive(doc: &Document, originals: Vec<Bytes>) -> Result<Bytes, DomainError> 
         );
     }
     zip.start_file("manifest.json", opts).map_err(failed)?;
-    serde_json::to_writer(&mut zip,&serde_json::json!({"formatVersion":1,"documentId":doc.document_id,"snapshotSeq":doc.snapshot_seq,"threadSeq":doc.thread_seq,"files":files})).map_err(failed)?;
+    serde_json::to_writer(
+        &mut zip,
+        &serde_json::json!({
+            "formatVersion": 1,
+            "documentId": doc.document_id,
+            "snapshotSeq": doc.snapshot_seq,
+            "threadSeq": doc.thread_seq,
+            "files": files,
+            "conversion": conversion,
+        }),
+    )
+    .map_err(failed)?;
     Ok(zip.finish().map_err(failed)?.into_inner().into())
 }
 
@@ -377,6 +476,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     let mut tx = pool.begin().await.map_err(failed)?;
     let Some(row) = sqlx::query(
         "SELECT d.file_id,d.head_seq,i.name,f.current_revision_id,
+            to_regclass('docs_page_styles') IS NOT NULL AS has_styles,
             COALESCE((to_jsonb(d)->>'thread_seq')::bigint,0) AS thread_seq FROM docs_documents d
         JOIN drive_items i ON i.id=d.file_id JOIN drive_files f ON f.item_id=i.id
         LEFT JOIN docs_packages p ON p.revision_id=f.current_revision_id
@@ -396,6 +496,8 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     if !PgSharingRepository::is_item_active_chain_tx(&mut tx, file).await? {
         return Ok(None);
     }
+    let previous = row.get("current_revision_id");
+    let published = integrity::latest(&mut tx, file, id, previous).await?;
     let mut pages = super::docs_repo::pages::list(&mut tx, id, &[], &Default::default()).await?;
     super::docs_repo::properties::load(
         &mut tx,
@@ -404,6 +506,25 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
         super::docs_repo::properties::Scope::Package,
     )
     .await?;
+    // 이전 스키마에서도 ZIP을 발행할 수 있다. 새 스키마에서는 문서 잠금 안에서 한 번에 읽는다.
+    let mut page_styles = Vec::new();
+    if row.get::<bool, _>("has_styles") {
+        for (page_id, sqlx::types::Json(style)) in
+            sqlx::query_as::<_, (Option<Uuid>, sqlx::types::Json<PageStyle>)>(
+                "SELECT page_id,style FROM docs_page_styles WHERE document_id=$1 ORDER BY page_id NULLS FIRST",
+            )
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(failed)?
+        {
+            page_styles.push(PackagedStyle { page_id, style });
+        }
+        if !valid_styles(&page_styles, &pages) {
+            return Err(failed(()));
+        }
+        page_styles.retain(|entry| !entry.style.is_default());
+    }
     let thread_seq = row.get("thread_seq");
     let threads = if thread_seq > 0 {
         // 계정 ID와 이름을 내보내지 않고 문서 안에서 작성자와 반응자를 구별한다.
@@ -493,7 +614,8 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
     tx.commit().await.map_err(failed)?;
     Ok(Some(Candidate {
         keys,
-        previous: row.get("current_revision_id"),
+        previous,
+        published,
         doc: Document {
             schema_version: 1,
             document_id: id,
@@ -504,6 +626,7 @@ pub async fn capture(pool: &PgPool, id: Uuid) -> Result<Option<Candidate>, Domai
             threads,
             suggestions,
             pages,
+            page_styles,
             blocks,
             attachments,
         },
@@ -518,14 +641,10 @@ impl Candidate {
         store: &dyn ObjectStore,
     ) -> Result<bool, DomainError> {
         let doc = self.doc;
-        let mut originals = Vec::new();
-        for (file, key) in doc.attachments.iter().zip(self.keys) {
-            let data = store.get_bytes(&key).await?;
-            if data.len() as i64 != file.size || hash(&data) != file.sha256 {
-                return Err(failed(()));
-            }
-            originals.push(data);
+        if let Some(saved) = &self.published {
+            saved.verify(store).await?;
         }
+        let originals = integrity::originals(store, &doc, self.keys).await?;
         let data = archive(&doc, originals)?;
         let digest = hash(&data);
         let rev = Uuid::new_v4();
@@ -556,6 +675,12 @@ impl Candidate {
             || !PgSharingRepository::is_item_active_chain_tx(&mut tx, doc.drive_file_id).await?
         {
             tx.rollback().await.map_err(failed)?;
+            return Ok(false);
+        }
+        // 읽는 중 같은 리비전의 메타데이터만 바뀐 경우도 새 ZIP으로 교체하지 않는다.
+        if integrity::latest(&mut tx, doc.drive_file_id, doc.document_id, self.previous).await?
+            != self.published
+        {
             return Ok(false);
         }
         sqlx::query("INSERT INTO file_revisions(id,file_id,revision_no,object_key,size_bytes,sha256)
@@ -615,4 +740,45 @@ pub async fn tick(pool: &PgPool, store: &dyn ObjectStore) -> Result<(), DomainEr
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod style_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn old_document_and_style_contract() {
+        let old = json!({
+            "schemaVersion":1,"documentId":Uuid::new_v4(),"driveFileId":Uuid::new_v4(),
+            "title":"이전 문서","snapshotSeq":0,"blocks":[]
+        });
+        let doc: Document = serde_json::from_value(old).unwrap();
+        assert!(doc.page_styles.is_empty());
+        assert!(
+            serde_json::to_value(doc)
+                .unwrap()
+                .get("pageStyles")
+                .is_none()
+        );
+
+        let style = json!({"icon":"flag","cover":"sunset","font":"mono","width":"narrow"});
+        assert!(serde_json::from_value::<PackagedStyle>(json!({"style":style})).is_err());
+        let entry = json!({"pageId":null,"style":style});
+        let root: PackagedStyle = serde_json::from_value(entry.clone()).unwrap();
+        assert!(valid_styles(std::slice::from_ref(&root), &[]));
+        let duplicate = serde_json::from_value(entry.clone()).unwrap();
+        assert!(!valid_styles(&[root, duplicate], &[]));
+        let mut bad = entry.clone();
+        bad["pageId"] = json!(Uuid::new_v4());
+        assert!(!valid_styles(&[serde_json::from_value(bad).unwrap()], &[]));
+        let mut bad = entry;
+        bad["style"]["cover"] = json!("unknown");
+        assert!(!valid_styles(
+            &[serde_json::from_value(bad.clone()).unwrap()],
+            &[]
+        ));
+        bad["style"]["extra"] = json!(true);
+        assert!(serde_json::from_value::<PackagedStyle>(bad).is_err());
+    }
 }

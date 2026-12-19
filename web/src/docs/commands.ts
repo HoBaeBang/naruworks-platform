@@ -96,7 +96,14 @@ export type DatabaseChange =
   | { action: 'deleteProperty'; propertyId: string; confirm: true }
   | { action: 'setValue'; propertyId: string; rowId: string; value: PropertyValue }
   | { action: 'clearValue'; propertyId: string; rowId: string };
+export type PageStyle = {
+  icon: 'none' | 'book' | 'leaf' | 'star' | 'flag' | 'bulb';
+  cover: 'none' | 'sea' | 'forest' | 'sunset';
+  font: 'default' | 'serif' | 'mono';
+  width: 'normal' | 'narrow' | 'wide';
+};
 export type PageOperation =
+  | { action: 'setPageStyle'; style: PageStyle }
   | { action: 'setWiki'; enabled: boolean }
   | { action: 'assignWiki'; choice: string | null }
   | { action: 'verifyWiki'; expiresOn: string }
@@ -167,6 +174,7 @@ export function controls(
   format: (rows: Paragraph[]) => void,
   pick: (p: Paragraph, accept?: string) => void,
   bookmark: (p: Paragraph) => void,
+  importFile: (p: Paragraph) => void,
 ) {
   const visible = () => ordered().filter((p) => !p.row.hidden && !isLayout(p.row.dataset.kind));
   const selection = blockSelection(editor, visible, issue, locked, format);
@@ -232,6 +240,7 @@ export function controls(
         | 'mention'
         | 'table'
         | 'file'
+        | 'importFile'
         | 'video'
         | 'audio'
         | 'bookmark',
@@ -260,7 +269,7 @@ export function controls(
           typeof op !== 'string' &&
           op.action === 'convert' &&
           op.kind !== 'paragraph');
-      if (typeof op === 'string' && isSource(op) && disabled)
+      if (typeof op === 'string' && (isSource(op) || op === 'importFile') && disabled)
         el.title = label(
           '하위 블록이 없는 빈 본문에서 시작하세요.',
           'Start from an empty paragraph without children.',
@@ -289,6 +298,7 @@ export function controls(
         if (op === 'bookmark') return bookmark(p);
         if (op === 'video' || op === 'audio') return pick(p, op + '/*');
         if (op === 'file') return pick(p);
+        if (op === 'importFile') return importFile(p);
         if (op === 'table') return table(p);
         if (op === 'mention') return mention(p);
         if (op === 'select') return selection.toggle(p);
@@ -381,6 +391,12 @@ export function controls(
     option('▶', command('동영상', 'Video', '영상', '비디오', 'mp4', 'webm'), 'video');
     option('♫', command('오디오', 'Audio', '음성', '음원', '음악', 'mp3', 'wav'), 'audio');
     option('＋', command('파일 첨부', 'Attach file', '이미지', 'image', 'pdf'), 'file');
+    option(
+      '⇥',
+      command('파일 가져오기', 'Import file', 'txt', 'md', 'markdown', 'csv', 'tsv', '가져오기'),
+      'importFile',
+      !empty,
+    );
     option('+', command('아래에 추가', 'Add below'), { action: 'add' });
     option('⧉', command('복제', 'Duplicate'), { action: 'duplicate' });
     const up = neighbor(list, index, -1),

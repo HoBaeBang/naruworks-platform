@@ -1,4 +1,6 @@
 use super::*;
+#[path = "page_style.rs"]
+mod page_style;
 use naru_adapters::persistence::docs_packages;
 use naru_core::application::ports::ObjectStore;
 use std::io::{Cursor, Read};

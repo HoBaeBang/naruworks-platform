@@ -21,6 +21,7 @@ import { ReadershipButton } from './Readership';
 import { VersionsButton } from './Versions';
 import { Presence } from './Presence';
 import { ThreadButton } from './PageThreads';
+import { useDetailPanel } from './useDetailPanel';
 import { SuggestionButton } from './TextSuggestions';
 import { threadRow } from './threadProperty';
 import { Applicant } from './AccessRequests';
@@ -480,6 +481,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   const [generation, restart] = useState(0);
   const [pages, setPages] = useState<PageControls>();
   const locationKey = [id, pageId, scope.sessionId, generation].join('/');
+  useDetailPanel(locationKey, pages?.columnSeq, pages?.rowSeq);
   const [presence, showPeople] = useState<{ key: string; people: LivePerson[] }>();
   const [remoteSeq, setRemoteSeq] = useState<number>();
   const [warning, warn] = useState<'pending' | 'conflict'>();
@@ -715,7 +717,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
           )}
         </div>
         {doc?.isOwner && (
-          <button className="doc-share" type="button" aria-label={t('share.title')} onClick={() => share(true)}>
+          <button className="doc-share" type="button" aria-haspopup="dialog" aria-label={t('share.title')} onClick={() => share(true)}>
             <Users aria-hidden size={16} /><span>{t('share.title')}</span>
           </button>
         )}
@@ -897,7 +899,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
           if (event.key !== 'Escape' || event.nativeEvent.isComposing || !expanded ||
               event.defaultPrevented || !more.current?.offsetWidth ||
               !event.currentTarget.contains(event.target as Node) ||
-              !((event.target as Element).closest('.doc-more,.doc-extra,.doc-path,.wiki-switch')))
+              !((event.target as Element).closest('.doc-more,.doc-extra,.doc-path,.wiki-switch,.page-style')))
             return;
           event.preventDefault();
           expand(false);

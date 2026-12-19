@@ -237,3 +237,126 @@ pub async fn restore_paragraph(
     )
         .into_response())
 }
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewStyleChange {
+    page_title: Option<String>,
+    current: Option<PageStyle>,
+    previous: Option<PageStyle>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewVersion {
+    style_changes: Vec<ReviewStyleChange>,
+    previous_marks: Vec<Mark>,
+    current_marks: Vec<Mark>,
+    session_id: Uuid,
+    document_id: Uuid,
+    revision: Uuid,
+    current: Uuid,
+    base_seq: i64,
+    previous_text: String,
+    current_text: String,
+    added: usize,
+    removed: usize,
+    review: String,
+}
+
+#[utoipa::path(get,path="/api/v1/docs/documents/{id}/versions/{revision}/restore",tag="docs",
+    params(("id"=Uuid,Path),("revision"=Uuid,Path)),
+    responses((status=200,body=ReviewVersion,description="소유자의 문서 전체 복원 검토"),
+    (status=401,description="로그인 필요"),(status=403,description="회원 권한 부족"),
+    (status=404,description="열 수 없는 문서 또는 버전"),(status=409,description="발행 대기 또는 기준 변경"),
+    (status=422,description="동일하거나 손상 또는 미지원 버전")))]
+pub async fn review_version(
+    State(state): State<AppState>,
+    session: PollingSession,
+    Path((id, revision)): Path<(Uuid, Uuid)>,
+) -> Result<Response, ApiError> {
+    let data = repository(state, &session.request_id)?
+        .review_version(access(id, &session.context), revision)
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    let style = |s: naru_core::application::docs::PageStyle| PageStyle {
+        icon: s.icon,
+        cover: s.cover,
+        font: s.font,
+        width: s.width,
+    };
+    let mark = |m: naru_core::application::docs::inline::InlineMark| Mark {
+        start: m.start,
+        end: m.end,
+        kind: m.kind,
+        value: m.value,
+    };
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(ReviewVersion {
+            style_changes: data
+                .style_changes
+                .into_iter()
+                .map(|s| ReviewStyleChange {
+                    page_title: s.page_title,
+                    current: s.current.map(style),
+                    previous: s.previous.map(style),
+                })
+                .collect(),
+            previous_marks: data.previous_marks.into_iter().map(mark).collect(),
+            current_marks: data.current_marks.into_iter().map(mark).collect(),
+            session_id: session.context.session.id,
+            document_id: id,
+            revision,
+            current: data.current,
+            base_seq: data.base_seq,
+            previous_text: data.previous_text,
+            current_text: data.current_text,
+            added: data.added,
+            removed: data.removed,
+            review: data.review,
+        }),
+    )
+        .into_response())
+}
+
+#[utoipa::path(post,path="/api/v1/docs/documents/{id}/versions/{revision}/restore",tag="docs",
+    params(("id"=Uuid,Path),("revision"=Uuid,Path)),request_body=ConfirmParagraph,
+    responses((status=200,body=Approval,description="문서 전체 복원 승인 순번"),
+    (status=401,description="로그인 필요"),(status=403,description="회원 권한 또는 CSRF 확인 실패"),
+    (status=404,description="열 수 없는 문서 또는 버전"),(status=409,description="기준 변경, 이름 충돌 또는 변경 ID 재사용"),
+    (status=422,description="확인 누락, 동일하거나 손상 또는 미지원 버전")))]
+pub async fn restore_version(
+    State(state): State<AppState>,
+    session: CsrfVerifiedSession,
+    Path((id, revision)): Path<(Uuid, Uuid)>,
+    Json(req): Json<ConfirmParagraph>,
+) -> Result<Response, ApiError> {
+    if !req.confirm || req.review.len() != 64 || req.change_id.is_nil() {
+        return Err(ApiError::from_domain(
+            DomainError::Unprocessable {
+                code: "RESTORE_CONFIRMATION",
+                message: "문서 전체 복원을 확인해 주세요.".into(),
+            },
+            session.request_id,
+        ));
+    }
+    let seq = repository(state, &session.request_id)?
+        .restore_version(
+            access(id, &session.context),
+            revision,
+            naru_core::application::docs::RestoreParagraph {
+                change_id: req.change_id,
+                current: req.current,
+                base_seq: req.base_seq,
+                review: req.review,
+            },
+        )
+        .await
+        .map_err(|e| ApiError::from_domain(e, session.request_id))?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(Approval { seq }),
+    )
+        .into_response())
+}

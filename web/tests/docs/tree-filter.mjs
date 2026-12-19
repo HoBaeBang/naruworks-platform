@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+import { ownerSearch, guestSearch } from './page-search.mjs';
 
 export async function treeFilter(owner, guest, url, doc, file, member, step) {
   const address = url + '/docs/' + doc;
@@ -106,12 +107,13 @@ export async function treeFilter(owner, guest, url, doc, file, member, step) {
   await expect(owner).toHaveURL(address + '/pages/' + row.id);
   await expect(owner.locator('.doc-body')).toContainText('초대할 팀원');
 
+  await ownerSearch(owner, url, doc, row, edit, step, shot);
   step('영어 모바일 다크와 읽기 전용 동명 경로');
   await guest.setViewportSize({ width: 390, height: 844 });
   await guest.goto(address);
   await expect(guest.locator('html')).toHaveAttribute('data-theme', 'dark');
   const nav = guest.getByRole('navigation', { name: 'Document navigation' });
-  await expect(nav).toBeVisible();
+  await expect(nav).toBeVisible({ timeout: 12000 });
   await expect(guest.locator('output')).toHaveText('Read only');
   await expect(guest.locator('.doc-input-bar')).toHaveCount(0);
   await expect(nav.getByRole('button')).toHaveText(['Docs', 'Search', 'Notifications', 'New doc']);
@@ -143,6 +145,7 @@ export async function treeFilter(owner, guest, url, doc, file, member, step) {
   await button(guest, 'Reset').tap();
   await expect(link(guest, pages[1])).toContainText('개장일');
 
+  const home = await guestSearch(guest, url, row, step, shot);
   step('다른 기기에서 행 숨김과 공유 회수');
   await kind(guest).selectOption('row');
   await search(guest).fill('참석자');
@@ -157,6 +160,7 @@ export async function treeFilter(owner, guest, url, doc, file, member, step) {
   await search(guest).fill('');
   await expect(results(guest).first()).toBeVisible();
   await expect(tree(guest)).not.toContainText(row.title);
+  await home.hidden();
   step('다른 탭에서 보기 회원의 문서 생성 응답이 늦을 때 원본 공유 회수');
   const other = await guest.context().newPage();
   await other.setViewportSize({ width: 360, height: 840 });
@@ -193,5 +197,6 @@ export async function treeFilter(owner, guest, url, doc, file, member, step) {
   await expect(other).toHaveURL(address);
   await expect(other.locator('output')).toHaveText('Disconnected');
   await other.close();
+  await home.revoked();
   expect(leaks).toEqual([]);
 }

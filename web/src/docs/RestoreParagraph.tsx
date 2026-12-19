@@ -1,7 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, change, get } from '../api';
 import type { Scope } from '../drive/model';
 
+import type { PageStyle } from './commands';
+import type { InlineMark } from './paragraph';
+
+type StyleChange = {
+  pageTitle: string | null;
+  current: PageStyle | null;
+  previous: PageStyle | null;
+};
 export type RestoreEditor = {
   pageId?: string;
   title: string;
@@ -18,7 +26,12 @@ type Review = {
   sessionId: string;
   documentId: string;
   revision: string;
-  blockId: string;
+  blockId?: string;
+  added?: number;
+  removed?: number;
+  styleChanges?: StyleChange[];
+  currentMarks?: InlineMark[];
+  previousMarks?: InlineMark[];
   pageId: string | null;
   position: number;
   baseSeq: number;
@@ -43,8 +56,7 @@ type Props = {
   current?: Version;
   scope: Scope;
   editor: RestoreEditor;
-  block: string;
-  previous: string;
+  paragraph?: { block: string; previous: string };
   label: (ko: string, en: string) => string;
   cancel: () => void;
 };
@@ -56,12 +68,13 @@ export function RestoreParagraph({
   current,
   scope,
   editor,
-  block,
-  previous,
+  paragraph,
   label,
   cancel,
 }: Props) {
-  const endpoint = path + '/' + version.id + '/paragraphs/' + block;
+  const block = paragraph?.block;
+  const previous = paragraph?.previous;
+  const endpoint = path + '/' + version.id + (block ? '/paragraphs/' + block : '/restore');
   const { sessionId, expire } = scope;
   const [data, review] = useState<Review>();
   const [problem, fail] = useState<string>();
@@ -98,8 +111,13 @@ export function RestoreParagraph({
           result.documentId !== documentId ||
           result.revision !== version.id ||
           result.blockId !== block ||
-          (result.pageId ?? undefined) !== editor.pageId ||
-          result.previousText !== previous ||
+          (block
+            ? (result.pageId ?? undefined) !== editor.pageId || result.previousText !== previous
+            : !Number.isInteger(result.added) ||
+              !Number.isInteger(result.removed) ||
+              !Array.isArray(result.styleChanges) ||
+              !Array.isArray(result.previousMarks) ||
+              !Array.isArray(result.currentMarks)) ||
           latest.documentId !== documentId ||
           latest.current !== result.current ||
           result.baseSeq !== latest.headSeq ||
@@ -158,6 +176,21 @@ export function RestoreParagraph({
   }
   function reason() {
     switch (problem) {
+      case 'RESTORE_UNCHANGED':
+        return label(
+          '제목과 본문, 서식과 꾸미기가 현재 문서와 같습니다.',
+          'The title, content, formatting and page styles are unchanged.',
+        );
+      case 'NAME_CONFLICT':
+        return label(
+          '같은 폴더에 이전 제목을 쓰는 항목이 있습니다.',
+          'The previous title is already in use in this folder.',
+        );
+      case 'RESTORE_UNSUPPORTED':
+        return label(
+          '전체 복원을 지원하지 않는 문서입니다. 두 버전의 페이지 구성이 같고 모두 활성 상태여야 합니다. DB, 첨부, 중첩 블록, 링크·멘션, 위키, 본문 주석·제안, 잘못된 서식이나 꾸미기는 지원하지 않습니다.',
+          'Full restoration requires the same active pages. Databases, attachments, nested blocks, links, mentions, wikis, text comments, suggestions and invalid styles are unsupported.',
+        );
       case 'PARAGRAPH_UNCHANGED':
         return label('현재 본문과 같습니다.', 'The text is unchanged.');
       case 'PARAGRAPH_UNAVAILABLE':
@@ -180,11 +213,22 @@ export function RestoreParagraph({
     }
   }
   return (
-    <section className="version-restore" aria-label={label('문단 복원 검토', 'Review restoration')}>
+    <section
+      className="version-restore"
+      aria-label={
+        block
+          ? label('문단 복원 검토', 'Review restoration')
+          : label('문서 전체 복원 검토', 'Review full document restoration')
+      }
+    >
       <button type="button" ref={back} onClick={cancel} disabled={pending}>
         {label('미리보기로 돌아가기', 'Back to preview')}
       </button>
-      <h3>{label('한 문단만 복원', 'Restore one paragraph')}</h3>
+      <h3>
+        {block
+          ? label('한 문단만 복원', 'Restore one paragraph')
+          : label('문서 전체 복원', 'Restore full document')}
+      </h3>
       {approved ? (
         <p role="status">
           {label(
@@ -196,29 +240,51 @@ export function RestoreParagraph({
         <>
           {data && available && current && (
             <>
-              <strong>
-                {editor.title} ·{' '}
-                {label('블록 ' + (data.position + 1), 'Block ' + (data.position + 1))}
-              </strong>
+              {block ? (
+                <strong>
+                  {editor.title} ·{' '}
+                  {label('블록 ' + (data.position + 1), 'Block ' + (data.position + 1))}
+                </strong>
+              ) : (
+                <strong>
+                  {label(
+                    `블록 ${data.added}개 복구 · ${data.removed}개 삭제`,
+                    `${data.added} blocks reinstated · ${data.removed} removed`,
+                  )}
+                </strong>
+              )}
               <p>
-                {label(
-                  '이 문단의 본문만 새 변경으로 저장합니다. 제목, 다른 블록과 댓글은 그대로 유지됩니다.',
-                  'Save just this text as a new edit. The title, other blocks and comments stay the same.',
-                )}
+                {block
+                  ? label(
+                      '이 문단의 본문만 새 변경으로 저장합니다. 제목, 다른 블록과 댓글은 그대로 유지됩니다.',
+                      'Save just this text as a new edit. The title, other blocks and comments stay the same.',
+                    )
+                  : label(
+                      '문서와 모든 페이지의 제목·순서·본문·서식·꾸미기를 복원합니다. 댓글과 회원 공유 권한은 유지됩니다. 실행 취소 기록은 초기화됩니다. 직전 발행본은 버전 기록에서 다시 열 수 있습니다.',
+                      'Restore all titles, page order, content, formatting and appearance. Comments and member sharing stay in place. Undo history resets. You can reopen the previous publication in version history.',
+                    )}
               </p>
+              {!block &&
+                data.styleChanges?.map((entry, index) => (
+                  <StyleDifference key={index} entry={entry} label={label} />
+                ))}
               <div>
                 <b>
                   {label('현재 버전 ', 'Current version ')}
                   {current.number} · #{data.baseSeq}
                 </b>
-                <p>{data.currentText || label('빈 문단', 'Empty paragraph')}</p>
+                <MarkedText
+                  text={data.currentText || label('빈 문단', 'Empty paragraph')}
+                  marks={data.currentMarks}
+                  label={label}
+                />
               </div>
               <div>
                 <b>
                   {label('복원할 버전 ', 'Restore from version ')}
                   {version.number} · #{version.snapshotSeq}
                 </b>
-                <p>{data.previousText}</p>
+                <MarkedText text={data.previousText} marks={data.previousMarks} label={label} />
               </div>
             </>
           )}
@@ -237,11 +303,124 @@ export function RestoreParagraph({
             <button type="button" className="version-confirm" onClick={confirm}>
               {problem
                 ? label('같은 요청 다시 보내기', 'Retry this request')
-                : label('이 문단만 복원', 'Restore this paragraph')}
+                : block
+                  ? label('이 문단만 복원', 'Restore this paragraph')
+                  : label('이 버전으로 문서 전체 복원', 'Restore this entire version')}
             </button>
           )}
         </>
       )}
     </section>
+  );
+}
+
+function StyleDifference({ entry, label }: { entry: StyleChange; label: Props['label'] }) {
+  const defaults: PageStyle = { icon: 'none', cover: 'none', font: 'default', width: 'normal' };
+  const from = entry.current ?? defaults;
+  const to = entry.previous ?? defaults;
+  const fields = {
+    icon: label('아이콘', 'Icon'),
+    cover: label('커버', 'Cover'),
+    font: label('글꼴', 'Font'),
+    width: label('본문 폭', 'Width'),
+  };
+  const names = {
+    none: label('없음', 'None'),
+    book: label('책', 'Book'),
+    leaf: label('잎', 'Leaf'),
+    star: label('별', 'Star'),
+    flag: label('깃발', 'Flag'),
+    bulb: label('전구', 'Light bulb'),
+    sea: label('바다', 'Sea'),
+    forest: label('숲', 'Forest'),
+    sunset: label('노을', 'Sunset'),
+    default: label('기본', 'Default'),
+    serif: label('명조', 'Serif'),
+    mono: label('고정폭', 'Mono'),
+    narrow: label('좁게', 'Narrow'),
+    normal: label('기본', 'Default'),
+    wide: label('넓게', 'Wide'),
+  };
+  return (
+    <section className="version-styles">
+      <b>
+        {label('꾸미기 변경', 'Appearance changes')} ·{' '}
+        {entry.pageTitle ?? label('문서 첫 화면', 'Document root')}
+      </b>
+      <dl>
+        {(Object.keys(fields) as (keyof PageStyle)[])
+          .filter((key) => from[key] !== to[key])
+          .map((key) => (
+            <div key={key}>
+              <dt>{fields[key]}</dt>
+              <dd>
+                {names[from[key]]} → <strong>{names[to[key]]}</strong>
+              </dd>
+            </div>
+          ))}
+      </dl>
+    </section>
+  );
+}
+
+// UTF-16 기준 경계에서만 나누고 겹치는 서식은 모두 보여 준다.
+function MarkedText({
+  text,
+  marks,
+  label,
+}: {
+  text: string;
+  marks?: InlineMark[];
+  label: Props['label'];
+}) {
+  if (!marks?.length) return <p>{text}</p>;
+  const starts = new Map<number, InlineMark[]>();
+  const cuts = new Set([0, text.length]);
+  for (const m of marks) {
+    cuts.add(m.start);
+    cuts.add(m.end);
+    starts.set(m.start, [...(starts.get(m.start) ?? []), m]);
+  }
+  const points = [...cuts].sort((a, b) => a - b);
+  let active: InlineMark[] = [];
+  return (
+    <>
+      <small className="version-mark">
+        {label('본문 서식 ' + marks.length + '개', marks.length + ' text styles')}
+      </small>
+      <p className="format-comparison">
+        {points.slice(1).map((to, i) => {
+          const from = points[i];
+          active = active.filter((m) => m.end > from).concat(starts.get(from) ?? []);
+          let content: ReactNode = text.slice(from, to);
+          for (const m of active) {
+            switch (m.kind) {
+              case 'bold':
+                content = <strong>{content}</strong>;
+                break;
+              case 'italic':
+                content = <em>{content}</em>;
+                break;
+              case 'underline':
+                content = <u>{content}</u>;
+                break;
+              case 'strike':
+                content = <s>{content}</s>;
+                break;
+              case 'code':
+                content = <code>{content}</code>;
+                break;
+              case 'color':
+                content = <span data-color={m.value}>{content}</span>;
+                break;
+              case 'highlight':
+                content = <span data-highlight={m.value}>{content}</span>;
+                break;
+            }
+          }
+          return <span key={from}>{content}</span>;
+        })}
+      </p>
+    </>
   );
 }

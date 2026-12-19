@@ -1,11 +1,14 @@
-import { BookOpen, Clock3, FileText, Folder, Star } from 'lucide-react';
+import { BookOpen, Clock3, FileText, Folder, Search, Star } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useIsFetching, useQueryClient } from '@tanstack/react-query';
+import { get, type Session } from '../api';
+import { DocumentSearch } from './DocumentSearch';
 import './home.css';
 
 export type HomeDocument = { id: string; title: string; favorite: boolean };
-export type Home = { firstVisit: boolean; documents: HomeDocument[] };
+export type Home = { sessionId: string; firstVisit: boolean; documents: HomeDocument[] };
 
 type Props = {
   data: Home;
@@ -18,6 +21,33 @@ type Props = {
   favorite: (doc: HomeDocument) => void;
   resetError: () => void;
 };
+
+// 다른 탭에서 공유를 회수한 뒤 도착한 목록은 표시하지 않는다.
+// 조회 중이거나 로그인한 회원과 응답의 세션이 다르면 이전 제목도 숨긴다.
+function useVerifiedHome(data: Home) {
+  const client = useQueryClient();
+  const sessionId = client.getQueryData<Session>(['session'])?.sessionId;
+  const queryKey = ['docs-home', sessionId];
+  const refreshing = useIsFetching({ queryKey });
+  const updatedAt = client.getQueryState(queryKey)?.dataUpdatedAt;
+  const [checked, setChecked] = useState<{ updatedAt?: number; current: Home | null }>();
+  const valid = sessionId && data.sessionId === sessionId;
+  useEffect(() => {
+    if (!valid || !data.documents.length || refreshing) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
+    get<Home>('/docs/home', signal).then(current => {
+      if (!signal.aborted) setChecked({ updatedAt, current: current.sessionId === sessionId ? current : null });
+    }).catch(() => {
+      if (!controller.signal.aborted) setChecked({ updatedAt, current: null });
+    });
+    return () => controller.abort();
+  }, [data, sessionId, valid, refreshing, updatedAt]);
+  if (!valid) return null;
+  if (refreshing) return undefined;
+  if (!data.documents.length) return data;
+  return checked && checked.updatedAt === updatedAt ? checked.current : undefined;
+}
 
 export function DocsHome({
   data,
@@ -33,10 +63,17 @@ export function DocsHome({
   const { i18n } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
   const [skip, setSkip] = useState(false);
-  const [stars, setStars] = useState(false);
-  const documents = stars
-    ? data.documents.filter((doc) => doc.favorite)
-    : data.documents.slice(0, 8);
+  const [tab, setTab] = useState('recent');
+  const stars = tab === 'stars';
+  const current = useVerifiedHome(data);
+  if (current === null) return (
+    <section className="docs-home">
+      <p role="status">{label('로그인 상태를 확인해 주세요.', 'Check your sign-in status.')}</p>
+    </section>
+  );
+  const documents = !current ? [] : stars
+    ? current.documents.filter((doc) => doc.favorite)
+    : current.documents.slice(0, 8);
   const title = label('나루닥스 시작하기', 'Getting started with Naru Docs');
   return (
     <section className="docs-home">
@@ -85,13 +122,17 @@ export function DocsHome({
       ) : (
         <>
           <div className="docs-switch">
-            <button aria-pressed={!stars} onClick={() => setStars(false)}>
+            <button aria-pressed={tab === 'recent'} onClick={() => setTab('recent')}>
               <Clock3 size={16} />
               {label('최근 문서', 'Recent documents')}
             </button>
-            <button aria-pressed={stars} onClick={() => setStars(true)}>
+            <button aria-pressed={stars} onClick={() => setTab('stars')}>
               <Star size={16} />
               {label('즐겨찾기', 'Favorites')}
+            </button>
+            <button aria-pressed={tab === 'search'} onClick={() => setTab('search')}>
+              <Search size={16} />
+              {label('문서 검색', 'Search documents')}
             </button>
             <button
               disabled={busy}
@@ -104,34 +145,40 @@ export function DocsHome({
               {label('도움말', 'Help')} · {title}
             </button>
           </div>
-          <div className="docs-recents">
-            {!documents.length && (
-              <p>
-                {stars
-                  ? label(
-                      '최근 문서의 별을 누르면 여기에 표시됩니다.',
-                      'Star a recent document to add it here.',
-                    )
-                  : label('아직 열어 본 문서가 없습니다.', 'No recent documents.')}
-              </p>
-            )}
-            {documents.map((doc) => (
-              <div key={doc.id}>
-                <Link to={'/docs/' + doc.id}>
-                  <FileText size={16} />
-                  <span>{doc.title}</span>
-                </Link>
-                <button
-                  disabled={busy}
-                  aria-label={doc.title + label(' 즐겨찾기', ' favorite')}
-                  aria-pressed={doc.favorite}
-                  onClick={() => favorite(doc)}
-                >
-                  <Star size={17} fill={doc.favorite ? 'currentColor' : 'none'} />
-                </button>
-              </div>
-            ))}
-          </div>
+          {tab === 'search' ? (
+            <DocumentSearch key={data.sessionId} sessionId={data.sessionId} />
+          ) : !current ? (
+            <p role="status">{label('권한 확인 중…', 'Checking access…')}</p>
+          ) : (
+            <div className="docs-recents">
+              {!documents.length && (
+                <p>
+                  {stars
+                    ? label(
+                        '최근 문서의 별을 누르면 여기에 표시됩니다.',
+                        'Star a recent document to add it here.',
+                      )
+                    : label('아직 열어 본 문서가 없습니다.', 'No recent documents.')}
+                </p>
+              )}
+              {documents.map((doc) => (
+                <div key={doc.id}>
+                  <Link to={'/docs/' + doc.id}>
+                    <FileText size={16} />
+                    <span>{doc.title}</span>
+                  </Link>
+                  <button
+                    disabled={busy}
+                    aria-label={doc.title + label(' 즐겨찾기', ' favorite')}
+                    aria-pressed={doc.favorite}
+                    onClick={() => favorite(doc)}
+                  >
+                    <Star size={17} fill={doc.favorite ? 'currentColor' : 'none'} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </>
       )}
     </section>

@@ -5,6 +5,7 @@ import { BadgeCheck, BookOpen, Clock3, FileText, UserRound } from 'lucide-react'
 import { Modal } from '../Common';
 import type { Page, PageControls, WikiAssignment } from './editor';
 import type { PageOperation } from './commands';
+import { PageAppearance } from './PageStyle';
 import './wiki.css';
 
 type Props = {
@@ -40,7 +41,20 @@ function Status({ entry, ready }: { entry?: WikiAssignment; ready: boolean }) {
   );
 }
 
-export function Wiki({ view, documentId, title, current, ready }: Props) {
+export function Wiki(props: Props) {
+  return (
+    <>
+      <PageAppearance
+        key={props.view.canEdit ? 'edit' : 'read'}
+        view={props.view}
+        ready={props.ready}
+      />
+      <WikiPanel {...props} />
+    </>
+  );
+}
+
+function WikiPanel({ view, documentId, title, current, ready }: Props) {
   const { t, i18n } = useTranslation();
   const label = (ko: string, en: string) => i18n.language === 'en' ? en : ko;
   const [mine, filter] = useState(false);

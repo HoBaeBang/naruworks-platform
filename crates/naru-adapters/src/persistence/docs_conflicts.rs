@@ -40,7 +40,10 @@ async fn row_path(
 }
 
 // 상위 폴더의 휴지통 이동과 사본 생성을 직렬화한다.
-async fn check_folders(tx: &mut Transaction<'_, Postgres>, file: Uuid) -> Result<(), DomainError> {
+pub(super) async fn check_folders(
+    tx: &mut Transaction<'_, Postgres>,
+    file: Uuid,
+) -> Result<(), DomainError> {
     let active: Vec<bool> = sqlx::query_scalar(
         "WITH RECURSIVE chain AS (
             SELECT id,parent_id FROM drive_items WHERE id=$1
@@ -191,12 +194,22 @@ pub(super) async fn save(
     }
     // 첫 후속 편집의 직전 문단과 비교한다. 최초 블록처럼 변경 기록이 없으면 실행 취소 전 상태를 사용한다.
     let known: bool = sqlx::query_scalar(
-        "WITH first_edit AS (
+        "WITH first_restore AS (
+            SELECT seq,block_operation::jsonb->'paragraphs'->($2::uuid)::text AS prior
+            FROM docs_changes WHERE document_id=$1 AND seq>$4
+             AND block_operation::jsonb->>'action'='restoreVersion'
+             ORDER BY seq LIMIT 1
+         ), first_edit AS (
             SELECT seq,previous_block_seq FROM docs_changes WHERE document_id=$1 AND block_id=$2
              AND page_id IS NOT DISTINCT FROM $3 AND seq>$4
+             AND NOT EXISTS(SELECT FROM first_restore r WHERE r.seq<docs_changes.seq)
              AND (block_operation IS NULL OR block_operation::jsonb->>'action'='restoreParagraph')
              ORDER BY seq LIMIT 1
          ) SELECT EXISTS(
+           SELECT FROM first_restore WHERE (prior->>'seq')::bigint <= $4
+            AND (prior->>'page')::uuid IS NOT DISTINCT FROM $3
+            AND prior->>'digest'=encode(sha256(convert_to($5,'UTF8')),'hex')
+           UNION ALL
            SELECT FROM first_edit f JOIN docs_changes c ON c.document_id=$1 AND c.seq=f.previous_block_seq
            WHERE c.block_id=$2 AND c.page_id IS NOT DISTINCT FROM $3 AND c.body=$5
              AND (c.block_operation IS NULL OR c.block_operation::jsonb->>'action'='restoreParagraph')

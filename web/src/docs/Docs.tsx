@@ -899,7 +899,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
           if (event.key !== 'Escape' || event.nativeEvent.isComposing || !expanded ||
               event.defaultPrevented || !more.current?.offsetWidth ||
               !event.currentTarget.contains(event.target as Node) ||
-              !((event.target as Element).closest('.doc-more,.doc-extra,.doc-path,.wiki-switch')))
+              !((event.target as Element).closest('.doc-more,.doc-extra,.doc-path,.wiki-switch,.page-style')))
             return;
           event.preventDefault();
           expand(false);

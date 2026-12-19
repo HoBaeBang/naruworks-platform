@@ -116,6 +116,25 @@ pub struct VersionCounts {
     pub removed: usize,
 }
 
+pub struct VersionStyleChange {
+    pub page_title: Option<String>,
+    pub current: Option<PageStyle>,
+    pub previous: Option<PageStyle>,
+}
+
+pub struct VersionReview {
+    pub style_changes: Vec<VersionStyleChange>,
+    pub previous_marks: Vec<inline::InlineMark>,
+    pub current_marks: Vec<inline::InlineMark>,
+    pub current: Uuid,
+    pub base_seq: i64,
+    pub previous_text: String,
+    pub current_text: String,
+    pub added: usize,
+    pub removed: usize,
+    pub review: String,
+}
+
 pub struct ParagraphReview {
     pub page_id: Option<Uuid>,
     pub position: i32,
@@ -137,6 +156,21 @@ pub struct VersionLine {
     pub page: bool,
     pub depth: usize,
     pub text: String,
+}
+
+pub struct SearchRequest {
+    pub document_id: Option<Uuid>,
+    pub scope: String,
+    pub kind: Option<String>,
+    pub query: String,
+}
+
+pub struct SearchHit {
+    pub document_id: Uuid,
+    pub page_id: Option<Uuid>,
+    pub title: String,
+    pub path: Vec<String>,
+    pub kind: String,
 }
 
 pub struct DocumentOutline {
@@ -740,7 +774,35 @@ pub struct Wiki {
     pub assignments: Vec<WikiPage>,
     pub choices: Vec<AssigneeChoice>,
 }
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PageStyle {
+    pub icon: String,
+    pub cover: String,
+    pub font: String,
+    pub width: String,
+}
+
+impl PageStyle {
+    pub fn is_valid(&self) -> bool {
+        matches!(
+            self.icon.as_str(),
+            "none" | "book" | "leaf" | "star" | "flag" | "bulb"
+        ) && matches!(self.cover.as_str(), "none" | "sea" | "forest" | "sunset")
+            && matches!(self.font.as_str(), "default" | "serif" | "mono")
+            && matches!(self.width.as_str(), "normal" | "narrow" | "wide")
+    }
+
+    pub fn is_default(&self) -> bool {
+        self.icon == "none"
+            && self.cover == "none"
+            && self.font == "default"
+            && self.width == "normal"
+    }
+}
+
 pub struct DocumentSnapshot {
+    pub page_style: Option<PageStyle>,
     pub wiki: Option<Wiki>,
     pub page_state: PageState,
     pub inactive_pages: Vec<Page>,
@@ -947,6 +1009,9 @@ pub enum BlockOperation {
     CreatePage {
         id: Uuid,
         title: String,
+    },
+    SetPageStyle {
+        style: PageStyle,
     },
     SetWiki {
         enabled: bool,
@@ -1310,6 +1375,11 @@ pub trait DocsRepository: Send + Sync {
         access: DocumentAccess,
         query: &str,
     ) -> Result<Vec<MentionTarget>, DomainError>;
+    async fn search(
+        &self,
+        session: &SessionRecord,
+        search: SearchRequest,
+    ) -> Result<Vec<SearchHit>, DomainError>;
     async fn home(&self, session: &SessionRecord) -> Result<DocsHome, DomainError>;
     async fn reminder(
         &self,
@@ -1323,6 +1393,17 @@ pub trait DocsRepository: Send + Sync {
     ) -> Result<Subscription, DomainError>;
     async fn readership(&self, access: DocumentAccess) -> Result<Readership, DomainError>;
     async fn versions(&self, access: DocumentAccess) -> Result<VersionHistory, DomainError>;
+    async fn review_version(
+        &self,
+        access: DocumentAccess,
+        revision: Uuid,
+    ) -> Result<VersionReview, DomainError>;
+    async fn restore_version(
+        &self,
+        access: DocumentAccess,
+        revision: Uuid,
+        request: RestoreParagraph,
+    ) -> Result<i64, DomainError>;
     async fn review_paragraph(
         &self,
         access: DocumentAccess,

@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { viewControls, whileCheckingAccess } from './database-views.mjs';
+import { expandDatabaseTools, viewControls, whileCheckingAccess } from './database-views.mjs';
 
 export async function databaseRowTemplates(page, mobile, address, step) {
   const { source, host, saved, dialog, panel, table, press, submit, add, open, shot } = viewControls(page);
@@ -105,6 +105,7 @@ export async function databaseRowTemplates(page, mobile, address, step) {
   await expect(mobile.locator('output')).toHaveText('Saved');
   await mobile.keyboard.press('Escape');
 
+  await expandDatabaseTools(mobile.locator('.db-panel'));
   await mobile.getByRole('button', { name: 'Row templates', exact: true }).tap();
   await expect(preview(mobile)).toContainText('별관 2층');
   await expect(preview(mobile)).toContainText(date);
@@ -132,6 +133,7 @@ export async function databaseRowTemplates(page, mobile, address, step) {
   });
   await expect(table(mobile).getByRole('link')).toHaveCount(2);
   await expect(panel(mobile).getByRole('button', { name: '행 템플릿' })).toHaveCount(0);
+  await expect(panel(mobile).locator('.db-actions')).not.toContainText('행 템플릿');
   await restrict('readOnly');
   await templates(mobile);
   await expect(preview(mobile)).toContainText('별관 2층');

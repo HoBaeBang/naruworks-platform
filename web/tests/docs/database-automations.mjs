@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { viewControls, whileCheckingAccess } from './database-views.mjs';
+import { expandDatabaseTools, viewControls, whileCheckingAccess } from './database-views.mjs';
 
 export async function databaseAutomations(page, mobile, address, step) {
   const { source, host, saved, dialog, panel, table, press, submit, add, open, edit, shot } = viewControls(page);
@@ -79,6 +79,7 @@ export async function databaseAutomations(page, mobile, address, step) {
     await expect(mobile.locator('body')).not.toContainText('현장 확인 필요');
   });
   await expect(panel(mobile).getByRole('button', { name: '자동화' })).toHaveCount(0);
+  await expect(panel(mobile).locator('.db-actions')).not.toContainText('자동화');
   await edit('전시 안내판 · 구역 · 안내 데스크', '야외');
   await expect(table()).not.toContainText('현장 확인 필요');
   await rules();
@@ -90,6 +91,7 @@ export async function databaseAutomations(page, mobile, address, step) {
   await rules();
   await pick();
   await submit('다시 시도');
+  await press('전체 표', mobile, panel(mobile));
   await expect(table(mobile)).toContainText('현장 확인 필요');
   await rules();
   await pick();
@@ -108,6 +110,7 @@ export async function databaseAutomations(page, mobile, address, step) {
   expect((await english).ok()).toBe(true);
   await expect(mobile.locator('output')).toHaveText('Saved');
   await mobile.keyboard.press('Escape');
+  await expandDatabaseTools(mobile.locator('.db-panel'));
   await mobile.getByRole('button', { name: 'Automations', exact: true }).tap();
   await select('Choose rule', mobile).selectOption({ label: '구역 변경 시 재확인' });
   await expect(dialog(mobile)).toContainText('Completed · Retry');

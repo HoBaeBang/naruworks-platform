@@ -106,6 +106,7 @@ export async function properties(page, address, step, reader, editor) {
   step('값이 있는 속성 삭제 전에 안내하고 확인 후 반영');
   await page.goto(source);
   await saved();
+  await button('전체 표').press('Enter');
   await button('예산').click();
   await button('속성 삭제', dialog).click();
   await expect(dialog).toContainText('모든 행');
@@ -117,6 +118,7 @@ export async function properties(page, address, step, reader, editor) {
   await expect(guest.getByRole('table')).not.toContainText('예산');
   await page.reload();
   await saved();
+  await button('전체 표').press('Enter');
   await expect(button('예산')).toHaveCount(0);
   step('다른 기기의 행 보관 시 이전 값은 숨기고 새 입력만 보존');
   await table.getByRole('link', { name: '안내문' }).click();

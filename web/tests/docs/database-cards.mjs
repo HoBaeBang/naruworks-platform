@@ -208,6 +208,17 @@ export async function databaseCards(page, mobile, address, step) {
   await expect(field('보기 형식', mobile)).toHaveValue('table');
   await expect(panel(mobile)).not.toContainText(/제작 중|전시 진행/);
   await expect(search(mobile)).toHaveValue('');
+  step('상태 열 회수 후 요약과 전체 표, 검색 모두 허용된 열로 갱신');
+  const headers = table(mobile).getByRole('columnheader');
+  await expect(headers).toHaveText(['제목', '전시장']);
+  await search(mobile).fill('제작 중');
+  await expect(views(mobile)).toContainText('0 / 3');
+  await search(mobile).fill('');
+  await press('전체 표', mobile, panel(mobile));
+  await expect(headers).toHaveText(['제목', '예약', '전시장', '구역', '작품 자료']);
+  await expect(panel(mobile)).not.toContainText(/제작 중|전시 진행/);
+  await press('행 요약', mobile, panel(mobile));
+  await expect(headers).toHaveText(['제목', '전시장']);
   await layout('board', mobile);
   await expect(column('본관', mobile)).toContainText(first);
   await expect(panel(mobile)).not.toContainText(/제작 중|전시 진행/);

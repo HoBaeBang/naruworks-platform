@@ -494,6 +494,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   const [presentation, showPresentation] = useState<PresentationView>();
   const [find, showFind] = useState<FindControls>();
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const [rowSlot, setRowSlot] = useState<HTMLDivElement | null>(null);
   const client = useQueryClient();
   useEffect(() => {
     let active = true;
@@ -864,6 +865,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         {pages && pageId && (
           <DatabaseTable
             key={linked?.id ?? pageId}
+            rowSlot={setRowSlot}
             linked={Boolean(linked)}
             documentId={id}
             current={linked ?? current}
@@ -920,6 +922,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         )}
         {doc && pages && (
           <PageTree
+            rowSlot={rowSlot}
             mobileHistory={
               !inactive && !database && (state === '저장됨' || state === '저장 중') ? history : undefined
             }

@@ -129,6 +129,7 @@ export async function databaseCalculations(page, mobile, address, step) {
   const targetUrl = await open(target);
   await mobile.goto(targetUrl);
   await saved(mobile);
+  await button('전체 표', mobile).press('Enter');
   await header(mobile, '세금 포함').click();
   await dialog(mobile).getByLabel('계산식').fill('$1 * 9');
   await header(page, '세금 포함').click();

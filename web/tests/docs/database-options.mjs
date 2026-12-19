@@ -105,6 +105,8 @@ export async function databaseOptions(page, editor, address, step) {
   await saved();
   await editor.goto(source);
   await saved(editor);
+  await expect(page.getByRole('columnheader')).toHaveText(['제목', '준비 상황']);
+  await button('전체 표').press('Enter');
   await cell('장비', editor).click();
   await dialog(editor).getByLabel('무대 조명').check();
   await button('장비').click();
@@ -129,6 +131,7 @@ export async function databaseOptions(page, editor, address, step) {
   await expect(dialog(editor).getByLabel('선택지 이름 2')).toHaveValue('현장 음향');
   await expect(dialog(editor).getByLabel('선택지 이름 3')).toHaveValue('무대');
   await save(editor);
+  await expect(button('행 요약')).toBeVisible();
   await expect(cell('공연 장비').locator('.db-tag')).toHaveText(['특수 조명', '현장 음향']);
   step('같은 선택지의 동시 개명은 명시적 선택 전까지 저장 차단');
   await button('공연 장비', editor).click();
@@ -148,6 +151,7 @@ export async function databaseOptions(page, editor, address, step) {
   step('저장 전인 선택지를 열 숨김 시 폐기');
   await cell('공연 장비', editor).click();
   await dialog(editor).getByLabel('현장 음향').uncheck();
+  await button('데이터베이스 도구 더보기').press('Enter');
   await button('열 권한').click();
   await modal.getByLabel('대상 열').selectOption({ label: '공연 장비' });
   await modal.getByLabel('열 접근 범위').selectOption('hidden');

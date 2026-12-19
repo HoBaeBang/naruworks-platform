@@ -74,6 +74,13 @@ export async function database(page, address, step, reader) {
   await button('보기 설정', guest).press('Enter');
   await expect(button('새 보기 저장', guest)).toHaveCount(0);
   await expect(button('필터 추가', guest)).toBeEnabled();
+  await guest.setViewportSize({ width: 320, height: 640 });
+  await expect(guest.getByLabel('표 검색')).toHaveValue('관람');
+  await expect(button('필터', guest)).toHaveAttribute('aria-expanded', 'true');
+  await expect(button('필터 추가', guest)).toBeEnabled();
+  await expect(button('데이터베이스 도구 더보기', guest)).toHaveCount(0);
+  await expect(guest.locator('.db-actions')).not.toContainText(/행 추가|자동화|회원 폼|속성 추가/);
+  await expect(guest.getByRole('table').getByRole('link')).toHaveText('관람 안내');
   await link('관람 안내', guest.getByRole('table')).click();
   await expect(guest.locator('output')).toHaveText('보기 전용');
   await expect(guest.locator('.ProseMirror')).toHaveText('전시장은 오전 10시에 문을 엽니다.');

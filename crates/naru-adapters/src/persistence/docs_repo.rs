@@ -89,6 +89,8 @@ use naru_core::application::docs::{
 };
 #[path = "docs_home.rs"]
 mod home;
+#[path = "docs_page_styles.rs"]
+mod page_styles;
 #[path = "docs_wiki.rs"]
 mod wiki;
 use naru_core::application::docs::{DocsHome, HomeDocument, StorageFolder, templates};
@@ -233,7 +235,7 @@ impl PgDocsRepository {
             "SELECT seq, previous_block_seq, applied_start, input_end - input_start AS removed, inserted_units,
                     coalesce(block_operation::jsonb->>'action'='restoreParagraph',false) AS restored
              FROM docs_changes WHERE document_id=$1 AND block_id=$2 AND seq>$3
-               AND (block_operation IS NULL OR block_operation::jsonb->>'action' NOT IN ('wiki','database','createPage','createDatabase','createRow','duplicatePage','renamePage','movePage','setPageState'))
+               AND (block_operation IS NULL OR block_operation::jsonb->>'action' NOT IN ('wiki','database','createPage','createDatabase','createRow','duplicatePage','renamePage','movePage','setPageState','setPageStyle'))
              ORDER BY seq LIMIT $4"
         )
         .bind(id)
@@ -1062,8 +1064,8 @@ impl DocsRepository for PgDocsRepository {
         if after.is_some_and(|seq| !(0..=head.head_seq).contains(&seq)) {
             return Err(resync());
         }
-        let (title, structure_seq) = sqlx::query_as::<_, (String,i64)>(
-            "SELECT i.name,d.structure_seq FROM drive_items i JOIN docs_documents d ON i.id=d.file_id WHERE i.id=$1",
+        let (title, structure_seq, has_styles) = sqlx::query_as::<_, (String,i64,bool)>(
+            "SELECT i.name,d.structure_seq,to_regclass('docs_page_styles') IS NOT NULL FROM drive_items i JOIN docs_documents d ON i.id=d.file_id WHERE i.id=$1",
         )
         .bind(file_id)
         .fetch_one(&mut *tx)
@@ -1121,6 +1123,11 @@ impl DocsRepository for PgDocsRepository {
             )
             .await?;
         }
+        let page_style = if has_styles && !page_state.inactive() {
+            page_styles::load(&mut tx, access).await?
+        } else {
+            None
+        };
         let wiki = if page_state.inactive() {
             None
         } else {
@@ -1178,6 +1185,7 @@ impl DocsRepository for PgDocsRepository {
         }
         tx.commit().await.map_err(db_error)?;
         Ok(DocumentSnapshot {
+            page_style,
             wiki,
             page_state,
             inactive_pages,

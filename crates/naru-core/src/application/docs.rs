@@ -755,7 +755,35 @@ pub struct Wiki {
     pub assignments: Vec<WikiPage>,
     pub choices: Vec<AssigneeChoice>,
 }
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PageStyle {
+    pub icon: String,
+    pub cover: String,
+    pub font: String,
+    pub width: String,
+}
+
+impl PageStyle {
+    pub fn is_valid(&self) -> bool {
+        matches!(
+            self.icon.as_str(),
+            "none" | "book" | "leaf" | "star" | "flag" | "bulb"
+        ) && matches!(self.cover.as_str(), "none" | "sea" | "forest" | "sunset")
+            && matches!(self.font.as_str(), "default" | "serif" | "mono")
+            && matches!(self.width.as_str(), "normal" | "narrow" | "wide")
+    }
+
+    pub fn is_default(&self) -> bool {
+        self.icon == "none"
+            && self.cover == "none"
+            && self.font == "default"
+            && self.width == "normal"
+    }
+}
+
 pub struct DocumentSnapshot {
+    pub page_style: Option<PageStyle>,
     pub wiki: Option<Wiki>,
     pub page_state: PageState,
     pub inactive_pages: Vec<Page>,
@@ -962,6 +990,9 @@ pub enum BlockOperation {
     CreatePage {
         id: Uuid,
         title: String,
+    },
+    SetPageStyle {
+        style: PageStyle,
     },
     SetWiki {
         enabled: bool,

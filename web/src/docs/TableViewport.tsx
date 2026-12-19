@@ -81,9 +81,12 @@ function trackTable(root: HTMLDivElement) {
     focus = cell ?? undefined;
   };
 
-  const refresh = () => {
+  const refresh = (resized = false) => {
     if (row && !table.contains(row.element)) row = undefined;
-    if (!changed()) {
+    const layoutChanged = changed();
+    // 한 프레임에 펼쳤다 접으면 중간 크기에서 스크롤만 제한되고 resize에는
+    // 원래 크기가 온다. 이때도 뒤따르는 scroll이 기준을 바꾸기 전에 복원한다.
+    if (!layoutChanged && !resized) {
       // 필터나 정렬이 행 순서를 바꿨을 때 과거 위치로 되돌리지 않는다.
       if (row && Math.abs(row.element.getBoundingClientRect().top - row.applied) > 1) readRow();
       return;
@@ -93,7 +96,7 @@ function trackTable(root: HTMLDivElement) {
     height = window.innerHeight;
     if (extent > width) {
       // 같은 프레임에 스크롤과 크기 변경이 함께 오면 아직 scroll 이벤트가 오지 않을 수 있다.
-      if (root.scrollLeft !== Math.min(left, extent - width)) rememberColumn();
+      if (layoutChanged && root.scrollLeft !== Math.min(left, extent - width)) rememberColumn();
       if (column === 'end') root.scrollLeft = extent - width;
       else if (column && table.contains(column.cell)) {
         const rect = column.cell.getBoundingClientRect();
@@ -113,13 +116,14 @@ function trackTable(root: HTMLDivElement) {
     top = window.scrollY;
   };
 
-  const observer = new ResizeObserver(refresh);
+  const onResize = () => refresh(true);
+  const observer = new ResizeObserver(() => refresh());
   observer.observe(root);
   observer.observe(table);
   root.addEventListener('scroll', rememberColumn, { passive: true });
   root.addEventListener('focusin', onFocus);
   window.addEventListener('scroll', rememberRow, { passive: true });
-  window.addEventListener('resize', refresh);
+  window.addEventListener('resize', onResize);
   return {
     refresh,
     dispose() {
@@ -127,7 +131,7 @@ function trackTable(root: HTMLDivElement) {
       root.removeEventListener('scroll', rememberColumn);
       root.removeEventListener('focusin', onFocus);
       window.removeEventListener('scroll', rememberRow);
-      window.removeEventListener('resize', refresh);
+      window.removeEventListener('resize', onResize);
     },
   };
 }

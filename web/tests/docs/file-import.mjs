@@ -1,3 +1,4 @@
+import { tableImport } from './table-import.mjs';
 import { expect } from '@playwright/test';
 
 export async function fileImport(page, url, step) {
@@ -239,4 +240,5 @@ export async function fileImport(page, url, step) {
   await expect(page.locator('output')).toHaveText('연결 종료');
   expect(writes).toBe(count);
   expect((await snapshot()).blocks.at(-1).text).toBe('');
+  await tableImport(page, url, step);
 }

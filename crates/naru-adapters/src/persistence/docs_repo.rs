@@ -82,7 +82,7 @@ mod versions;
 use naru_core::application::docs::reading;
 use naru_core::application::docs::{
     ParagraphReview, Readership, RestoreParagraph, SavedVersion, VersionCounts, VersionHistory,
-    VersionLine, VersionPreview,
+    VersionLine, VersionPreview, VersionReview,
 };
 #[path = "docs_home.rs"]
 mod home;
@@ -223,6 +223,19 @@ impl PgDocsRepository {
         let mut range = change.range.ok_or_else(resync)?;
         if last_seq <= change.base_seq {
             return Ok(Some(range));
+        }
+        // 전체 복원은 모든 블록의 공통 경계다. 이전 순번의 삽입을 새 본문에 붙이지 않는다.
+        let restored: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM docs_changes WHERE document_id=$1 AND seq>$2
+             AND block_operation::jsonb->>'action'='restoreVersion')",
+        )
+        .bind(id)
+        .bind(change.base_seq)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db_error)?;
+        if restored {
+            return Ok(None);
         }
         // 페이지 명령은 기준 블록의 본문과 무관하므로 문자 좌표를 보정할 때 제외한다.
         const MAX_HISTORY: usize = 256;
@@ -715,6 +728,21 @@ impl DocsRepository for PgDocsRepository {
         self.version_history(access).await
     }
 
+    async fn review_version(
+        &self,
+        access: DocumentAccess,
+        revision: Uuid,
+    ) -> Result<VersionReview, DomainError> {
+        self.check_version(access, revision).await
+    }
+    async fn restore_version(
+        &self,
+        access: DocumentAccess,
+        revision: Uuid,
+        request: RestoreParagraph,
+    ) -> Result<i64, DomainError> {
+        self.apply_version(access, revision, request).await
+    }
     async fn review_paragraph(
         &self,
         access: DocumentAccess,

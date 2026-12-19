@@ -84,7 +84,7 @@ J안과 종이배를 유지한다. 아래는 [기능 범위](01-SPEC.md#23-나�
 
 - [본문 입력](assets/docs-mobile-input/input-phone.png)에서는 하단 탐색과 같은 위치에 44×44 CSS px 이상의 버튼 네 개를 둔다. 블록 추가는 현재 문단 다음에 새 문단을 만들고 서식은 기존 블록 메뉴를 연다. 체크리스트는 일반 문단으로 되돌릴 수 있으며 실행 취소는 상단 도구와 같은 이력을 사용한다.
 - [세로 화면](assets/docs-mobile-input/input-short.png)과 [짧은 펼친 화면](assets/docs-mobile-input/input-fold.png)에서 키보드 위에 막대를 놓고 안전 영역을 비운다. 커서 아래에 한 줄을 남기되 독자가 직접 스크롤하면 위치를 되돌리지 않는다.
-- [영문 다크 화면](assets/docs-mobile-input/input-dark.png)도 아이콘에 이름을 함께 표시한다. 한글 조합 중에는 네 버튼을 비활성화한다. 본문에서 Alt+F10으로 첫 도구에 진입하고 Esc로 문단에 복귀한다. 선택 도구·블록 메뉴·찾기·발표·대화상자와 겹쳐 보이지 않게 한다.
+- [영문 다크 화면](assets/docs-mobile-input/input-dark.png)도 아이콘에 이름을 함께 표시한다. 한글 조합 중에는 네 버튼을 비활성화한다. 본문에서 Alt+F10으로 첫 도구에 진입하고 Esc로 문단에 복귀한다. [문단 끝](assets/docs-mobile-caret/end.png)에서 도구를 거쳐 돌아온 직후 ⌘↑ 또는 Ctrl+Home으로 [문단 처음](assets/docs-mobile-caret/start.png)에 가면 이전 위치로 되돌아가지 않는다. 선택 도구·블록 메뉴·찾기·발표·대화상자와 겹쳐 보이지 않게 한다.
 
 #### S-04 모바일 데이터베이스
 

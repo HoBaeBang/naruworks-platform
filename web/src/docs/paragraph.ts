@@ -120,7 +120,7 @@ export function difference(before: string, after: string) {
 }
 
 // 초점 직후 ProseMirror는 문단 시작으로 이동한 커서를 브라우저의 자동 초기화로
-// 보고 되돌릴 수 있다. Home의 기본 동작은 그대로 두고 실제로 처음에 도달했을
+// 보고 되돌릴 수 있다. Home과 ⌘↑의 기본 동작은 그대로 두고 실제로 처음에 도달했을
 // 때만 선택을 먼저 동기화한다. 줄바꿈과 플랫폼별 키 동작은 브라우저가 결정한다.
 function syncHome(view: EditorView) {
   const doc = view.dom.ownerDocument;
@@ -246,7 +246,9 @@ export class Paragraph {
       },
       editable: () => editable,
       handleKeyDown: (view, event) => {
-        if (event.key === 'Home' && !event.shiftKey && !event.altKey && !event.metaKey &&
+        const home = event.key === 'Home' && !event.metaKey;
+        const commandUp = event.key === 'ArrowUp' && event.metaKey && !event.ctrlKey;
+        if ((home || commandUp) && !event.shiftKey && !event.altKey &&
             !event.isComposing && event.keyCode !== 229 && view.editable && !this.composing &&
             view.state.selection.empty)
           syncHome(view);

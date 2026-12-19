@@ -177,6 +177,27 @@ export async function mobileInput(page, step, shot) {
   await page.keyboard.press(mac ? 'Meta+ArrowUp' : 'Control+Home');
   await expect.poll(offsets).toEqual([0, 0]);
   await expect.poll(visible).toBe(true);
+  step('Shift로 문단 처음까지 선택할 때 역방향 범위 보존');
+  await page.keyboard.press(mac ? 'Meta+ArrowDown' : 'Control+End');
+  await expect.poll(offsets).toEqual([text.length, text.length]);
+  await page.keyboard.press(mac ? 'Meta+Shift+ArrowUp' : 'Control+Shift+Home');
+  await expect.poll(offsets).toEqual([text.length, 0]);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(offsets).toEqual([text.length, text.length]);
+  step('도구에서 복귀하자마자 문단 처음으로 이동해도 이전 커서 위치로 돌아가지 않음');
+  await expect.poll(visible).toBe(true);
+  await shot('caret-end');
+  await page.keyboard.press('Alt+F10');
+  await expect(button('블록 추가')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press(mac ? 'Meta+ArrowUp' : 'Control+Home');
+  await expect(last).toBeFocused();
+  // 키를 뗀 직후의 일시적인 위치뿐 아니라 선택 변경이 반영된 다음 프레임도 확인한다.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await offsets()).toEqual([0, 0]);
+  await expect.poll(visible).toBe(true);
+  await shot('caret-start');
+  await expect(last).toHaveText(text);
   await last.blur();
   await expect(bar).toBeHidden();
   await expect(page.locator('.doc-mobile-nav')).toBeVisible();

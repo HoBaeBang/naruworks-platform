@@ -10,6 +10,9 @@
 !src/docs/land.path
 !public/brand/*.svg
 !Caddyfile
+# 동기화가 만든 번호 사본이 TypeScript 검사에 섞이지 않게 한다.
+src/**/* [0-9]*.ts
+src/**/* [0-9]*.tsx
 **/.env*
 **/*.key
 **/*.pem

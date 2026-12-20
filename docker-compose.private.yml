@@ -1,0 +1,105 @@
+name: naruworks-private
+
+x-runtime: &runtime
+  restart: unless-stopped
+  logging:
+    driver: local
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-app: &app
+  <<: *runtime
+  # 두 바이너리는 tokio::signal::ctrl_c()로 종료 요청을 받는다.
+  stop_signal: SIGINT
+  stop_grace_period: 1m
+  volumes:
+    - storage:/data/storage
+
+x-environment: &environment
+  DATABASE_URL: "postgres://naru_private:${PRIVATE_DB_PASSWORD:?PRIVATE_DB_PASSWORD 필수}@postgres:5432/naru_private"
+  NARU_STORAGE_ROOT: /data/storage
+  RUST_LOG: info
+
+services:
+  postgres:
+    <<: *runtime
+    image: postgres:16@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
+    environment:
+      POSTGRES_USER: naru_private
+      POSTGRES_DB: naru_private
+      POSTGRES_PASSWORD: ${PRIVATE_DB_PASSWORD:?PRIVATE_DB_PASSWORD 필수}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "naru_private", "-d", "naru_private"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  naru-api:
+    <<: *app
+    build:
+      context: .
+      target: naru-api
+    environment:
+      <<: *environment
+      NARU_PUBLIC_ORIGIN: "${PRIVATE_PUBLIC_ORIGIN:-http://127.0.0.1:${PRIVATE_WEB_PORT:-18086}}"
+      NARU_CSRF_SECRET: ${PRIVATE_CSRF_SECRET:?PRIVATE_CSRF_SECRET 필수}
+      GOOGLE_CLIENT_ID: ${PRIVATE_GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${PRIVATE_GOOGLE_CLIENT_SECRET:-}
+      NARU_ADMIN_EMAILS: ${PRIVATE_ADMIN_EMAILS:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # Debian 기본 bash로 마이그레이션이 끝나고 DB가 응답하는지 확인한다.
+      test:
+        - CMD
+        - /bin/bash
+        - -ec
+        - |
+          test -w /data/storage
+          exec 3<>/dev/tcp/127.0.0.1/8080
+          printf 'GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+          grep -q '^HTTP/1\.[01] 200 ' <&3
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 20s
+
+  naru-worker:
+    <<: *app
+    build:
+      context: .
+      target: naru-worker
+    environment: *environment
+    depends_on:
+      naru-api:
+        condition: service_healthy
+    healthcheck:
+      # 실제 작업 처리 여부와 DB 조회 결과는 워커 로그에서도 확인한다.
+      test: ["CMD", "/bin/bash", "-ec", "grep -qx naru-worker /proc/1/comm && test -w /data/storage && exec 3<>/dev/tcp/postgres/5432"]
+      interval: 30s
+      timeout: 4s
+      retries: 3
+      start_interval: 5s
+      start_period: 10s
+
+  web:
+    <<: *runtime
+    build: ./web
+    depends_on:
+      naru-api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${PRIVATE_WEB_PORT:-18086}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ && wget -q -O /dev/null http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:
+  storage:

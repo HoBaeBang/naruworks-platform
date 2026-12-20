@@ -14,6 +14,9 @@
 !crates/naru-worker/Cargo.toml
 !crates/naru-worker/src/**/*.rs
 !crates/naru-adapters/migrations/*.sql
+# 동기화가 만든 번호 사본은 같은 버전의 마이그레이션을 중복 등록한다.
+crates/naru-adapters/migrations/* [0-9]*.sql
+crates/**/src/**/* [0-9]*.rs
 **/.env*
 **/*.key
 **/*.pem

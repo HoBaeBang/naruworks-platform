@@ -518,6 +518,13 @@ try {
       const other = await open(input.otherDevice);
       await owner.context().addCookies(await other.context().cookies());
     });
+  } else if (input.treeTransition) {
+    const { treeTransition } = await import('./tree-transition.mjs');
+    const owner = await open(input.owner);
+    await treeTransition(owner, await open(input.guest), url, input, step, async () => {
+      const other = await open(input.otherDevice);
+      await owner.context().addCookies(await other.context().cookies());
+    });
   } else if (input.treeFilter) {
     const { treeFilter } = await import('./tree-filter.mjs');
     await treeFilter(await open(input.owner), await open(input.guest), url, input.treeFilter, input.driveOutline, input.member, step);
@@ -654,7 +661,7 @@ try {
     stage,
     error.name,
     error.stack?.match(
-      /(?:format-suggestions|text-suggestions|property-threads|range-threads|presence|cursors|page-reminder|editor-mentions|comment-mentions|page-subscriptions|page-threads|access-requests|review-access|public-forms|database-forms|getting-started|adaptive-tree|mobile-nav|mobile-input|mobile-database|fold-table|fold-reflow|visibility|public-links-live|drive-browser|member-sharing-live|devices|public-reading|retained-view|readership|restore-paragraph|versions|tree-filter|drive-outline|row-conflict-copy|conflict-copy|reconnect-edits|concurrency|page-state|pages|database|database-notices|database-scheduled|database-automations|database-row-repeat|database-options|database-fields|database-locations|database-files|database-sources|database-relations|database-dashboard|chart-creator|wiki|database-feed|database-map|database-charts|database-calendar|database-cards|database-groups|database-views|database-actions|database-calculations|database-inline|database-order|database-records|database-assignees|database-rows|database-columns|database-access|database-copy|properties|structure|synced|layout|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
+      /(?:format-suggestions|text-suggestions|property-threads|range-threads|presence|cursors|page-reminder|editor-mentions|comment-mentions|page-subscriptions|page-threads|access-requests|review-access|public-forms|database-forms|getting-started|adaptive-tree|mobile-nav|mobile-input|mobile-database|fold-table|fold-reflow|visibility|public-links-live|drive-browser|member-sharing-live|devices|public-reading|retained-view|readership|restore-paragraph|versions|tree-filter|tree-transition|drive-outline|row-conflict-copy|conflict-copy|reconnect-edits|concurrency|page-state|pages|database|database-notices|database-scheduled|database-automations|database-row-repeat|database-options|database-fields|database-locations|database-files|database-sources|database-relations|database-dashboard|chart-creator|wiki|database-feed|database-map|database-charts|database-calendar|database-cards|database-groups|database-views|database-actions|database-calculations|database-inline|database-order|database-records|database-assignees|database-rows|database-columns|database-access|database-copy|properties|structure|synced|layout|toc|media|bookmarks|pdf|images|find|attachments|paste|markdown|ranges|source|table|mentions|inline|content|history|nesting|selection|blocks|templates|presentation|browser-live)\.mjs:\d+/g,
     ),
   );
   process.exitCode = 1;

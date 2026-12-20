@@ -14,15 +14,16 @@ type Matches = { items: Hit[]; more: boolean; sessionId: string };
 type Props = {
   sessionId: string;
   documentId?: string;
+  pageId?: string;
   backlinks?: boolean;
   revision?: string;
   checking?: boolean;
 };
 type SessionGuard = { invalidate: (invalid: true) => void };
-type Request = SessionGuard & { sessionId: string; body: string };
+type Request = SessionGuard & { sessionId: string; body: string; current?: string };
 
 // 검색어와 결과는 쿼리 캐시·주소·저장소에 남기지 않는다. 조건이 바뀌면 결과 컴포넌트도 교체한다.
-function Results({ sessionId, body, invalidate }: Request) {
+function Results({ sessionId, body, invalidate, current }: Request) {
   const { i18n, t } = useTranslation();
   const en = i18n.language === 'en';
   const [result, setResult] = useState<Matches | null>();
@@ -119,7 +120,7 @@ function Results({ sessionId, body, invalidate }: Request) {
       <ul className="page-matches">
         {result?.items.map(hit => (
           <li key={hit.documentId + '/' + hit.pageId}>
-            <a data-page-link="" href={'/docs/' + hit.documentId + (hit.pageId ? '/pages/' + hit.pageId : '')}>
+            <a data-page-link="" aria-current={current === (hit.pageId ?? hit.documentId) ? 'page' : undefined} href={'/docs/' + hit.documentId + (hit.pageId ? '/pages/' + hit.pageId : '')}>
               <small>{kinds[hit.kind]}</small>
               <span>{hit.title}</span>
               {hit.path.length > 0 && <small>{hit.path.join(' › ')}</small>}
@@ -143,7 +144,7 @@ export function DocumentSearch(props: Props) {
   return <SearchFields {...props} invalidate={invalidate} />;
 }
 
-function SearchFields({ sessionId, documentId, backlinks, revision, checking, invalidate }: Props & SessionGuard) {
+function SearchFields({ sessionId, documentId, pageId, backlinks, revision, checking, invalidate }: Props & SessionGuard) {
   const { i18n, t } = useTranslation();
   const en = i18n.language === 'en';
   const [scope, setScope] = useState(documentId ? 'body' : 'all');
@@ -209,7 +210,7 @@ function SearchFields({ sessionId, documentId, backlinks, revision, checking, in
       </div>
       {checking ? <p role="status">{t('loading')}</p> :
         !composing && (query || backlinks) && (
-          <Results key={[sessionId, revision, body].join('/')} sessionId={sessionId} body={body} invalidate={invalidate} />
+          <Results current={pageId ?? documentId} key={[sessionId, revision, body].join('/')} sessionId={sessionId} body={body} invalidate={invalidate} />
         )}
     </div>
   );

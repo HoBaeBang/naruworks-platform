@@ -433,6 +433,13 @@ async fn browser_live_tree_filter() {
     super::isolated(verify_tree_filter).await;
 }
 
+#[tokio::test]
+#[ignore = "테스트용 PostgreSQL, 웹 의존성과 Chromium이 필요합니다."]
+async fn browser_live_tree_transition() {
+    assert!(std::env::var("DATABASE_URL").is_ok());
+    super::isolated(async |pool, fixture| run(pool, fixture, Suite::TreeTransition).await).await;
+}
+
 async fn verify_tree_filter(pool: &PgPool, fixture: Fixture) {
     run(pool, fixture, Suite::TreeFilter).await;
 }
@@ -918,6 +925,7 @@ enum Suite {
     PublicReading,
     RestoreParagraph,
     TreeFilter,
+    TreeTransition,
     DriveOutline,
     RowConflictCopy,
     ConflictCopy,
@@ -1098,13 +1106,20 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     }
     if matches!(
         suite,
-        Suite::ConflictCopy | Suite::RowConflictCopy | Suite::DriveOutline | Suite::TreeFilter
+        Suite::ConflictCopy
+            | Suite::RowConflictCopy
+            | Suite::DriveOutline
+            | Suite::TreeFilter
+            | Suite::TreeTransition
     ) {
         sqlx::query("INSERT INTO member_settings(member_id,language,theme) VALUES($1,'en','dark')")
             .bind(
                 if matches!(
                     suite,
-                    Suite::RowConflictCopy | Suite::DriveOutline | Suite::TreeFilter
+                    Suite::RowConflictCopy
+                        | Suite::DriveOutline
+                        | Suite::TreeFilter
+                        | Suite::TreeTransition
                 ) {
                     guest.member
                 } else {
@@ -1178,7 +1193,10 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
     }
     let mut guide_file: Option<Uuid> = None;
     let mut guide_doc = None;
-    if matches!(suite, Suite::DriveOutline | Suite::TreeFilter) {
+    if matches!(
+        suite,
+        Suite::DriveOutline | Suite::TreeFilter | Suite::TreeTransition
+    ) {
         let (status, guide) = owner
             .request(
                 &app,
@@ -1370,6 +1388,8 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         config["driveOutline"] = json!(guide_file);
         if matches!(suite, Suite::TreeFilter) {
             config["treeFilter"] = json!(guide_doc);
+        } else if matches!(suite, Suite::TreeTransition) {
+            config["treeTransition"] = json!(guide_doc);
         }
         config["otherDevice"] = json!(Client::new(pool, &key, owner.member).await.cookie);
     }
@@ -1495,7 +1515,10 @@ async fn run(pool: &PgPool, fixture: Fixture, suite: Suite) {
         );
         return;
     }
-    if matches!(suite, Suite::DriveOutline | Suite::TreeFilter) {
+    if matches!(
+        suite,
+        Suite::DriveOutline | Suite::TreeFilter | Suite::TreeTransition
+    ) {
         let counts: (i64, i64, i64) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM drive_items WHERE kind='file'),
             (SELECT count(*) FROM docs_documents), (SELECT count(*) FROM member_file_shares)",

@@ -63,6 +63,10 @@ export async function databaseFiles(page, mobile, address, step) {
 
   step('업로드 오류 후 선택한 파일 보존');
   await choose(page, '진행 순서.txt', '무대 점검');
+  await page.evaluate(() => history.back());
+  await expect(page.locator('.doc-content [role=alert]')).toContainText('저장한 뒤');
+  await expect(page).toHaveURL(source);
+  await expect(dialog().getByLabel('파일 선택')).toHaveValue(/진행 순서.txt/);
   await page.route('**/attachments?*', (route) => route.fulfill({ status: 500, json: {} }), { times: 1 });
   await press(button('파일 첨부', dialog()));
   await expect(dialog().getByRole('alert')).toContainText('저장하지 못했습니다');

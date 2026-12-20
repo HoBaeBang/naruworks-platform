@@ -5,6 +5,11 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
+.doc-page-loading {
+  margin: clamp(20px, 4vw, 48px) auto;
+  max-width: 720px;
+  color: var(--nw-text-muted);
+}
 .doc-workspace {
   position: relative;
   align-self: start;

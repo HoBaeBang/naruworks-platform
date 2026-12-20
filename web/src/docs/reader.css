@@ -1,6 +1,29 @@
 .doc-more { display: none; }
 .doc-extra { display: contents; }
 
+@media (min-width: 1200px), (min-width: 1024px) and (height > 720px) {
+  .doc-tools[data-transition=true] {
+    position: relative;
+    min-height: var(--tools-height);
+    align-content: flex-start;
+    align-items: flex-start;
+  }
+  .doc-tools[data-transition=true] > a { margin-top: var(--drive-top); }
+  .doc-tools[data-transition=true] > .doc-share {
+    position: absolute;
+    top: var(--share-top);
+    left: min(var(--share-left), 100% - 112px);
+  }
+  .doc-tools[data-transition=true] .doc-extra::before {
+    content: '';
+    width: min(42%, 320px);
+    height: 32px;
+    margin: 3px 8px;
+    border-radius: 10px;
+    background: var(--nw-bg-sidebar);
+  }
+}
+
 /* 편집기와 모달을 다시 만들지 않고, 좁은 창에서만 한 줄로 배치한다. */
 @media (max-width: 1023px), (max-width: 1199px) and (max-height: 720px) {
   main:has(.doc-layout) {

@@ -320,6 +320,89 @@ async fn check_session_deadlines(
 }
 
 #[tokio::test]
+async fn private_owner_only() {
+    let Ok(url) = std::env::var("DATABASE_URL") else {
+        return;
+    };
+    let pool = create_pg_pool(&url).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let google = Arc::new(FakeGoogleOidcClient::new());
+    let service = || {
+        AuthService::new(
+            Arc::new(PgAuthRepository::new(pool.clone())),
+            google.clone(),
+            Arc::new(InMemoryOAuthTxStore::new()),
+            Arc::new(FixedClock::new(Utc::now())),
+            Uuid::new_v4().to_string(),
+            vec![],
+        )
+    };
+    let router = |auth| {
+        build_router(AppState {
+            auth_service: Some(Arc::new(auth)),
+            ..Default::default()
+        })
+    };
+    let identity = || GoogleOidcIdentity {
+        subject: Uuid::new_v4().to_string(),
+        email: format!("{}@gmail.com", Uuid::new_v4().simple()),
+        email_verified: true,
+        name: "개인용 시험".into(),
+        photo_url: None,
+    };
+    let owner = identity();
+    let other = identity();
+    for invalid in ["", "*", "a@b.invalid", "@gmail.com", "a,b@gmail.com", " "] {
+        assert!(service().with_private_owner(invalid).is_err());
+    }
+    let app = router(service().with_private_owner(&owner.email).unwrap());
+    let mut unverified = owner.clone();
+    unverified.email_verified = false;
+    for denied in [&unverified, &other] {
+        let res = google_callback(&app, &google, Some(denied), None, NAVIGATION).await;
+        assert_eq!(res.headers()[header::LOCATION], "/login");
+        assert!(extract_cookie_value(res.headers(), "naru_session").is_none());
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM members WHERE google_subject=$1")
+            .bind(&denied.subject)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+    let old = login_via_oauth(&router(service()), &google, &other, None).await;
+    let valid = login_via_oauth(&app, &google, &owner, None).await;
+    let request = |method, path: &'static str, token: &str| {
+        app.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::COOKIE, format!("naru_session={token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let ok = request("GET", "/api/v1/auth/session", &valid)
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+    for token in ["", old.as_str()] {
+        for (method, path) in [
+            ("GET", "/api/v1/auth/session"),
+            ("POST", "/api/v1/auth/session/refresh"),
+            ("GET", "/api/v1/public/links/test/download"),
+            ("GET", "/api/v1/public/reading"),
+            ("POST", "/api/v1/public/forms"),
+            ("GET", "/api/v1/drive/items"),
+            ("GET", "/api/v1/docs/documents/test/live"),
+            ("GET", "/api/v1/docs/documents/test"),
+        ] {
+            let res = request(method, path, token).await.unwrap();
+            assert_error(res, StatusCode::UNAUTHORIZED, "AUTH_REQUIRED").await;
+        }
+    }
+}
+
+#[tokio::test]
 async fn slice1_end_to_end_postgres_flows() {
     let Ok(database_url) = std::env::var("DATABASE_URL") else {
         eprintln!("DATABASE_URL not set; skipping Postgres integration test");

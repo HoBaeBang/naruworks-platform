@@ -32,6 +32,7 @@ pub struct AuthService {
     clock: Arc<dyn Clock>,
     csrf_secret: String,
     admin_emails: Vec<String>,
+    private_owner: Option<String>,
 }
 
 impl AuthService {
@@ -50,7 +51,40 @@ impl AuthService {
             clock,
             csrf_secret,
             admin_emails,
+            private_owner: None,
         }
+    }
+
+    /// 개인 배포에서는 Google이 직접 관리하는 Gmail 주소 한 개만 받는다.
+    pub fn with_private_owner(mut self, email: &str) -> Result<Self, &'static str> {
+        let email = email.to_ascii_lowercase();
+        let invalid = "개인용 소유자 Gmail 주소를 확인하세요";
+        let name = email.strip_suffix("@gmail.com").ok_or(invalid)?;
+        if name.is_empty()
+            || name.len() > 64
+            || name.split('.').any(str::is_empty)
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.')
+        {
+            return Err(invalid);
+        }
+        self.private_owner = Some(email);
+        Ok(self)
+    }
+
+    pub fn is_private(&self) -> bool {
+        self.private_owner.is_some()
+    }
+
+    fn check_owner(&self, email: &str) -> Result<(), DomainError> {
+        if let Some(owner) = &self.private_owner
+            && !owner.eq_ignore_ascii_case(email)
+        {
+            return Err(DomainError::Unauthorized {
+                code: "AUTH_REQUIRED",
+                message: "로그인이 필요합니다.".to_string(),
+            });
+        }
+        Ok(())
     }
 
     pub fn is_admin_email(&self, email: &str) -> bool {
@@ -152,6 +186,7 @@ impl AuthService {
             });
         }
 
+        self.check_owner(&identity.email)?;
         let raw_session_token = generate_random_token();
         let digest = sha256_bytes(&raw_session_token);
         let now = self.clock.now();
@@ -174,6 +209,7 @@ impl AuthService {
             });
         };
 
+        self.check_owner(&ctx.member.google_email)?;
         let now = self.clock.now();
         if ctx.member.withdrawn_at.is_some() {
             return Err(DomainError::Unauthorized {

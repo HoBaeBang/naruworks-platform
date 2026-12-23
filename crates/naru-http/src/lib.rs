@@ -63,6 +63,26 @@ pub struct AppState {
     pub cookie_secure: bool,
 }
 
+// 공개 링크, 폼, WebSocket을 포함하여 새 경로도 기본적으로 보호한다.
+async fn private_access(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    route: axum::extract::MatchedPath,
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Result<axum::response::Response, error::ApiError> {
+    use axum::RequestExt;
+
+    if !matches!(
+        route.as_str(),
+        "/livez" | "/readyz" | "/api/v1/auth/google/start" | "/api/v1/auth/google/callback"
+    ) {
+        request
+            .extract_parts_with_state::<extractors::PollingSession, _>(&state)
+            .await?;
+    }
+    Ok(next.run(request).await)
+}
+
 pub fn build_router(state: AppState) -> Router {
     let x_request_id = HeaderName::from_static("x-request-id");
 
@@ -77,7 +97,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .layer(DefaultBodyLimit::disable());
 
-    Router::new()
+    let router = Router::new()
         // Health
         .route("/livez", get(livez))
         .route("/readyz", get(readyz))
@@ -386,7 +406,16 @@ pub fn build_router(state: AppState) -> Router {
             put(assign_service_category),
         )
         .route("/api/v1/admin/audit-logs", get(list_admin_audit_logs))
-        .merge(streaming_upload_routes)
+        .merge(streaming_upload_routes);
+    let router = if state.auth_service.as_ref().is_some_and(|a| a.is_private()) {
+        router.route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            private_access,
+        ))
+    } else {
+        router
+    };
+    router
         .with_state(state)
         .layer(PropagateRequestIdLayer::new(x_request_id.clone()))
         .layer(SetRequestIdLayer::new(x_request_id, MakeRequestUuid))

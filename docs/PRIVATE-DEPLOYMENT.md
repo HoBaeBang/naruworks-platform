@@ -45,6 +45,8 @@ Get-FileHash docker-compose.private.yml,.dockerignore,web/.dockerignore
 
 ## 2. 최초 환경 준비
 
+개인용 Compose는 `PRIVATE_OWNER_EMAIL`에 소유자의 기본 Gmail 주소 한 개를 요구한다. 아래 생성 절차 후 운영자 전용 환경 파일에 직접 입력한다. 기존 설치도 업그레이드 전에 추가한다. 누락되면 Compose 검증이 실패하고 형식이 잘못되면 API가 기동하지 않는다. 외부 연결 전에는 새 이미지로 비로그인 차단을 확인한다. 이전 이미지로 복귀할 때는 먼저 외부 연결을 끊는다.
+
 `$Root`는 동기화·공유 경로 밖에 두고 운영자만 읽도록 권한을 확인한다. 아래 명령은 최초 한 번만 실행한다. 서버를 재배포할 때 기존 값을 재사용한다.
 
 ```powershell
@@ -109,7 +111,7 @@ PostgreSQL이 TCP를 받으면 API가 내장 SQLx 이행을 실행한다. `/read
 
 - 기본값은 로그인 전 기동 시험용이다. `PRIVATE_WEB_PORT`를 바꾸면 빈 `PRIVATE_PUBLIC_ORIGIN`은 해당 루프백 포트를 따라간다. 외부 URL이 필요하면 승인된 HTTPS 출처만 경로 없이 지정한다. 앱은 이 값에서 Secure 쿠키 여부를 결정한다.
 - CO-03에서 웹 클라이언트의 리디렉션 URI를 **실제 출처 + `/api/v1/auth/google/callback`** 과 일치시킨다. `PRIVATE_GOOGLE_CLIENT_ID`와 `PRIVATE_GOOGLE_CLIENT_SECRET`을 함께 채운다. `PRIVATE_ADMIN_EMAILS`에는 해당 Google 계정을 쉼표로 구분해 넣고 `Invoke-NaruPrivate up -d --no-build --wait` 후 다시 로그인한다. 관리자 메뉴에서 **관리 → 서비스 노출 관리 → 나루닥스 → 서비스 노출**을 선택한다. 기본은 숨김이며 노출하면 홈의 Litpage 항목은 숨겨진다.
-- 관리자 목록은 가입 제한 기능이 아니다. 일반 Google 계정도 가입할 수 있다. 개인 전용이라면 외부 연결 전 별도 접근 제어로 소유자만 허용하고 비허용 계정의 차단을 시험한다. CO-01·02와 TLS 설정은 별도로 승인받는다. 라우터 포트 개방이나 DB·API 직접 공개는 필요 없다.
+- Google이 확인한 주소가 소유자와 일치해야 가입과 세션 발급이 가능하다. 기존 세션도 검사하며 공개 링크·폼과 문서 실시간 연결에도 소유자 세션이 필요하다. 관리자 목록은 별도 권한이다. 일반 배포에서는 `NARU_PRIVATE_OWNER_EMAIL`이 없으면 기존 가입 정책을 유지한다. 외부 연결 시 상태 검사는 내부로 제한한다. CO-01·02와 TLS 설정은 별도로 승인받는다. 라우터 포트 개방이나 DB·API 직접 공개는 필요 없다.
 - 현재 Caddy는 내부 HTTP를 사용한다. 앞단에서 외부 Host(포트 포함), Origin과 WebSocket 업그레이드를 보존한다. Caddy가 `/api/*`, `/oidc/*`, 두 상태 경로를 `naru-api:8080`으로 보낸다. 실제 주소에서 Google 왕복, 로그아웃, 두 탭의 문서 `/api/v1/docs/documents/{id}/live` 응답 101, 동시 편집·재연결을 확인한다. 재기동 중인 로그인은 처음부터 다시 시작한다.
 
 ## 4. 쓰기를 멈추고 DB와 파일 함께 보관하기
@@ -144,7 +146,7 @@ if ($LASTEXITCODE) { throw '배포 이미지 저장 실패' }
 
 ## 5. 별도 프로젝트에서 복원 점검
 
-백업 당시의 배포 폴더에서 3절의 변수와 함수를 준비한다. `$Backup`은 복원할 절대 경로로 지정한다. 예시는 기존 세션의 값을 이어 쓴다. 새 프로젝트 이름과 빈 포트로 복원하며 운영 볼륨은 마운트하지 않는다. 복원용 환경 파일은 예시에서 별도로 만들어 DB용 새 난수와 백업 당시 CSRF 비밀값을 넣고 포트를 18087로 지정한다. 외부 출처와 Google·관리자 값은 비운다.
+백업 당시의 배포 폴더에서 3절의 변수와 함수를 준비한다. `$Backup`은 복원할 절대 경로로 지정한다. 예시는 기존 세션의 값을 이어 쓴다. 새 프로젝트 이름과 빈 포트로 복원하며 운영 볼륨은 마운트하지 않는다. 복원용 환경 파일은 예시에서 별도로 만들어 동일한 소유자 주소, DB용 새 난수와 백업 당시 CSRF 비밀값을 넣고 포트를 18087로 지정한다. 외부 출처와 Google·관리자 값은 비운다.
 
 ```powershell
 $RestoreProject = 'naru-restore-' + (Get-Date -Format 'yyyyMMddHHmmss')

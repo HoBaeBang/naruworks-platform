@@ -55,14 +55,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     ));
     let tx_store = Arc::new(InMemoryOAuthTxStore::new());
 
-    let auth_service = Arc::new(AuthService::new(
+    let mut auth_service = AuthService::new(
         auth_repo,
         google_oidc,
         tx_store,
         clock.clone(),
         config.csrf_secret.clone(),
         config.admin_emails.clone(),
-    ));
+    );
+    if let Some(owner) = std::env::var_os("NARU_PRIVATE_OWNER_EMAIL") {
+        auth_service =
+            auth_service.with_private_owner(owner.to_str().ok_or("소유자 설정 오류")?)?;
+    }
+    let auth_service = Arc::new(auth_service);
     let account_service = Arc::new(AccountService::new(account_repo, clock.clone()));
     let catalog_service = Arc::new(CatalogService::new(catalog_repo));
     let drive_service = Arc::new(DriveService::new(

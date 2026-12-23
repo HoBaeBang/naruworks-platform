@@ -49,6 +49,7 @@ services:
       GOOGLE_CLIENT_ID: ${PRIVATE_GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${PRIVATE_GOOGLE_CLIENT_SECRET:-}
       NARU_ADMIN_EMAILS: ${PRIVATE_ADMIN_EMAILS:-}
+      NARU_PRIVATE_OWNER_EMAIL: ${PRIVATE_OWNER_EMAIL:?PRIVATE_OWNER_EMAIL 필수}
     depends_on:
       postgres:
         condition: service_healthy

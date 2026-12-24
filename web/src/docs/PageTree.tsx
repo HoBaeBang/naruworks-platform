@@ -73,6 +73,7 @@ function MobileNavigation({ navigation, inbox, newDocument, search }: {
 
 type Task = 'create' | 'database' | 'row' | 'duplicate' | 'rename' | 'move';
 type Props = {
+  loading: boolean;
   rowSlot: HTMLDivElement | null;
   mobileHistory?: HistoryControls;
   newDocument: () => void;
@@ -86,7 +87,7 @@ type Props = {
   clearWarning: () => void;
 };
 
-export function PageTree({ rowSlot, mobileHistory, newDocument, pendingNavigation, linked, documentId, title, pageId, view, ready, clearWarning }: Props) {
+export function PageTree({ loading, rowSlot, mobileHistory, newDocument, pendingNavigation, linked, documentId, title, pageId, view, ready, clearWarning }: Props) {
   const { i18n, t } = useTranslation();
   const label = (ko: string, en: string) => (i18n.language === 'en' ? en : ko);
   const openInbox = useRef<() => void>(null);
@@ -111,7 +112,13 @@ export function PageTree({ rowSlot, mobileHistory, newDocument, pendingNavigatio
     children.get(key)!.push(page);
   }
   const selected = index.get(pageId ?? root.id);
-  const navigation = useTreeNavigation(Boolean(selected));
+  const navigation = useTreeNavigation(Boolean(selected), pageId);
+  useLayoutEffect(() => {
+    start(undefined);
+    setCopyId(undefined);
+    setName('');
+    pending(false);
+  }, [pageId]);
   if (!selected) {
     return (
       <div className="doc-path page-inactive">
@@ -263,7 +270,16 @@ export function PageTree({ rowSlot, mobileHistory, newDocument, pendingNavigatio
         }}
       />
       {createPortal(
-        <nav id="page-tree" className="doc-tree" aria-label={tree}>
+        <nav
+          id="page-tree"
+          className="doc-tree"
+          aria-label={tree}
+          onClick={(event) => {
+            if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+                event.target instanceof Element && event.target.closest('a[aria-current=page]'))
+              navigation.close();
+          }}
+        >
           <div className="tree-heading">
             <strong>{label('페이지', 'Pages')}</strong>
             <button type="button" aria-label={label('페이지 트리 닫기', 'Close page tree')} onClick={navigation.close}>
@@ -273,7 +289,7 @@ export function PageTree({ rowSlot, mobileHistory, newDocument, pendingNavigatio
           {!navigation.wide && pendingNavigation && (
             <p role="alert">{label('변경 사항을 저장한 뒤 페이지를 이동해 주세요.', 'Save your changes before navigating.')}</p>
           )}
-          {!view.checkingColumns && <MyTasks key={Math.max(view.rowSeq, view.columnSeq)}
+          {!view.checkingColumns && <MyTasks pageId={pageId} key={Math.max(view.rowSeq, view.columnSeq)}
             documentId={documentId} pages={view.pages} />}
           {!view.checkingColumns && <Notifications shortcut={openInbox} visible={navigation.open} key={[documentId, view.sessionId, view.rowSeq, view.columnSeq].join('-')}
             documentId={documentId} pageId={pageId} rootTitle={title} view={view} ready={ready} />}
@@ -298,7 +314,8 @@ export function PageTree({ rowSlot, mobileHistory, newDocument, pendingNavigatio
               sessionId={view.sessionId}
               revision={[view.headSeq, view.columnSeq, view.rowSeq].join('/')}
               backlinks={mode === 'backlinks'}
-              checking={!navigation.open || Boolean(view.checkingColumns) || !ready}
+              checking={!navigation.open || Boolean(view.checkingColumns) || (!ready && !loading)}
+              pageId={pageId}
             />
           ) : (
             <PageFilter
@@ -307,7 +324,7 @@ export function PageTree({ rowSlot, mobileHistory, newDocument, pendingNavigatio
               current={current}
               branches={children}
               href={href}
-              checking={Boolean(view.checkingColumns) || !ready}
+              checking={Boolean(view.checkingColumns) || (!ready && !loading)}
             >
               <ul>{row(root, 0)}</ul>
             </PageFilter>
@@ -342,7 +359,7 @@ export function PageTree({ rowSlot, mobileHistory, newDocument, pendingNavigatio
           ))}
         </nav>
         <PageActions
-          key={view.rowSeq}
+          key={[pageId, view.rowSeq].join('/')}
           view={view}
           current={current}
           root={!pageId}

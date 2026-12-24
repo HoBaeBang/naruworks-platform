@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, CalendarRange, ChevronDown, ListChecks } from 'lucide-react';
@@ -11,10 +11,11 @@ function useLabel() {
   return (ko: string, english: string) => en ? english : ko;
 }
 
-export function MyTasks({ documentId, pages }: { documentId: string; pages: Page[] }) {
+export function MyTasks({ documentId, pageId, pages }: { documentId: string; pageId?: string; pages: Page[] }) {
   const label = useLabel();
   const [open, show] = useState(false);
   const [query, search] = useState('');
+  useLayoutEffect(() => show(false), [pageId]);
   const mine = pages.filter(p => p.rowId && p.myTask);
   const title = label('내 작업', 'My tasks');
   const sources = new Map(pages.filter(p => p.titlePropertyId).map(p => [p.id, p.title]));

@@ -119,6 +119,7 @@ export type PageControls = ReviewAccess & {
   canManagePages: boolean;
   pageState: PageState;
   canLeave: () => boolean;
+  unsaved: () => boolean;
   inactivePages: Page[];
   pages: Page[];
   canEdit: boolean;
@@ -195,6 +196,7 @@ export function mountEditor(
   showPresentation?: (view: PresentationView) => void,
   pages?: {
     pageId?: string;
+    previousSeq?: number;
     update: (controls: PageControls) => void;
     conflict: (copy: ConflictCopy | 'saving' | undefined) => void;
     presence: (people: LivePerson[]) => void;
@@ -1408,6 +1410,12 @@ export function mountEditor(
     }
   }
 
+  function join(ws: WebSocket) {
+    if (!pages || stopped || ws !== socket || head < 0) return;
+    ws.send(JSON.stringify({ type: 'presence', pageId: pageId ?? null, cursors: true }));
+    cursors?.open(ws);
+  }
+
   function connect(reconnecting = false) {
     if (stopped) return;
     const url = new URL('/api/v1' + path + '/live', location.href);
@@ -1415,12 +1423,7 @@ export function mountEditor(
     const ws = new WebSocket(url);
     socket = ws;
     let received = false;
-    ws.onopen = () => {
-      if (pages && !stopped && ws === socket) {
-        ws.send(JSON.stringify({ type: 'presence', pageId: pageId ?? null, cursors: true }));
-        cursors?.open(ws);
-      }
-    };
+    ws.onopen = () => join(ws);
     let lastPresence: string | undefined;
     ws.onmessage = (event) => {
       if (stopped || ws !== socket) return;
@@ -1440,6 +1443,15 @@ export function mountEditor(
           clearPresence();
           ws.close();
         }, 15000);
+        return;
+      }
+      // 페이지 전환 중에도 트리가 남아 있으므로 행·열 권한 변경을 즉시 반영한다.
+      if (head < 0) {
+        if (Math.max(update.rowSeq ?? 0, update.columnSeq ?? 0) > (pages?.previousSeq ?? 0)) {
+          deny();
+          return;
+        }
+        target = Math.max(target, update.headSeq);
         return;
       }
       // 같은 순번으로 재접속해도 세션이 바뀔 수 있다. 끊길 때 시작한 조회를 새 조회로 교체한다.
@@ -1468,6 +1480,7 @@ export function mountEditor(
     };
     ws.onclose = () => {
       if (stopped || ws !== socket) return;
+      if (head < 0) return deny();
       imports.invalidate();
       clearPresence();
       onRemote?.(undefined);
@@ -1482,10 +1495,18 @@ export function mountEditor(
 
   async function start() {
     try {
-      const doc = await read(-1);
+      // 전환 중 응답이 지연돼도 원문 공유 회수를 감시한다. 세션이 바뀌면 응답을 버린다.
+      if (pages?.previousSeq !== undefined) connect();
+      const signal = socket ? AbortSignal.any([abort.signal, AbortSignal.timeout(15000)]) : abort.signal;
+      const doc = await read(-1, signal);
+      if (socket) {
+        const check = await get<{ sessionId: string }>(path + '/outline?check=true', signal);
+        if (check.sessionId !== sessionId) return deny();
+      }
       if (stopped) return;
       onOpen(doc);
-      head = target = doc.headSeq;
+      head = doc.headSeq;
+      target = Math.max(target, head);
       canManagePages = doc.canManagePages ?? doc.canEdit;
       canEdit = doc.canEdit;
       rebuild(doc);
@@ -1499,7 +1520,12 @@ export function mountEditor(
       publishView();
       history = { undo: doc.undo, redo: doc.redo };
       publishHistory();
-      connect();
+      if (!socket) connect();
+      else if (socket.readyState === WebSocket.OPEN) {
+        join(socket);
+        onRemote?.(target);
+        schedule();
+      }
     } catch {
       deny();
     }
@@ -1540,6 +1566,7 @@ export function mountEditor(
       canManagePages,
       pageState: snapshot.pageState ?? 'active',
       canLeave: () => viewReady(snapshot.headSeq),
+      unsaved: () => Boolean(unsaved()),
       inactivePages: snapshot.inactivePages ?? [],
       pages: snapshot.pages ?? [],
       canEdit,

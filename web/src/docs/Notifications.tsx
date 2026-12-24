@@ -1,4 +1,4 @@
-import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { type Ref, useLayoutEffect, useImperativeHandle, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -52,7 +52,12 @@ export function Notifications({
   const [saving, pending] = useState(false);
   const [error, fail] = useState(false);
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  useLayoutEffect(() => {
+    show(false);
+    pending(false);
+    move(0);
+    return () => request.current?.abort();
+  }, [pageId]);
   function openInbox() {
     move(0);
     fail(false);

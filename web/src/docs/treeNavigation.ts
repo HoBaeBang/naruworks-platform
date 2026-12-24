@@ -47,7 +47,7 @@ function keepReadingPosition(body: HTMLElement) {
   };
 }
 
-export function useTreeNavigation(active: boolean) {
+export function useTreeNavigation(active: boolean, pageId?: string) {
   const dock = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -55,6 +55,7 @@ export function useTreeNavigation(active: boolean) {
   const [wide, setWide] = useState(false);
   const [pinned, pin] = useState(true);
   const [overlay, show] = useState(false);
+  useLayoutEffect(() => show(false), [pageId]);
   const open = active && (wide ? pinned : overlay);
   const position = useRef(0);
   const shortcut = useRef<{ button: HTMLButtonElement; search: boolean } | null>(null);

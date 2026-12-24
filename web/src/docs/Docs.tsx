@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
@@ -21,6 +21,7 @@ import { ReadershipButton } from './Readership';
 import { VersionsButton } from './Versions';
 import { Presence } from './Presence';
 import { ThreadButton } from './PageThreads';
+import { usePageNavigation, useToolSpace } from './usePageNavigation';
 import { useDetailPanel } from './useDetailPanel';
 import { SuggestionButton } from './TextSuggestions';
 import { threadRow } from './threadProperty';
@@ -479,7 +480,12 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   const more = useRef<HTMLButtonElement>(null);
   const [sharing, share] = useState(false);
   const [generation, restart] = useState(0);
-  const [pages, setPages] = useState<PageControls>();
+  const [route, setRoute] = useState(pageId);
+  const [loading, setLoading] = useState(true);
+  const [tree, setPages] = useState<PageControls>();
+  const previousSeq = useRef<number | undefined>(undefined);
+  const pages = loading ? undefined : tree;
+  const toolSpace = useToolSpace(loading);
   const locationKey = [id, pageId, scope.sessionId, generation].join('/');
   useDetailPanel(locationKey, pages?.columnSeq, pages?.rowSeq);
   const [presence, showPeople] = useState<{ key: string; people: LivePerson[] }>();
@@ -487,7 +493,8 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   const [warning, warn] = useState<'pending' | 'conflict'>();
   const { t, label, title } = useLabels();
   const root = useRef<HTMLDivElement>(null);
-  const [doc, opened] = useState<Pick<Snapshot, 'title' | 'isOwner' | 'driveFileId'>>();
+  const [documentInfo, opened] = useState<Pick<Snapshot, 'title' | 'isOwner' | 'driveFileId'>>();
+  const doc = loading ? undefined : documentInfo;
   const [draft, set] = useState('');
   const [state, report] = useState<State>();
   const [conflict, setConflict] = useState<ConflictCopy | 'saving'>();
@@ -498,8 +505,19 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const [rowSlot, setRowSlot] = useState<HTMLDivElement | null>(null);
   const client = useQueryClient();
-  useEffect(() => {
+  // 이전 페이지의 편집 권한과 명령은 새 주소에서 한 프레임도 사용하지 않는다.
+  const [selected, select] = useState<string | undefined>(() => window.history.state?.dbSource);
+  if (route !== pageId) {
+    setRoute(pageId);
+    setLoading(true);
+    report(undefined);
+    warn(undefined);
+    select(window.history.state?.dbSource);
+  }
+  useLayoutEffect(() => {
     let active = true;
+    if (previousSeq.current !== undefined) window.scrollTo(0, 0);
+    dirtyTitle.current = false;
     expand(false);
     createDocument(false);
     share(false);
@@ -514,6 +532,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
       id,
       scope.sessionId,
       ({ title, isOwner, driveFileId }) => {
+        setLoading(false);
         dirtyTitle.current = false;
         opened({ title, isOwner, driveFileId });
         set(title);
@@ -523,6 +542,8 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
         report(s);
         if (s === '저장됨') warn((w) => (w === 'pending' ? undefined : w));
         if (s === '연결 종료') {
+          previousSeq.current = undefined;
+          setLoading(false);
           createDocument(false);
           setConflict(undefined);
           share(false);
@@ -548,7 +569,12 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
       },
       {
         pageId,
-        update: setPages,
+        previousSeq: previousSeq.current,
+        update: (view) => {
+          if (!active) return;
+          previousSeq.current = view.headSeq;
+          setPages(view);
+        },
         conflict: (copy) => {
           if (active) setConflict(copy);
         },
@@ -599,12 +625,11 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
     },
   });
   useDriveError(rename.error, scope.expire);
+  const follow = usePageNavigation(id, pages, rename.isPending, warn);
   const inactive = pages?.pageState === 'archived' || pages?.pageState === 'trashed';
   const synced = remoteSeq !== undefined && pages !== undefined && pages.headSeq >= remoteSeq;
   const current = pages?.pages.find((p) => p.id === pageId);
   const database = current?.titlePropertyId;
-  // 문서 세션을 재시작하지 않고 이 방문 기록에만 선택을 보관한다.
-  const [selected, select] = useState<string | undefined>(() => window.history.state?.dbSource);
   const linked = database && selected && current.linkedSourceIds?.includes(selected)
     ? pages?.pages.find((p) => p.titlePropertyId && p.sourceId === selected)
     : undefined;
@@ -625,7 +650,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
   );
   const paper = (
     <section className="doc-paper">
-      <div className="doc-tools">
+      <div className="doc-tools" ref={toolSpace} data-transition={loading && Boolean(tree)}>
         <Link to="/drive" aria-label={t('files.my')} title={t('files.my')}>
           <HardDrive size={17} />
           <span>{t('files.my')}</span>
@@ -716,8 +741,8 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
             </div>
           )}
         </div>
-        {doc?.isOwner && (
-          <button className="doc-share" type="button" aria-haspopup="dialog" aria-label={t('share.title')} onClick={() => share(true)}>
+        {documentInfo?.isOwner && (
+          <button disabled={loading} className="doc-share" type="button" aria-haspopup="dialog" aria-label={t('share.title')} onClick={() => share(true)}>
             <Users aria-hidden size={16} /><span>{t('share.title')}</span>
           </button>
         )}
@@ -732,10 +757,11 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
             ? label('제목 미저장', 'Unsaved title')
             : state
               ? label(state, english[state])
-              : t('loading')}
+              : tree ? null : t('loading')}
         </output>
       </div>
-      <div className="doc-content">
+      <div className="doc-content" aria-busy={loading}>
+        {loading && tree && <p className="doc-page-loading" role="status">{t('loading')}</p>}
         {state === '보기 전용' && pages && !pages.checkingColumns && (pages.canComment || pages.canSuggest) && (
           <div className="doc-review" role="status">
             <strong>{[pages.canComment && label('댓글 허용', 'Comments allowed'),
@@ -892,7 +918,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
     </section>
   );
   return (
-    <div className="doc-workspace">
+    <div className="doc-workspace" onClick={follow}>
       <div
         className={expanded ? 'doc-layout tools-open' : 'doc-layout'}
         onKeyDown={(event) => {
@@ -906,7 +932,7 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
           more.current.focus();
         }}
       >
-        {doc && pages && (!inactive || doc.isOwner) && (
+        {documentInfo && tree && (!inactive || documentInfo.isOwner) && (
           <button
             ref={more}
             className="doc-more"
@@ -922,8 +948,9 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
             <Ellipsis size={20} aria-hidden />
           </button>
         )}
-        {doc && pages && (
+        {documentInfo && tree && (
           <PageTree
+            loading={loading || !state}
             rowSlot={rowSlot}
             mobileHistory={
               !inactive && !database && (state === '저장됨' || state === '저장 중') ? history : undefined
@@ -935,11 +962,11 @@ function Editor({ scope, id, pageId }: { scope: Scope; id: string; pageId?: stri
             pendingNavigation={warning === 'pending'}
             linked={Boolean(linked)}
             documentId={id}
-            title={doc.title}
+            title={documentInfo.title}
             pageId={pageId}
-            view={pages}
+            view={tree}
             ready={
-              synced && (state === '저장됨' || state === '보기 전용') && draft.trim() === doc.title
+              doc !== undefined && synced && (state === '저장됨' || state === '보기 전용') && draft.trim() === doc.title
             }
             clearWarning={() => warn(undefined)}
           />

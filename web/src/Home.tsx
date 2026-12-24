@@ -191,9 +191,11 @@ function Today() {
 // 재노출 알림만으로 문서를 새로 열면 사용자 활동으로 잘못 기록된다.
 function DocumentRoute({ visible, ...props }: ComponentProps<typeof Docs> & { visible: boolean }) {
   const { t } = useTranslation();
-  const [denied, setDenied] = useState(!visible);
-  if (!visible && !denied) setDenied(true);
-  if (denied || !visible) return <Feedback text={t('denied')} />;
+  const { key } = useLocation();
+  const [denied, setDenied] = useState<string>();
+  if (!visible && denied !== key) setDenied(key);
+  if (visible && denied && denied !== key) setDenied(undefined);
+  if (denied === key || !visible) return <Feedback text={t('denied')} />;
   return (
     <Suspense fallback={<Feedback text={t('loading')} />}>
       <Docs {...props} />
@@ -329,7 +331,7 @@ export function Home({ session, change, busy, expire }: AccountProps & { expire:
           ) : <Feedback text={t('denied')} />
         ) : docs ? (
           <DocumentRoute
-            key={location.key}
+            key={docs[1] ?? location.key}
             visible={services.some((s) => s.slug === 'naru-docs')}
             id={docs[1]}
             pageId={docs[2]?.toLowerCase()}
